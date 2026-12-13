@@ -30,6 +30,8 @@ public final class BrainContext {
     private int combatTries;
 
     private String intendedBlockAttacker;
+    private String intendedAttackDefender;
+    private GangHalf gangHalf;
 
     private PayChain payChain;
 
@@ -113,6 +115,33 @@ public final class BrainContext {
         String attackerId = intendedBlockAttacker;
         intendedBlockAttacker = null;
         return attackerId;
+    }
+
+    /** The defender the attack plan chose for the attacker just declared. */
+    public void intendAttack(String defenderId) {
+        this.intendedAttackDefender = defenderId;
+    }
+
+    /** The planned defender for the last-declared attacker; clears on read. */
+    public String takeIntendedAttack() {
+        String id = intendedAttackDefender;
+        intendedAttackDefender = null;
+        return id;
+    }
+
+    /** The second blocker of a planned gang block, declared on the next round trip. */
+    public record GangHalf(String attackerId, String blockerId) {
+    }
+
+    public void gangHalf(GangHalf half) {
+        this.gangHalf = half;
+    }
+
+    /** The pending gang partner, if any; clears on read. */
+    public GangHalf takeGangHalf() {
+        GangHalf h = gangHalf;
+        gangHalf = null;
+        return h;
     }
 
     /**
