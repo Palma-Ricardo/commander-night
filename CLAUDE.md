@@ -15,7 +15,8 @@ downstream, plus a TypeScript web client on top. A TS rules engine was evaluated
   replaces
 - `docs/plans/2026-07-15-xmage-bridge-spike.md` — XMage session API map, spike findings
 - `docs/plans/2026-12-12-scenario-harness.md` — the scenario harness (deterministic board states
-  via XMage's test-mode cheat); bridge side built, client side (S2+) pending
+  via XMage's test-mode cheat); built through S3 (deep link, specs, launcher, nightly CI), the
+  agent skill (S4) pending
 
 ## Layout
 
@@ -64,6 +65,11 @@ cd table && npm run dev           # the table client on :5273  (classic: cd clie
 npm run e2e:table                 # the table client   ·  e2e:classic for the classic one
 npm run e2e:table:preview         # ...against the built bundle (needs `npm run preview:harness`)
 npx playwright test -c e2e/playwright.config.ts two-browser   # one spec (12 s smoke)
+
+# Scenario harness (deterministic boards; dev only, never prod):
+npm run scenario:up               # test-mode XMage + bridge + table dev server (scenario:down stops them)
+npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers in e2e/scenario.ts)
+                                  # then open http://localhost:5273/?scenario=<name>  (scenarios/*.yaml)
 ```
 
 ## Hard constraints

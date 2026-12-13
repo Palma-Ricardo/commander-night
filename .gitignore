@@ -31,3 +31,4 @@ logs/
 # whose default forked-JVM cwd is the bridge/ module dir, not the repo root.
 /db
 /bridge/db
+.scenario-stack/

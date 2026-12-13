@@ -118,7 +118,8 @@ class ScenarioDirectorReplayTest {
         List<ServerMsg> browser = new CopyOnWriteArrayList<>();
         GatedSink gate = new GatedSink(browser::add);
         ScenarioDirector director = new ScenarioDirector(scenario, "night-spike", configDir,
-                usernames, displayNames, name -> name, new PassiveBrain("Ricardo", Set.of("Forest")), gate);
+                usernames, displayNames, name -> name, name -> name,
+                new PassiveBrain("Ricardo", Set.of("Forest")), gate);
         GameCoordinator coordinator = new GameCoordinator("SPIKE", new Games(), null, 60_000);
         SeatPump pump = coordinator.addSeat("u-hero", "Ricardo", new SeatSession("spike_hero", session),
                 gate, 200, 50, 100, () -> false);

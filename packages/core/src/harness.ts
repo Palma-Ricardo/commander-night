@@ -69,6 +69,36 @@ export interface NightPromptView {
   pool: { W: number; U: number; B: number; R: number; G: number; C: number } | undefined;
 }
 
+/** One card the game state names, as a scenario file would name it: by card
+ *  name, the zone it is in, and the seat it sits with. Added for the scenario
+ *  harness (docs/plans/2026-12-12-scenario-harness.md §6) — a scenario spec knows
+ *  its board by name ("the hero's Patchwork Banner"), and the wire's ids differ
+ *  on every run. */
+export interface NightCard {
+  id: Id;
+  name: string;
+  /** the printing: set code + collector number (what the art is looked up by) */
+  set: string;
+  number: string;
+  zone: Zone;
+  /** display name of the seat: battlefield → controller, stack → controller,
+   *  other zones → the player whose zone it is */
+  seat: string;
+  tapped: boolean;
+  /** creature subtypes etc. as the state reports them (a chosen type shows here) */
+  subtypes: string[];
+}
+
+/** A seat's public numbers, by display name (scenario specs). */
+export interface NightSeat {
+  /** the player id — what a prompt that targets players lists as a candidate */
+  id: Id;
+  name: string;
+  life: number;
+  handSize: number;
+  librarySize: number;
+}
+
 /** One rendered object, keyed by its stable actor key (§6.1). Positions are
  *  world coordinates for the table client; the classic client, which has no
  *  canvas, reports zone membership with zeroed positions. */
@@ -110,6 +140,11 @@ export interface NightHarness extends NightHarnessView {
   snapshot(): NightSnapshot;
   /** The pending prompt itself, for computing a legal answer (T5). */
   prompt(): NightPromptView | null;
+  /** Every card this seat can see, by name and zone (scenario specs). Hidden
+   *  cards — opponents' hands, libraries — are not in the state and so not here. */
+  cards(): NightCard[];
+  /** The seats in seat order, with their public numbers (scenario specs). */
+  seats(): NightSeat[];
   /** Submit an arbitrary answer to the current prompt (multi-target submit,
    *  option key, number, pile, distribution, cancel…).
    *
@@ -186,6 +221,11 @@ export function createCoreHarness(
     // Every action funnels its promptId through the core actions, which drop a
     // submit whose id is no longer pending — so an explicit `promptId` makes a
     // stale answer a no-op rather than a wrong answer to the next prompt.
+    cards: () => cardsFromState(stores.game.getState().state),
+    seats: () => (stores.game.getState().state?.players ?? []).map(p => ({
+      id: p.id, name: p.name, life: p.life, handSize: p.handSize, librarySize: p.librarySize,
+    })),
+
     answer(value: AnswerValue, promptId?: number): void {
       const id = promptId ?? stores.prompt.getState().pending?.promptId;
       if (id !== undefined) void actions.answerPrompt(id, value);
@@ -218,6 +258,25 @@ export function createCoreHarness(
       }
     },
   };
+}
+
+function cardsFromState(state: GameState | undefined): NightCard[] {
+  const out: NightCard[] = [];
+  if (state === undefined) return out;
+  const seatName = new Map(state.players.map(p => [p.id, p.name]));
+  const push = (c: { id: Id; name: string; set: string; number: string; subtypes: string[] }, zone: Zone, seatId: Id | undefined, tapped = false): void => {
+    const seat = seatId === undefined ? '' : seatName.get(seatId) ?? seatId;
+    out.push({ id: c.id, name: c.name, set: c.set, number: c.number, zone, seat, tapped, subtypes: [...c.subtypes] });
+  };
+  for (const c of state.me.hand) push(c, 'hand', state.me.playerId);
+  for (const pl of state.players) {
+    for (const perm of pl.battlefield) push(perm, 'battlefield', perm.controllerId, perm.tapped);
+    for (const c of pl.graveyard) push(c, 'graveyard', pl.id);
+    for (const c of pl.exile) push(c, 'exile', pl.id);
+    for (const c of pl.commandZone) push(c, 'command', pl.id);
+  }
+  for (const s of state.stack) if (s.card !== undefined) push(s.card, 'stack', s.controllerId);
+  return out;
 }
 
 /** A `scene()` derived purely from `GameState`, with zeroed positions. The

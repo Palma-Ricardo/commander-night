@@ -1,6 +1,6 @@
 # Scenario harness — deterministic board states on the live stack
 
-**Status:** 2026-12-12. S0 (section 10), S1 (section 11) and S2 (section 12) done; S3 and S4 not implemented.
+**Status:** 2026-12-12. S0 (section 10), S1 (section 11), S2 (section 12) and S3 (section 13) done; S4 (the agent skill) not implemented.
 
 ## 1. Goal
 
@@ -355,3 +355,50 @@ Findings for S3/S4:
   XMage sessions takes about 4 s of it, serially. Parallel connects would roughly halve that.
 - A page-level observation, not a harness one: the creature-type chooser lists its 415 options in
   XMage's order, unsorted and with no filter.
+
+## 13. S3 as built (2026-12-12)
+
+Exit criterion met: the three specs passed three runs in a row against the table client, with no
+retries, and once against the classic client. A run of all three takes about 45 s.
+
+- **Stack launcher.** `npm run scenario:up` / `scenario:down` / `scenario:status`
+  (`scripts/scenario-stack.sh`). `up` starts test-mode XMage, the bridge (`mvn -Prun`, whose
+  `bridge.yaml` has scenarios enabled, so there is no separate `bridge/scenario.yaml`) and the table
+  dev server, each only if not already running, and waits until each answers. It refuses an
+  already-running XMage that is not in test mode. `down` stops only what `up` started (process
+  groups recorded in `.scenario-stack/`, which also holds the logs).
+- **Playwright.** `e2e/scenario.ts`: `openScenario(page, name)`, `card` / `cards` / `expectCards`
+  (by name, zone and seat), `seat`, `waitForPrompt(kind, when?)`, `castFromHand`, `passUntil`,
+  and `click` / `answer` / `pass`, which all name the prompt they were decided for. Specs live in
+  `e2e/scenarios/`: `creature-type-choice`, `two-targets` (Jagged Lightning, a pick-two-of-three),
+  `turn-two-combat` (declare an attacker, choose the defender, 2 damage lands). Run them with
+  `npm run e2e:scenarios` (`NIGHT_CLIENT=classic` for the classic client). They are excluded from
+  the ordinary e2e runs, whose stack has no test-mode XMage.
+- **Harness additions** (`window.__night`): `cards()` lists every visible card with its name,
+  printing, zone, seat and tapped state; `seats()` lists the players with id, life, hand and
+  library size. The wire's ids change every run, so specs address the board by name.
+- **Printings are pinned** (`scenario/Printings.java`). The cheat cannot name a collector number, so
+  the bridge pins each unpinned card to a set that prints it exactly once, preferring an ordinary
+  printing (numeric collector number, three-letter set code), then the lowest set code. Two runs of
+  `creature-type-choice` now show identical printings. The choice is stable but arbitrary (Sol Ring
+  comes out as the 2ED one); write `SET-Card Name` to choose. Basic lands stay random among the
+  arts of one set.
+- **Scenario games are capped at four.** Every test and every screenshot is a new browser session,
+  which the "host's next scenario" rule never sees; creating a fifth scenario game retires the
+  oldest.
+- **Screenshots.** `cd table && npm run shoot -- --scenario <name>` waits on `scenario.ready` and
+  fails with the bridge's reason if the scenario is refused.
+- **CI.** A `scenarios` job in the nightly/manual Full workflow: XMage with the new `test-mode`
+  input of the `xmage-server` action, then `mvn -Pscenario test` (failing on any skip), then the
+  specs against the table client. Not yet run on GitHub: the branch has not been pushed.
+
+Things the specs turned up:
+
+- **The classic client does not pay costs by itself**; only the table client has the auto-mana
+  solver. The helper's waits pay a cost that is still standing 1.5 s after it was asked, so the
+  same spec runs on both.
+- **Read the prompt before asking "is it done?"**, never after. Read the other way round,
+  `passUntil` passed the very prompt it was waiting for (the attack declaration is a `priority`
+  prompt too). The order is fixed in `passUntil` and noted there.
+- The headless `shoot` frames show text frames, not card art. That is the existing limitation of
+  the shoot harness, not something scenarios add.

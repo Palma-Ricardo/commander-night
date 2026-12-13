@@ -3,6 +3,7 @@ package night.bridge.scenario;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Renders a {@link Scenario} as the single command group XMage's cheat reads
@@ -14,8 +15,11 @@ public final class InitTxt {
     /**
      * @param group     the group header; the director picks it back out of XMage's group choice
      * @param usernames scenario seat name → XMage username
+     * @param printing  card name → the name to hand the cheat, usually with a set
+     *                  pinned ({@link Printings}); not applied to token class names
      */
-    public static String render(Scenario scenario, String group, Map<String, String> usernames) {
+    public static String render(Scenario scenario, String group, Map<String, String> usernames,
+                                UnaryOperator<String> printing) {
         List<String> lines = new ArrayList<>();
         lines.add("[" + group + "]");
         for (Map.Entry<String, Scenario.Seat> seat : scenario.seats().entrySet()) {
@@ -30,7 +34,8 @@ public final class InitTxt {
                     entries = entries.reversed();
                 }
                 for (Scenario.Entry e : entries) {
-                    lines.add(zone.command() + ":" + player + ":" + e.name() + ":" + e.count());
+                    String card = zone == Scenario.Zone.TOKENS ? e.name() : printing.apply(e.name());
+                    lines.add(zone.command() + ":" + player + ":" + card + ":" + e.count());
                 }
             }
         }

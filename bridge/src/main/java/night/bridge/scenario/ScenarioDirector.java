@@ -100,10 +100,11 @@ public final class ScenarioDirector implements SeatDriver {
      */
     public ScenarioDirector(Scenario scenario, String group, Path xmageConfigDir,
                             Map<String, String> usernames, Map<String, String> displayNames,
-                            UnaryOperator<String> bareName, Brain brain, GatedSink gate) {
+                            UnaryOperator<String> bareName, UnaryOperator<String> printing,
+                            Brain brain, GatedSink gate) {
         this.scenario = scenario;
         this.group = group;
-        this.initText = MARKER + "\n" + InitTxt.render(scenario, group, usernames);
+        this.initText = MARKER + "\n" + InitTxt.render(scenario, group, usernames, printing);
         this.initFile = xmageConfigDir.resolve(INIT_FILE);
         this.displayNames = Map.copyOf(displayNames);
         this.bareName = bareName;

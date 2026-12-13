@@ -12,6 +12,9 @@ import { BASE_URL, TARGET } from './target';
 
 export default defineConfig({
   testDir: '.',
+  // Scenario specs (scenarios/, `npm run e2e:scenarios`) need XMage in test mode,
+  // which the shuffled-game specs' stack does not have: they run only when asked for.
+  testIgnore: process.env['NIGHT_SCENARIOS'] === '1' ? [] : ['scenarios/**'],
   timeout: 240_000,
   workers: 1,
   reporter: [['list']],

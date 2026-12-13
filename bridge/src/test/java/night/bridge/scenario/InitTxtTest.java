@@ -28,9 +28,11 @@ class InitTxtTest {
                 library:cn_ABC123_1:Grizzly Bears:2
                 library:cn_ABC123_1:Llanowar Elves:1
                 token:cn_ABC123_1:TreasureToken:2
-                exiled:cn_ABC123_ai1:Sol Ring:1
+                exiled:cn_ABC123_ai1:C21-Sol Ring:1
                 commander:cn_ABC123_ai1:Silvercoat Lion:1
                 """,
-                InitTxt.render(s, "night-ABC123", Map.of("hero", "cn_ABC123_1", "ai1", "cn_ABC123_ai1")));
+                InitTxt.render(s, "night-ABC123", Map.of("hero", "cn_ABC123_1", "ai1", "cn_ABC123_ai1"),
+                        // a pinned printing; the token line is a class name and must pass through
+                        name -> name.equals("Sol Ring") || name.equals("TreasureToken") ? "C21-" + name : name));
     }
 }

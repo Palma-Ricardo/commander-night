@@ -1,6 +1,7 @@
 package night.bridge.lobby;
 
 import mage.cards.decks.DeckCardLists;
+import mage.cards.repository.CardInfo;
 import night.bridge.ai.Brain;
 import night.bridge.ai.BudgetedBrain;
 import night.bridge.ai.FirstLegalMoveBrain;
@@ -28,6 +29,7 @@ import night.bridge.proto.LobbyState;
 import night.bridge.proto.ServerMsg;
 import night.bridge.ai.PassiveBrain;
 import night.bridge.lobby.deck.CardDb;
+import night.bridge.scenario.Printings;
 import night.bridge.scenario.Scenario;
 import night.bridge.scenario.ScenarioDirector;
 import night.bridge.scenario.ScenarioLoader;
@@ -44,6 +46,7 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -94,6 +97,10 @@ public final class LobbyService implements AutoCloseable {
         }
     }
 
+    /** Scenario games kept alive at once; creating one more retires the oldest. */
+    private static final int MAX_SCENARIO_GAMES = 4;
+    private static final java.util.concurrent.atomic.AtomicLong CREATED = new java.util.concurrent.atomic.AtomicLong();
+
     private static final class Lobby {
         final String code;
         final String hostUserId;
@@ -104,6 +111,8 @@ public final class LobbyService implements AutoCloseable {
         /** Set at launch; the recovery-join path resolves seats through it (design §10). */
         GameCoordinator game;
         long lastTouch = System.currentTimeMillis();
+        /** Creation order, for retiring the oldest scenario game first. */
+        final long created = CREATED.incrementAndGet();
 
         Lobby(String code, String hostUserId) {
             this.code = code;
@@ -154,13 +163,7 @@ public final class LobbyService implements AutoCloseable {
             // Reloading a scenario page asks for the scenario again. The previous run is
             // a throwaway: tear its game down now (it would otherwise sit on four XMage
             // sessions until the bridge restarts) and forget the lobby.
-            log.info("lobby {} (scenario '{}') retired by its host's next scenario",
-                    existing.code, existing.scenario.name());
-            if (existing.game != null) {
-                existing.game.close();
-            }
-            byCode.remove(existing.code);
-            byUser.remove(userId, existing);
+            retireScenario(existing, "its host asked for another");
             existing = null;
         }
         if (existing != null && !existing.started) {
@@ -184,6 +187,20 @@ public final class LobbyService implements AutoCloseable {
         }
         // a started lobby no longer holds its members (protocol §5) — this is the rematch flow
         String code = mintCode();
+        if (scenario != null) {
+            // Every test run and every screenshot is a new browser session, so the
+            // "host's next scenario" rule above never sees them. Keep the newest few.
+            List<Lobby> running = new ArrayList<>();
+            for (Lobby l : byCode.values()) {
+                if (l.scenario != null) {
+                    running.add(l);
+                }
+            }
+            running.sort(Comparator.comparingLong(l -> l.created));
+            for (int i = 0; i <= running.size() - MAX_SCENARIO_GAMES; i++) {
+                retireScenario(running.get(i), "more than " + MAX_SCENARIO_GAMES + " scenarios running");
+            }
+        }
         Lobby lobby = new Lobby(code, userId);
         lobby.scenario = scenario;
         byCode.put(code, lobby);
@@ -423,8 +440,34 @@ public final class LobbyService implements AutoCloseable {
         broadcast(lobby);
     }
 
+    /**
+     * A scenario game is a throwaway: tear it down (it holds four XMage sessions)
+     * and forget its lobby.
+     */
+    private void retireScenario(Lobby lobby, String why) {
+        log.info("lobby {} (scenario '{}') retired: {}", lobby.code, lobby.scenario.name(), why);
+        if (lobby.game != null) {
+            lobby.game.close();
+        }
+        byCode.remove(lobby.code);
+        for (SeatEntry seat : lobby.seats.values()) {
+            byUser.remove(seat.userId, lobby);
+        }
+        byUser.remove(lobby.hostUserId, lobby);
+    }
+
     private static boolean cardExists(String name) {
         return !CardDb.cards().findCards(name).isEmpty();
+    }
+
+    /** The name to hand XMage's cheat: one fixed printing per card ({@link Printings}). */
+    private static String pinPrinting(String name) {
+        List<Printings.Printing> rows = new ArrayList<>();
+        for (CardInfo c : CardDb.cards().findCards(name)) {
+            rows.add(new Printings.Printing(c.getSetCode(), c.getCardNumber()));
+        }
+        // no rows: the scenario already wrote SET-Name itself
+        return rows.isEmpty() ? name : Printings.pin(name, rows);
     }
 
     /**
@@ -503,7 +546,8 @@ public final class LobbyService implements AutoCloseable {
         GatedSink gate = new GatedSink(registry.sinkFor(hero.userId));
         ScenarioDirector director = new ScenarioDirector(scenario, "night-" + lobby.code,
                 Path.of(config.scenarios().xmageConfigDir()), usernames, displayNames,
-                name -> ScenarioLoader.bareName(name, LobbyService::cardExists), passive, gate);
+                name -> ScenarioLoader.bareName(name, LobbyService::cardExists),
+                LobbyService::pinPrinting, passive, gate);
         String heroUserId = hero.userId;
         SeatPump heroPump = coordinator.addSeat(heroUserId, hero.name, heroSession, gate,
                 config.logBackfill().buffer(), config.logBackfill().send(), config.keyframeEvery(),

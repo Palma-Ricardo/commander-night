@@ -1,0 +1,13 @@
+name: two-targets
+description: >
+  Jagged Lightning in hand: 3 damage to each of two target creatures, with three creatures on the
+  table to pick from. Exercises a multi-target pick (choose two, then submit) on opponents' boards.
+seats:
+  hero:
+    battlefield: [Mountain x5]
+    hand: [Jagged Lightning]
+  ai1:
+    battlefield: [Grizzly Bears x2]
+  ai2:
+    battlefield: [Hill Giant]
+  ai3: {}
