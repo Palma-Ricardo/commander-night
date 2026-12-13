@@ -11,7 +11,7 @@ import { PendingCommands } from '../src/net/pending';
 import { SessionWriter } from '../src/net/session';
 import type { Card, GameState, Id, Permanent, Prompt, ServerMsg, StateKeyframe } from '../src/protocol/protocol';
 import {
-  autoManaAction, hasReservedAbility, parseRemaining, planPayment, sourceProduction,
+  autoManaAction, hasReservedAbility, parseRemaining, pickManaAbility, planPayment, sourceProduction,
   wireAutoManaSolver, type PoolColor, type SourceInfo,
 } from '../src/state/automana';
 import { createStores, type Stores } from '../src/stores';
@@ -256,7 +256,7 @@ const ask = (promptId: number, remaining: string, sources: Id[], seq: number): P
 
 let stores: Stores;
 let ctx: RouteCtx;
-let sent: { kind: 'pool' | 'tap'; promptId: number; what: string }[];
+let sent: { kind: 'pool' | 'tap' | 'pick'; promptId: number; what: string }[];
 
 beforeEach(() => {
   const kv = memoryKV();
@@ -275,7 +275,9 @@ beforeEach(() => {
   // construction. clickManaSource mirrors the real action's probe recording so
   // route's cantPay carry-over sees the solver's clicks.
   wireAutoManaSolver(stores, {
-    answerPrompt: (promptId, a) => sent.push({ kind: 'pool', promptId, what: a.color }),
+    answerPrompt: (promptId, a) => sent.push(a.type === 'mana'
+      ? { kind: 'pool', promptId, what: a.color }
+      : { kind: 'pick', promptId, what: a.objectId }),
     clickManaSource: (promptId, sourceId) => {
       const p = stores.prompt.getState().pending;
       if (p?.kind === 'payMana') {
@@ -444,6 +446,98 @@ describe('wireAutoManaSolver — restricted pool mana (the L3H22Y loop)', () => 
     reask(71, ask(72, '{1}', ['isl1'], 5), 6);                           // island didn't apply either
     expect(stores.prompt.getState().autoPay).toBe('stood-down');         // strike 2 → stand down
     expect(sent).toHaveLength(2);
+  });
+});
+
+// ── the mana-ability picker ──────────────────────────────────────────────────
+
+const forgeOptions = [
+  { id: 'a-c', text: '1. {T}: Add {C}.' },
+  { id: 'a-r', text: '2. {T}: Add {R}. Battlefield Forge deals 1 damage to you.' },
+  { id: 'a-w', text: '3. {T}: Add {W}. Battlefield Forge deals 1 damage to you.' },
+];
+
+describe('pickManaAbility', () => {
+  it('picks the option making a color a colored pip needs', () => {
+    expect(pickManaAbility(forgeOptions, '{1}{R}')).toBe('a-r');
+    expect(pickManaAbility(forgeOptions, '{W}')).toBe('a-w');
+    expect(pickManaAbility(forgeOptions, '{R/W}')).toBe('a-r');
+  });
+
+  it('prefers the painless option for a generic-only remainder', () => {
+    expect(pickManaAbility(forgeOptions, '{2}')).toBe('a-c');
+    expect(pickManaAbility([...forgeOptions].reverse(), '{2}')).toBe('a-c');
+  });
+
+  it('reads a combined "or" line and any-color wording', () => {
+    expect(pickManaAbility([
+      { id: 'c', text: '1. {T}: Add {C}.' },
+      { id: 'bg', text: '2. {T}: Add {B} or {G}. Llanowar Wastes deals 1 damage to you.' },
+    ], '{G}')).toBe('bg');
+    expect(pickManaAbility([{ id: 'any', text: '1. {T}: Add one mana of any color.' }], '{U}')).toBe('any');
+  });
+
+  it('leaves the player to pick when nothing fits or the cost is unreadable', () => {
+    expect(pickManaAbility(forgeOptions, '{G}')).toBeUndefined();
+    expect(pickManaAbility(forgeOptions, '{S}')).toBeUndefined();
+    expect(pickManaAbility([{ id: 'm', text: '1. Morph {2}{R}' }, { id: 'f', text: '2. Cast face up' }],
+      '{1}')).toBeUndefined();
+  });
+});
+
+describe('wireAutoManaSolver — the mana-ability picker', () => {
+  const forge = land('forge', 'Battlefield Forge', {
+    text: ['{T}: Add {C}.', '{T}: Add {R} or {W}. Battlefield Forge deals 1 damage to you.'],
+  });
+  const picker = (promptId: number, seq: number, options = forgeOptions): Prompt => ({
+    t: 'game.prompt', seq, gameId: 'g1', promptId, kind: 'chooseAbility', message: 'Choose mana ability', options,
+  });
+
+  it("answers the picker after its own tap, and the chain carries on", () => {
+    route(keyframe(1, [forge, forest]), ctx);
+    route(ask(70, '{R}{G}', ['forge', 'forest'], 2), ctx);
+    expect(sent[0]).toEqual({ kind: 'tap', promptId: 70, what: 'forge' });
+    route(picker(71, 3), ctx);
+    expect(sent[1]).toEqual({ kind: 'pick', promptId: 71, what: 'a-r' });
+    expect(stores.prompt.getState().autoPay).toBe('paying');
+    route(ask(72, '{G}', ['forest'], 4), ctx);   // shrank: progress, chain goes on
+    expect(sent[2]).toEqual({ kind: 'tap', promptId: 72, what: 'forest' });
+  });
+
+  it('judges tap + pick together: a re-ask that did not shrink still strikes', () => {
+    const forge2 = land('forge2', 'Battlefield Forge', { text: forge.text });
+    route(keyframe(1, [forge, forge2]), ctx);
+    route(ask(70, '{R}', ['forge', 'forge2'], 2), ctx);
+    expect(sent[0]).toEqual({ kind: 'tap', promptId: 70, what: 'forge' });
+    route(picker(71, 3), ctx);
+    expect(sent[1]).toEqual({ kind: 'pick', promptId: 71, what: 'a-r' });
+    route(ask(72, '{R}', ['forge', 'forge2'], 4), ctx);   // no progress: retire forge, try forge2
+    expect(sent[2]).toEqual({ kind: 'tap', promptId: 72, what: 'forge2' });
+    route(picker(73, 5), ctx);
+    expect(sent[3]).toEqual({ kind: 'pick', promptId: 73, what: 'a-r' });
+    route(ask(74, '{R}', ['forge', 'forge2'], 6), ctx);   // second strike stands down
+    expect(sent).toHaveLength(4);
+    expect(stores.prompt.getState().autoPay).toBe('stood-down');
+  });
+
+  it('a second picker for the same tap goes to the player', () => {
+    route(keyframe(1, [forge]), ctx);
+    route(ask(70, '{R}', ['forge'], 2), ctx);
+    route(picker(71, 3), ctx);
+    route(picker(72, 4), ctx);
+    expect(sent.map(s => s.kind)).toEqual(['tap', 'pick']);
+    expect(stores.prompt.getState().autoPay).toBeUndefined();
+  });
+
+  it('leaves a picker the solver did not cause (no live chain, or auto-mana off)', () => {
+    route(keyframe(1, [forge]), ctx);
+    route(picker(70, 2), ctx);
+    expect(sent).toEqual([]);
+
+    stores.game.setState({ autoMana: false });
+    route(ask(71, '{R}', ['forge'], 3), ctx);
+    route(picker(72, 4), ctx);
+    expect(sent).toEqual([]);
   });
 });
 

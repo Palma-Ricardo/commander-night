@@ -16,6 +16,8 @@ export function AbilityOptions() {
   const prompt = useStore(appStores.prompt);
   const p = prompt.pending;
   if (p?.kind !== 'chooseAbility') return null;
+  // auto-mana answered this picker for its own tap (core automana.ts) — don't flash it
+  if (prompt.autoPay === 'paying') return null;
   return <Panel key={p.promptId} promptId={p.promptId} busy={prompt.inflight}
     options={p.options} actedOn={prompt.actedOn} />;
 }

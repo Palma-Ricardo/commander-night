@@ -103,12 +103,7 @@ export function sourceProduction(card: Card, commanderColors: PoolColor[] = []):
     if (c !== undefined) alts.push([c]);
   }
   for (const line of card.text) {
-    const m = TAP_ADD.exec(line.trim());
-    if (m === null) continue;
-    // a painland line runs on past the Add clause ("{T}: Add {B} or {R}.
-    // {this} deals 1 damage to you.") — the rider isn't part of what it makes
-    const clause = m[1]!.split(/\.\s/)[0]!;
-    for (const alt of parseAddClause(clause, commanderColors) ?? []) alts.push(alt);
+    for (const alt of lineProduction(line, commanderColors) ?? []) alts.push(alt);
   }
   // dedupe identical alternatives (a Tundra's subtypes need no text help)
   const seen = new Set<string>();
@@ -119,6 +114,16 @@ export function sourceProduction(card: Card, commanderColors: PoolColor[] = []):
     return true;
   });
   return unique.length > 0 ? unique : undefined;
+}
+
+/** One "{T}: Add …" line's production, or undefined when it isn't a plain,
+ *  readable mana line. A painland line runs on past the Add clause ("{T}: Add
+ *  {B} or {R}. {this} deals 1 damage to you.") — the rider isn't part of what it
+ *  makes, so the clause is cut at the first sentence break. */
+function lineProduction(line: string, commanderColors: PoolColor[]): Production | undefined {
+  const m = TAP_ADD.exec(line.trim());
+  if (m === null) return undefined;
+  return parseAddClause(m[1]!.split(/\.\s/)[0]!, commanderColors);
 }
 
 /** The clause after "Add", split on " or " into alternatives; each must be a
@@ -354,10 +359,48 @@ export function autoManaAction(
   return first.kind === 'pool' ? { act: 'pool', color: first.color } : { act: 'tap', sourceId: first.id };
 }
 
+// ── the mana-ability picker ──────────────────────────────────────────────────
+
+/** XMage's mana-ability picker, answered on the solver's behalf. When the solver
+ *  taps a source with several mana abilities (Battlefield Forge: {C}, or {R}/{W}
+ *  for 1 damage), XMage asks which one before the next payMana re-ask — options
+ *  numbered like "2. {T}: Add {R}. Battlefield Forge deals 1 damage to you.".
+ *  Pick, against the cost that was left when we tapped:
+ *    1. an option making a color a colored pip still needs;
+ *    2. else, when generic remains, any readable option;
+ *  ties go to an option with no rider sentence (no pain damage for a generic
+ *  pip), then to the offered order. Undefined when nothing fits (or an option
+ *  is unreadable and nothing readable fits) — the player picks. */
+export function pickManaAbility(
+  options: { id: Id; text: string }[],
+  remaining: string,
+  commanderColors: PoolColor[] = [],
+): Id | undefined {
+  const pips = parseRemaining(remaining);
+  if (pips === undefined) return undefined;
+  let best: { id: Id; score: number } | undefined;
+  for (const o of options) {
+    const line = o.text.trim().replace(/^\d+\.\s*/, '');
+    const alts = lineProduction(line, commanderColors);
+    if (alts === undefined) continue;
+    const colored = alts.some(a => a.some(c => pips.colored.some(pip => pip.has(c))));
+    const fit = colored ? 2 : pips.generic > 0 ? 1 : 0;
+    if (fit === 0) continue;
+    const riderFree = !/\.\s+\S/.test(line.replace(/\.?\)?$/, ''));
+    const score = fit * 2 + (riderFree ? 1 : 0);
+    if (best === undefined || score > best.score) best = { id: o.id, score };
+  }
+  return best?.id;
+}
+
 // ── wiring ───────────────────────────────────────────────────────────────────
 
 export interface AutoManaActions {
-  answerPrompt(promptId: number, answer: { type: 'mana'; color: PoolColor }): void;
+  /** A pool spend ({type:'mana'}), or a mana-ability picker pick ({type:'object'}). */
+  answerPrompt(
+    promptId: number,
+    answer: { type: 'mana'; color: PoolColor } | { type: 'object'; objectId: Id },
+  ): void;
   /** Source clicks go through the probe-recording action so the no-progress
    *  machinery (route's cantPay carry-over) sees the solver's clicks too. */
   clickManaSource(promptId: number, sourceId: Id): void;
@@ -376,6 +419,12 @@ export interface AutoManaActions {
  *   - a source tap that doesn't shrink the cost retires that source;
  *   - two consecutive no-progress clicks stand the solver down for the chain.
  *
+ *  A mana-ability picker (chooseAbility) arriving right after the solver's own
+ *  source tap is part of that click: the solver answers it (pickManaAbility)
+ *  and the chain carries on, the tap + pick judged together by the next
+ *  re-ask. Any other non-payMana prompt — or a picker after a player's own
+ *  click, or one the solver can't fit — ends the chain and stays manual.
+ *
  *  Real progress (the cost shrank) forgets the strike count. Toggling auto-mana
  *  on mid-ask re-solves the current ask with a fresh chain — the player asked.
  *  Returns the unsubscribe. */
@@ -390,6 +439,8 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
      *  for the rest of the chain (restricted pool mana; a source XMage won't tap) */
     deadPool: Set<PoolColor>;
     deadSources: Set<Id>;
+    /** the picker after our last tap is answered — a second one goes manual */
+    picked?: boolean;
   }
   let chain: Chain | undefined;
 
@@ -400,6 +451,7 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
     // so pending clears for one tick. Keep the chain across that bare gap; only
     // a real non-payMana prompt ends it.
     if (p === undefined) return;
+    if (p.kind === 'chooseAbility' && answerPicker(p)) return;
     if (p.kind !== 'payMana') { chain = undefined; return; }
     if (!stores.game.getState().autoMana) return;   // manual flow; chain survives a quick off/on
     const state = stores.game.getState().state;
@@ -421,6 +473,7 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
     chain.acted = false;
     chain.lastPool = undefined;
     chain.lastSource = undefined;
+    chain.picked = false;
     if (chain.stood) { stores.prompt.setState({ autoPay: 'stood-down' }); return; }
 
     const cantPay = chain.deadSources.size > 0 ? [...s.cantPay, ...chain.deadSources] : s.cantPay;
@@ -437,6 +490,24 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
     stores.prompt.setState({ autoPay: 'paying' });
     if (decision.act === 'pool') actions.answerPrompt(p.promptId, { type: 'mana', color: decision.color });
     else actions.clickManaSource(p.promptId, decision.sourceId);
+  };
+
+  /** Answer a mana-ability picker that follows the solver's own source tap.
+   *  True when answered (the chain lives on); false leaves it to the player. */
+  const answerPicker = (p: Extract<Prompt, { kind: 'chooseAbility' }>): boolean => {
+    if (chain === undefined || chain.stood || chain.picked) return false;
+    if (!chain.acted || chain.lastSource === undefined || chain.lastRemaining === undefined) return false;
+    const g = stores.game.getState();
+    if (!g.autoMana || g.state === undefined) return false;
+    const commanderColors = (me(g.state)?.commandZone ?? [])
+      .filter(c => c.kind === 'commander')
+      .flatMap(c => c.colors) as PoolColor[];
+    const pick = pickManaAbility(p.options, chain.lastRemaining, commanderColors);
+    if (pick === undefined) return false;
+    chain.picked = true;
+    stores.prompt.setState({ autoPay: 'paying' });
+    actions.answerPrompt(p.promptId, { type: 'object', objectId: pick });
+    return true;
   };
 
   const unsubPrompt = stores.prompt.subscribe(s => {
