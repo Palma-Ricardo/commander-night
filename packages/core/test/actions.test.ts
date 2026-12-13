@@ -334,3 +334,71 @@ describe('persistence', () => {
     expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 3, keyframesMode: true });
   });
 });
+
+describe('scenario harness (protocol §5 scenario lobbies)', () => {
+  const lobbyAfterCreate = (cmd: ClientMsg): CommandReply => {
+    if (cmd.t === 'lobby.create') {
+      queueMicrotask(() => stores.lobby.setState({
+        state: { t: 'lobby.state', code: 'SC3NAR', hostUserId: 'u1', seats: [] },
+      }));
+    }
+    return { t: 'ack', re: cmd.id };
+  };
+
+  it('startScenario is create{scenario} + join, with no deck or ready step', async () => {
+    scripted = lobbyAfterCreate;
+    await actions.startScenario('creature-type-choice');
+    expect(sent.map(c => c.t)).toEqual(['lobby.create', 'lobby.join']);
+    expect(sent[0]).toMatchObject({ scenario: 'creature-type-choice' });
+    // no sign-in step: the hero seat gets a default name
+    expect(sent[1]).toMatchObject({ code: 'SC3NAR', displayName: 'Hero' });
+    expect(stores.scenario.getState()).toMatchObject({
+      name: 'creature-type-choice', ready: false, error: undefined,
+    });
+  });
+
+  it('uses the stored display name when there is one', async () => {
+    actions.setDisplayName('Ricardo');
+    scripted = lobbyAfterCreate;
+    await actions.startScenario('creature-type-choice');
+    expect(sent[1]).toMatchObject({ displayName: 'Ricardo' });
+  });
+
+  it("records the bridge's refusal instead of throwing", async () => {
+    scripted = cmd => ({
+      t: 'error', re: cmd.id, code: 'LOBBY_STATE',
+      message: 'scenarios are not enabled on this bridge (scenarios.enabled)',
+    });
+    await actions.startScenario('creature-type-choice');
+    expect(sent.map(c => c.t)).toEqual(['lobby.create']);
+    expect(stores.scenario.getState().error).toContain('not enabled');
+  });
+
+  it('openScenarioOnConnect drops the resume anchor and starts once, on the first ready', async () => {
+    kv.set(KEYS.resume, JSON.stringify({ gameId: 'old', lastSeq: 9 }));
+    stores.session.setState({ resume: { gameId: 'old', lastSeq: 9 } });
+    scripted = lobbyAfterCreate;
+
+    actions.openScenarioOnConnect('creature-type-choice');
+    expect(kv.get(KEYS.resume)).toBeNull();
+    expect(stores.session.getState().resume).toBeUndefined();
+    expect(stores.scenario.getState().name).toBe('creature-type-choice');   // setup screen shows at once
+    expect(sent).toEqual([]);                                               // nothing before the socket is ready
+
+    stores.connection.setState({ status: 'ready' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(sent.map(c => c.t)).toEqual(['lobby.create', 'lobby.join']);
+
+    // a reconnect later resumes the running game; it must not start another
+    stores.connection.setState({ status: 'dropped' });
+    stores.connection.setState({ status: 'ready' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(sent.length).toBe(2);
+  });
+
+  it('leaveGame clears the scenario', () => {
+    stores.scenario.setState({ name: 'creature-type-choice', ready: true });
+    actions.leaveGame();
+    expect(stores.scenario.getState().name).toBeUndefined();
+  });
+});

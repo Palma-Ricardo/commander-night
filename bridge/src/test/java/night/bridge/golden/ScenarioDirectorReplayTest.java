@@ -162,6 +162,12 @@ class ScenarioDirectorReplayTest {
             GamePrompt prompt = assertInstanceOf(GamePrompt.class, browser.get(2));
             assertEquals(GamePrompt.Kind.PRIORITY, prompt.kind());
             assertTrue(director.isReady());
+            for (ServerMsg msg : browser) {
+                if (msg instanceof night.bridge.proto.LogEntry line) {
+                    assertFalse(line.kind() == night.bridge.proto.LogEntry.Kind.STATUS,
+                            "no stale status banner in the hand-over's log tail: " + line.text());
+                }
+            }
 
             assertEquals(3, sent.size(), "one answer per ask, and the hero's prompt is the browser's: " + sent);
             assertEquals(1, cheats.size());

@@ -45,6 +45,11 @@ export interface NightSnapshot {
    *  to spin silently until the game deadline. Live-caught 2026-07-24 when the dev
    *  server died mid-run and the specs kept polling for another 8 minutes. */
   socket: SocketStatus;
+  /** Scenario harness (protocol §5): null unless this page asked for a scenario.
+   *  `ready` is the edge a scenario spec waits on — the board is built and the
+   *  keyframe is on its way; `problems` must be empty for the board to be the
+   *  one the file describes; `error` is a refusal to start it at all. */
+  scenario: { name: string; ready: boolean; problems: string[]; error: string | null } | null;
 }
 
 /** The pending prompt exactly as the wire sent it (protocol §8), plus the
@@ -128,6 +133,12 @@ declare global {
   }
 }
 
+function scenarioView(stores: Stores): NightSnapshot['scenario'] {
+  const s = stores.scenario.getState();
+  return s.name === undefined ? null
+    : { name: s.name, ready: s.ready, problems: [...s.problems], error: s.error ?? null };
+}
+
 /** The view-independent half: snapshot, the pending prompt, and the semantic
  *  actions, all backed by the shared stores/actions. The `NightHarnessView` half
  *  is supplied per-client by installHarness(). */
@@ -152,6 +163,7 @@ export function createCoreHarness(
       turn: g.state?.turn.n ?? null,
       seats: g.state?.players.length ?? 0,
       socket: stores.connection.getState().status,
+      scenario: scenarioView(stores),
     };
   };
 

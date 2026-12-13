@@ -272,3 +272,23 @@ describe('route', () => {
     expect(kv.get(KEYS.resume)).toBeNull();
   });
 });
+
+describe('scenario.ready (protocol §5 scenario lobbies)', () => {
+  it('marks the scenario ready', () => {
+    stores.scenario.setState({ name: 'creature-type-choice' });
+    route(sample('scenario.ready.json'), ctx);
+    expect(stores.scenario.getState()).toMatchObject({
+      name: 'creature-type-choice', ready: true, problems: [],
+    });
+    expect(stores.notices.getState().toasts).toEqual([]);
+  });
+
+  it('keeps the problems and says them out loud', () => {
+    route(sample('scenario.ready.problems.json'), ctx);
+    const problems = stores.scenario.getState().problems;
+    expect(problems).toEqual(['hero.hand: wanted 1 × Patchwork Banner, found 0']);
+    expect(stores.notices.getState().toasts.map(t => t.text)).toEqual([
+      'scenario creature-type-choice: hero.hand: wanted 1 × Patchwork Banner, found 0',
+    ]);
+  });
+});

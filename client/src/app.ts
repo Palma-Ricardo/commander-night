@@ -2,6 +2,7 @@
 // from here; tests and headless runs build their own stacks via the factories.
 
 import { recorder } from '@night/core/dev/recorder';
+import { parseScenarioQuery } from '@night/core/deeplink';
 import { createCoreHarness, installHarness, sceneFromState } from '@night/core/harness';
 import { createScryfallResolver } from '@night/core/images/scryfall';
 import { createActions } from '@night/core/net/actions';
@@ -38,6 +39,10 @@ export const appScryfall = createScryfallResolver({ kv: appKV });
 export const appActions = createActions(appStores, appManager, appKV, { scryfall: appScryfall });
 
 export function bootApp(): void {
+  // `?scenario=<name>`: land on a scripted board (the scenario harness); inert
+  // unless the bridge runs with scenarios enabled against a test-mode XMage.
+  const scenario = typeof location !== 'undefined' ? parseScenarioQuery(location.search) : null;
+  if (scenario !== null) appActions.openScenarioOnConnect(scenario);
   appManager.connect();
 }
 

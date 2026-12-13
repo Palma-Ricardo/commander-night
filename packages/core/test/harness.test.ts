@@ -89,6 +89,18 @@ describe('snapshot', () => {
     expect(after.turn).toBe(keyframe.state.turn.n);
   });
 
+  it('reports the scenario: null normally, then the ready edge and its problems', () => {
+    expect(night.snapshot().scenario).toBeNull();
+    stores.scenario.setState({ name: 'creature-type-choice' });
+    expect(night.snapshot().scenario).toEqual({
+      name: 'creature-type-choice', ready: false, problems: [], error: null,
+    });
+    stores.scenario.setState({ ready: true, problems: ['hero.hand: missing'] });
+    expect(night.snapshot().scenario).toMatchObject({ ready: true, problems: ['hero.hand: missing'] });
+    stores.scenario.setState({ error: 'not enabled' });
+    expect(night.snapshot().scenario?.error).toBe('not enabled');
+  });
+
   it('surfaces payRemaining and combatRole — the two progress signals the driver needs', () => {
     route(payMana, ctx);
     expect(night.snapshot().payRemaining)

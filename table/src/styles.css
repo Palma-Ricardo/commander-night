@@ -637,6 +637,7 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
 }
 .bumped-screen p { color: var(--muted); }
 .bumped-screen .use-here { margin-top: 1rem; font-size: 1rem; padding: 0.5rem 1.5rem; }
+.scenario-setup .scenario-error { color: var(--error); white-space: pre-wrap; text-align: left; }
 
 /* fatal, full-screen (prompts-on-the-table §5): same shape as .bumped-screen */
 .fatal-screen {

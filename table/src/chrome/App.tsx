@@ -30,6 +30,7 @@ export function App() {
   const conn = useStore(appStores.connection, s => s);
   const inLobby = useStore(appStores.lobby, s => s.state !== undefined);
   const inGame = useStore(appStores.game, s => s.state !== undefined);
+  const scenario = useStore(appStores.scenario, s => s);
 
   // §10: the takeover screen replaces everything — reconnect only on explicit
   // user action (two tabs auto-bumping each other is a fork bomb).
@@ -74,7 +75,7 @@ export function App() {
     );
   }
 
-  const screen = inGame ? 'game' : inLobby ? 'lobby' : 'home';
+  const screen = inGame ? 'game' : scenario.name !== undefined ? 'scenario' : inLobby ? 'lobby' : 'home';
   const showReconnect = conn.status === 'idle';
 
   return (
@@ -95,9 +96,26 @@ export function App() {
 
       {screen === 'home' && <div className="table-screen"><Home /></div>}
       {screen === 'lobby' && <div className="table-screen"><Lobby /></div>}
+      {screen === 'scenario' && (
+        <div className="table-screen"><ScenarioSetup name={scenario.name!} error={scenario.error} /></div>
+      )}
       {screen === 'game' && <GameOverlay />}
 
       <Toaster />
+    </div>
+  );
+}
+
+/** Scenario harness (docs/plans/2026-12-12-scenario-harness.md): the page asked
+ *  for a scenario and the bridge is building the board, which it does in silence.
+ *  Shown instead of the home/lobby screens until the keyframe lands, or for good
+ *  if the bridge refused. Reuses the takeover panel's styling. */
+function ScenarioSetup({ name, error }: { name: string; error?: string }) {
+  return (
+    <div className="bumped-screen scenario-setup">
+      <h1>{error === undefined ? 'Setting up scenario' : 'Scenario failed'}</h1>
+      <p><code>{name}</code></p>
+      {error !== undefined && <p className="scenario-error">{error}</p>}
     </div>
   );
 }

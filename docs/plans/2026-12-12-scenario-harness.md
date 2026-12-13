@@ -1,6 +1,6 @@
 # Scenario harness — deterministic board states on the live stack
 
-**Status:** 2026-12-12. S0 (section 10) and S1 (section 11) done; S2 onward not implemented.
+**Status:** 2026-12-12. S0 (section 10), S1 (section 11) and S2 (section 12) done; S3 and S4 not implemented.
 
 ## 1. Goal
 
@@ -319,3 +319,39 @@ Bridge side, on branch `scenario-harness`. Unit tier 370 green; the scenario tie
 
 Left for S2: the client deep link, the harness snapshot field, and making use of `scenario.ready`.
 Not built: `emblem` / `loyalty` / `stack` cheat zones (add when a scenario needs one).
+
+## 12. S2 as built (2026-12-12)
+
+`/?scenario=<name>` lands on the board in both clients. Checked by hand in the built-in browser:
+the table client on `creature-type-choice` (cast the Banner through `window.__night`, pass, and the
+415-option creature-type chooser is on screen), the classic client on `turn-two-combat`, and the
+refusal screen for an unknown name. Unit tiers: core 328, classic 30, table 253, bridge 370; the
+scenario tier still 3/3.
+
+- **Core.** A `scenario` store (`name`, `ready`, `problems`, `error`); `route` records
+  `scenario.ready` and toasts each problem; `actions.startScenario` is `lobby.create {scenario}` +
+  `lobby.join` (display name defaults to "Hero", so no sign-in step);
+  `actions.openScenarioOnConnect` drops any resume anchor and starts the scenario on the first
+  `ready` only; `parseScenarioQuery` in `deeplink.ts`.
+- **Harness.** `snapshot().scenario` is `null` or `{ name, ready, problems, error }`. Specs wait on
+  `ready`, then assert `problems` is empty and `error` is null.
+- **Both shells** show a "Setting up scenario" panel in place of home/lobby until the keyframe
+  lands, and the bridge's reason if it refuses.
+- **Reload is reset.** Loading the link again starts the scenario afresh. The bridge retires the
+  host's previous scenario lobby and tears its game down, so reloading does not pile up XMage
+  sessions.
+- **Bridge fix found in the browser:** the hand-over's log tail no longer carries status lines.
+  The setup's "… has joined" lines arrived after the only keyframe and sat on screen as a banner.
+- `bridge.yaml` (dev tier) now has `scenarios.enabled: true`; `.claude/launch.json` defines the
+  `table` and `classic` dev servers for the browser pane.
+
+Findings for S3/S4:
+
+- **Printings are random unless pinned.** XMage's cheat picks a random printing of each card, so
+  art differs between runs, and it can pick one Scryfall has no image for (a Sol Ring `40K/252*`
+  came back 404). Scenarios meant for visual review should pin `SET-Card Name`. Having the loader
+  pin a deterministic printing itself is a candidate for S3.
+- **Time to board in a browser is about 6 s** for a turn-1 scenario, not 3: connecting the four
+  XMage sessions takes about 4 s of it, serially. Parallel connects would roughly halve that.
+- A page-level observation, not a harness one: the creature-type chooser lists its 415 options in
+  XMage's order, unsorted and with no filter.

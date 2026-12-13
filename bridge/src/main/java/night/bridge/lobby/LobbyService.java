@@ -150,6 +150,19 @@ public final class LobbyService implements AutoCloseable {
             return;
         }
         Lobby existing = byUser.get(userId);
+        if (existing != null && existing.scenario != null && cmd.scenario() != null) {
+            // Reloading a scenario page asks for the scenario again. The previous run is
+            // a throwaway: tear its game down now (it would otherwise sit on four XMage
+            // sessions until the bridge restarts) and forget the lobby.
+            log.info("lobby {} (scenario '{}') retired by its host's next scenario",
+                    existing.code, existing.scenario.name());
+            if (existing.game != null) {
+                existing.game.close();
+            }
+            byCode.remove(existing.code);
+            byUser.remove(userId, existing);
+            existing = null;
+        }
         if (existing != null && !existing.started) {
             reply.accept(Err.re(cmd.id(), ErrorCode.LOBBY_STATE, "already in a lobby"));
             return;

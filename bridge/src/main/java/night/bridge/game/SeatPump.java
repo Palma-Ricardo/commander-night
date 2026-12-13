@@ -412,7 +412,7 @@ public final class SeatPump implements AutoCloseable {
      */
     public boolean resume(long lastSeq) {
         try {
-            exec.execute(() -> replayForResume(lastSeq));
+            exec.execute(() -> replayForResume(lastSeq, true));
             return true;
         } catch (RejectedExecutionException e) {
             return false;
@@ -445,19 +445,24 @@ public final class SeatPump implements AutoCloseable {
      * the sink), immediately followed by the §14 resume replay, so the browser's
      * first game messages are a keyframe and the pending prompt, with nothing in
      * between.
+     *
+     * <p>The log tail that follows leaves status lines out. A status line is a
+     * banner the client shows until the next keyframe (protocol §10), and the
+     * setup's own ("… has joined") would arrive after the only keyframe and stay
+     * on screen over a board they have nothing to say about.
      */
     public void handOver(Runnable open) {
         try {
             exec.execute(() -> {
                 open.run();
-                replayForResume(-1);
+                replayForResume(-1, false);
             });
         } catch (RejectedExecutionException e) {
             // torn down
         }
     }
 
-    private void replayForResume(long lastSeq) {
+    private void replayForResume(long lastSeq, boolean statusLines) {
         if (gameIdStr == null) {
             return; // resume raced startMatch — the first callbacks will paint state
         }
@@ -471,7 +476,7 @@ public final class SeatPump implements AutoCloseable {
         }
         List<LogEntry> tail = new ArrayList<>();
         for (LogEntry e : logRing) {
-            if (e.seq() > lastSeq) {
+            if (e.seq() > lastSeq && (statusLines || e.kind() != LogEntry.Kind.STATUS)) {
                 tail.add(e);
             }
         }

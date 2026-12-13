@@ -4,6 +4,7 @@
 // the harness scene() reads the live table's actors.
 
 import { recorder } from '@night/core/dev/recorder';
+import { parseScenarioQuery } from '@night/core/deeplink';
 import { createCoreHarness, installHarness, sceneFromState } from '@night/core/harness';
 import { createScryfallResolver } from '@night/core/images/scryfall';
 import { createActions } from '@night/core/net/actions';
@@ -81,6 +82,11 @@ export function bootApp(): void {
     // glow has a review loop of its own (Issues.txt #2).
     if (location.search.includes('aim')) setTimeout(() => seedAimDemo(appStores), 600);
   }
+  // `?scenario=<name>`: land on a scripted board (the scenario harness). The
+  // bridge refuses unless it runs with scenarios enabled against a test-mode
+  // XMage, so the link is inert anywhere else.
+  const scenario = typeof location !== 'undefined' ? parseScenarioQuery(location.search) : null;
+  if (scenario !== null) appActions.openScenarioOnConnect(scenario);
   appManager.connect();
 }
 

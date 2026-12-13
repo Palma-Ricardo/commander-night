@@ -21,3 +21,20 @@ describe('deep link', () => {
     expect(parseJoinHash(new URL(url).hash)).toBe('XKCD42');
   });
 });
+
+describe('scenario deep link', () => {
+  it('reads ?scenario=<name>', async () => {
+    const { parseScenarioQuery } = await import('../src/deeplink');
+    expect(parseScenarioQuery('?scenario=creature-type-choice')).toBe('creature-type-choice');
+    expect(parseScenarioQuery('?debug&scenario=turn_two')).toBe('turn_two');
+  });
+
+  it('is null for anything that is not a plain scenario file name', async () => {
+    const { parseScenarioQuery } = await import('../src/deeplink');
+    expect(parseScenarioQuery('')).toBeNull();
+    expect(parseScenarioQuery('?demo')).toBeNull();
+    expect(parseScenarioQuery('?scenario=')).toBeNull();
+    expect(parseScenarioQuery('?scenario=../etc/passwd')).toBeNull();
+    expect(parseScenarioQuery('?scenario=has space')).toBeNull();
+  });
+});
