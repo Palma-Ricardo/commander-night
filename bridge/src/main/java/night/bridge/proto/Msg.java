@@ -36,6 +36,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = PromptDone.class, name = "game.promptDone"),
         @JsonSubTypes.Type(value = LogEntry.class, name = "game.log"),
         @JsonSubTypes.Type(value = GameOver.class, name = "game.over"),
+        // scenario harness
+        @JsonSubTypes.Type(value = ScenarioReady.class, name = "scenario.ready"),
         // chat
         @JsonSubTypes.Type(value = ChatSend.class, name = "chat.send"),
 })

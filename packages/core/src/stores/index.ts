@@ -11,6 +11,7 @@ import { createLobbyStore } from './lobby';
 import { createLogStore } from './log';
 import { createNoticesStore } from './notices';
 import { createPromptStore } from './prompt';
+import { createScenarioStore } from './scenario';
 import { createSessionStore } from './session';
 import { createSettingsStore } from './settings';
 import type { KV } from './storage';
@@ -21,6 +22,7 @@ export type { LobbyStoreState } from './lobby';
 export type { LogStoreState } from './log';
 export type { Notice, NoticesState } from './notices';
 export type { PromptStoreState } from './prompt';
+export type { ScenarioState } from './scenario';
 export type { ResumeAnchor, SessionState } from './session';
 export type { SettingsState } from './settings';
 
@@ -33,6 +35,7 @@ export interface Stores {
   log: ReturnType<typeof createLogStore>;
   notices: ReturnType<typeof createNoticesStore>;
   settings: ReturnType<typeof createSettingsStore>;
+  scenario: ReturnType<typeof createScenarioStore>;
 }
 
 export function createStores(kv: KV): Stores {
@@ -45,5 +48,6 @@ export function createStores(kv: KV): Stores {
     log: createLogStore(),
     notices: createNoticesStore(),
     settings: createSettingsStore(kv),
+    scenario: createScenarioStore(),
   };
 }

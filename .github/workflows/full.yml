@@ -1,6 +1,7 @@
 # Full tier: everything that needs a running XMage server. The bridge live tests
 # (mvn -Plive) and the e2e Playwright specs against the table client: the live job and
-# one e2e job per spec, all in parallel, each with its own XMage server. Runs on demand
+# one e2e job per spec, plus the scenario harness (deterministic boards, XMage in test
+# mode), all in parallel, each with its own XMage server. Runs on demand
 # ("Run workflow", any branch) and nightly on main, where it's skipped if main's head
 # already passed a full run.
 name: Full
@@ -164,6 +165,82 @@ jobs:
             e2e/test-results/
             test-results/
             bridge/logs/tap/
+            ${{ runner.temp }}/bridge.log
+            ${{ runner.temp }}/table.log
+            ${{ runner.temp }}/xmage-server.log
+
+  # The scenario harness (docs/plans/2026-12-12-scenario-harness.md): boards built by
+  # XMage's test-mode cheat, so every assertion here is a hard one. The bridge tier
+  # first (it needs only XMage), then the Playwright specs against the table client.
+  scenarios:
+    name: Scenarios (bridge tier + table specs)
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            25
+          cache: maven
+          cache-dependency-path: bridge/pom.xml
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps chromium
+
+      - uses: ./.github/actions/xmage-server
+        with:
+          test-mode: 'true'
+
+      # The tier skips itself when the server is not in test mode; a skip here means
+      # the setup is broken, not that the tests passed.
+      - name: mvn -Pscenario test
+        working-directory: bridge
+        run: |
+          mvn -B -Pscenario test | tee "$RUNNER_TEMP/scenario-tier.log"
+          if ! grep -Eq 'Tests run: [1-9][0-9]*, Failures: 0, Errors: 0, Skipped: 0$' "$RUNNER_TEMP/scenario-tier.log"; then
+            echo "::error::the scenario tier skipped tests or ran none"; exit 1
+          fi
+
+      - name: Start the bridge and the table dev server
+        run: |
+          (cd bridge && nohup mvn -B -q -Prun compile exec:exec > "$RUNNER_TEMP/bridge.log" 2>&1 &)
+          (cd table && nohup npm run dev > "$RUNNER_TEMP/table.log" 2>&1 &)
+          for i in $(seq 1 90); do
+            if (exec 3<>/dev/tcp/127.0.0.1/8484) 2>/dev/null && curl -sf -o /dev/null http://localhost:5273; then
+              echo "bridge + table up after $((i * 2)) s"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::bridge (:8484) or table dev server (:5273) not up within 180 s"
+          tail -30 "$RUNNER_TEMP/bridge.log" "$RUNNER_TEMP/table.log"
+          exit 1
+
+      - name: playwright test scenarios/
+        run: npm run e2e:scenarios
+
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenarios-diagnostics
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            e2e/test-results/
+            test-results/
+            bridge/logs/tap/
+            ${{ runner.temp }}/scenario-tier.log
             ${{ runner.temp }}/bridge.log
             ${{ runner.temp }}/table.log
             ${{ runner.temp }}/xmage-server.log

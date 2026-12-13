@@ -36,12 +36,13 @@ export function hello(
   };
 }
 
-export function lobbyCreate(ctx: CommandContext, opts: { name?: string } = {}): LobbyCreate {
+export function lobbyCreate(ctx: CommandContext, opts: { name?: string; scenario?: string } = {}): LobbyCreate {
   return {
     t: 'lobby.create',
     id: ctx.mintId(),
     format: 'commander-ffa',
     ...(opts.name !== undefined ? { name: opts.name } : {}),
+    ...(opts.scenario !== undefined ? { scenario: opts.scenario } : {}),
   };
 }
 

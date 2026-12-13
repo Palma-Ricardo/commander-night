@@ -22,6 +22,7 @@ const files = fs.readdirSync(samplesDir).filter(f => f.endsWith('.json')).sort()
 const SERVER_TYPES = new Set([
   'session.welcome', 'ack', 'error', 'lobby.state',
   'game.state', 'game.patch', 'game.prompt', 'game.promptDone', 'game.log', 'game.over',
+  'scenario.ready',
 ]);
 
 // filename → builder invocation reproducing it. The mint is pinned to the sample's
@@ -36,6 +37,7 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
     token: 'kZ1xW3vJqL8mN5aPbT9cDg', stateMode: 'keyframes',
   }),
   'lobby.create.json': c => cmd.lobbyCreate(c, { name: 'Tuesday Night' }),
+  'lobby.create.scenario.json': c => cmd.lobbyCreate(c, { scenario: 'creature-type-choice' }),
   'lobby.join.json': c => cmd.lobbyJoin(c, { code: 'XKCD42', displayName: 'Ricardo' }),
   'lobby.deck.json': c => cmd.lobbyDeck(c, {
     format: 'dck',
@@ -83,8 +85,8 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
 };
 
 describe('conformance corpus', () => {
-  it('holds the complete 52-sample set', () => {
-    expect(files.length).toBe(52);
+  it('holds the complete 55-sample set', () => {
+    expect(files.length).toBe(55);
   });
 
   it('covers every sample in exactly one direction', () => {

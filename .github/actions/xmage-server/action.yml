@@ -4,6 +4,13 @@ description: >
   local Maven repo, link the card DB, and start the server on :17171 (Java 8, -Xmx2048m
   like prod). Expects actions/setup-java to have installed Java 8 and 25 (25 as default).
 
+inputs:
+  test-mode:
+    description: >
+      Start XMage with -Dxmage.testMode=true (the scenario harness's cheat). It turns off
+      password checks and deck validation server-wide: CI and local development only.
+    default: 'false'
+
 runs:
   using: composite
   steps:
@@ -35,9 +42,11 @@ runs:
 
     - name: Start the XMage server
       shell: bash
+      env:
+        XMAGE_FLAGS: ${{ inputs.test-mode == 'true' && '-Dxmage.testMode=true' || '' }}
       run: |
         cd vendor/xmage-dist/xmage/mage-server
-        nohup "$JAVA_HOME_8_X64/bin/java" -Xmx2048m -Djava.awt.headless=true \
+        nohup "$JAVA_HOME_8_X64/bin/java" -Xmx2048m -Djava.awt.headless=true $XMAGE_FLAGS \
           -jar lib/mage-server-*.jar > "$RUNNER_TEMP/xmage-server.log" 2>&1 &
         # First start builds the card DB (~95k cards) before listening: ~20 s.
         for i in $(seq 1 90); do

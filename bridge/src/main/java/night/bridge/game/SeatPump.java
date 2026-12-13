@@ -412,14 +412,57 @@ public final class SeatPump implements AutoCloseable {
      */
     public boolean resume(long lastSeq) {
         try {
-            exec.execute(() -> replayForResume(lastSeq));
+            exec.execute(() -> replayForResume(lastSeq, true));
             return true;
         } catch (RejectedExecutionException e) {
             return false;
         }
     }
 
-    private void replayForResume(long lastSeq) {
+    /**
+     * Scenario harness (design §5.3): ask XMage to run the cheat for this seat.
+     * This is a separate RPC, not a positional answer; XMage responds with a
+     * "Choose commands group to run" choice ask, which arrives like any other.
+     */
+    public void requestCheat() {
+        try {
+            exec.execute(() -> {
+                if (gameId == null || playerId == null || over) {
+                    log.warn("cheat requested with no live game — ignored");
+                    return;
+                }
+                boolean ok = xmage.session().cheatShow(gameId, playerId);
+                log.info("scenario cheat requested -> {}", ok);
+            });
+        } catch (RejectedExecutionException e) {
+            // torn down
+        }
+    }
+
+    /**
+     * Scenario harness (design §5.3): hand a seat whose sink was closed during
+     * setup over to its browser. {@code open} runs on the pump thread (it opens
+     * the sink), immediately followed by the §14 resume replay, so the browser's
+     * first game messages are a keyframe and the pending prompt, with nothing in
+     * between.
+     *
+     * <p>The log tail that follows leaves status lines out. A status line is a
+     * banner the client shows until the next keyframe (protocol §10), and the
+     * setup's own ("… has joined") would arrive after the only keyframe and stay
+     * on screen over a board they have nothing to say about.
+     */
+    public void handOver(Runnable open) {
+        try {
+            exec.execute(() -> {
+                open.run();
+                replayForResume(-1, false);
+            });
+        } catch (RejectedExecutionException e) {
+            // torn down
+        }
+    }
+
+    private void replayForResume(long lastSeq, boolean statusLines) {
         if (gameIdStr == null) {
             return; // resume raced startMatch — the first callbacks will paint state
         }
@@ -433,7 +476,7 @@ public final class SeatPump implements AutoCloseable {
         }
         List<LogEntry> tail = new ArrayList<>();
         for (LogEntry e : logRing) {
-            if (e.seq() > lastSeq) {
+            if (e.seq() > lastSeq && (statusLines || e.kind() != LogEntry.Kind.STATUS)) {
                 tail.add(e);
             }
         }

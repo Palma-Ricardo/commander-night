@@ -15,6 +15,7 @@ import { freshGame } from '../stores/game';
 import { dismissNotice as dismissNoticeIn, pushNotice } from '../stores/notices';
 import { persistSettings } from '../stores/settings';
 import { emptyScratch } from '../stores/prompt';
+import { noScenario } from '../stores/scenario';
 import { KEYS, type KV } from '../stores/storage';
 import type { CommandReply } from './pending';
 import type { SocketManager } from './socket';
@@ -137,6 +138,46 @@ export function createActions(
     return code;
   }
 
+  /** Scenario harness (protocol §5 "Scenario lobbies"): ask the bridge for a game
+   *  on a scripted board. A scenario lobby has no deck or ready phase — the host's
+   *  join starts it — so this is create + join and nothing else. The bridge then
+   *  sends nothing until scenario.ready, which route() records. A refusal (not
+   *  enabled, unknown name, a bad file, no test-mode server) lands in the scenario
+   *  store so the shell can say why, rather than leaving a blank setup screen. */
+  async function startScenarioFlow(scenario: string): Promise<void> {
+    stores.scenario.setState({ name: scenario, ready: false, problems: [], error: undefined });
+    // a scenario session needs no sign-in step; the name only labels the hero seat
+    const displayName = stores.session.getState().name.trim() || 'Hero';
+    try {
+      const before = stores.lobby.getState().state?.code;
+      unwrap(await manager.send(lobbyCreate(ctx, { scenario })));
+      const code = await waitForLobbyCode(before);
+      unwrap(await manager.send(lobbyJoin(ctx, { code, displayName })));
+    } catch (e) {
+      stores.scenario.setState({ error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** The `?scenario=<name>` deep link: a page opened that way always starts that
+   *  scenario afresh, so a stored resume anchor (the previous load's game) is
+   *  dropped before the first hello, and the scenario starts on the first `ready`
+   *  only — a reconnect later resumes the running game like any other. Call
+   *  before manager.connect(). */
+  function openScenarioOnConnect(scenario: string): void {
+    stores.session.setState({ resume: undefined });
+    kv.remove(KEYS.resume);
+    stores.scenario.setState({ name: scenario, ready: false, problems: [], error: undefined });
+    let started = false;
+    const start = (status: string): void => {
+      if (started || status !== 'ready') return;
+      started = true;
+      unsub();
+      void startScenarioFlow(scenario);
+    };
+    const unsub = stores.connection.subscribe(s => start(s.status));
+    start(stores.connection.getState().status);
+  }
+
   /** Submit the deck, then warm the image cache from its identities (C5,
    *  design §9): ~90 unique printings at pile priority during lobby idle, so
    *  the first turns are not a slideshow on a cold cache. Fire-and-forget —
@@ -166,6 +207,7 @@ export function createActions(
     stores.log.setState({ entries: [], unreadChat: 0 });
     stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
+    if (!opts.keepLobby) stores.scenario.setState(noScenario());
     // walking away deliberately — a later hello must not resume this game
     stores.session.setState({ resume: undefined });
     kv.remove(KEYS.resume);
@@ -174,6 +216,8 @@ export function createActions(
   return {
     answerPrompt,
     sendGameAction,
+    startScenario: startScenarioFlow,
+    openScenarioOnConnect,
 
     /** Skip menu (§7): the active toggle renders from me.skip — the server
      *  clears skips on its own, and skip:'stack' on an empty stack is a

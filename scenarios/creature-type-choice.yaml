@@ -1,0 +1,16 @@
+name: creature-type-choice
+description: >
+  Patchwork Banner in hand with the mana to cast it. Casting it asks for a creature type as it
+  enters the battlefield. The first scenario; the S0 spike played this line by hand.
+seats:
+  hero:
+    battlefield: [Forest x3]
+    hand: [Patchwork Banner]
+    graveyard: [Lightning Bolt]
+    library: [Llanowar Elves]
+  ai1:
+    battlefield: [Grizzly Bears x2]
+  ai2:
+    hand: [Counterspell]
+  ai3:
+    exile: [Sol Ring]

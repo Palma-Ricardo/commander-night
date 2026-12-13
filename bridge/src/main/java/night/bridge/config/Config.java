@@ -20,12 +20,22 @@ public record Config(
         LogBackfill logBackfill,
         boolean callbackTap,
         String sampleDecksDir,
-        int postGameGraceSecs) {
+        int postGameGraceSecs,
+        Scenarios scenarios) {
 
     public record Xmage(String host, int port) {
     }
 
     public record LogBackfill(int buffer, int send) {
+    }
+
+    /**
+     * The scenario harness (docs/plans/2026-12-12-scenario-harness.md §5.1). Off by
+     * default, and even when on it needs an XMage server started in test mode.
+     * {@code xmageConfigDir} is the server's {@code config} directory, where the
+     * bridge writes {@code init.txt}, so it only works against a local server.
+     */
+    public record Scenarios(boolean enabled, String dir, String xmageConfigDir) {
     }
 
     public static final Config DEFAULTS = new Config(
@@ -35,7 +45,8 @@ public record Config(
             new LogBackfill(200, 50),
             false,
             "vendor/xmage-dist/xmage/mage-client/sample-decks/Commander",
-            900);
+            900,
+            new Scenarios(false, "scenarios", "vendor/xmage-dist/xmage/mage-server/config"));
 
     private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
 
@@ -64,6 +75,7 @@ public record Config(
     private static Config merge(Raw raw) {
         Raw.RawXmage x = raw.xmage != null ? raw.xmage : new Raw.RawXmage();
         Raw.RawLogBackfill lb = raw.logBackfill != null ? raw.logBackfill : new Raw.RawLogBackfill();
+        Raw.RawScenarios sc = raw.scenarios != null ? raw.scenarios : new Raw.RawScenarios();
         return new Config(
                 raw.bind != null ? raw.bind : DEFAULTS.bind,
                 new Xmage(
@@ -75,7 +87,11 @@ public record Config(
                         lb.send != null ? lb.send : DEFAULTS.logBackfill.send),
                 raw.callbackTap != null ? raw.callbackTap : DEFAULTS.callbackTap,
                 raw.sampleDecksDir != null ? raw.sampleDecksDir : DEFAULTS.sampleDecksDir,
-                raw.postGameGraceSecs != null ? raw.postGameGraceSecs : DEFAULTS.postGameGraceSecs);
+                raw.postGameGraceSecs != null ? raw.postGameGraceSecs : DEFAULTS.postGameGraceSecs,
+                new Scenarios(
+                        sc.enabled != null ? sc.enabled : DEFAULTS.scenarios.enabled,
+                        sc.dir != null ? sc.dir : DEFAULTS.scenarios.dir,
+                        sc.xmageConfigDir != null ? sc.xmageConfigDir : DEFAULTS.scenarios.xmageConfigDir));
     }
 
     private Config validate() {
@@ -126,10 +142,17 @@ public record Config(
         public Boolean callbackTap;
         public String sampleDecksDir;
         public Integer postGameGraceSecs;
+        public RawScenarios scenarios;
 
         static final class RawXmage {
             public String host;
             public Integer port;
+        }
+
+        static final class RawScenarios {
+            public Boolean enabled;
+            public String dir;
+            public String xmageConfigDir;
         }
 
         static final class RawLogBackfill {

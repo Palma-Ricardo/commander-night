@@ -15,7 +15,11 @@
     "e2e:classic": "npm run classic -w @night/e2e",
     "e2e:table": "npm run table -w @night/e2e",
     "e2e:classic:preview": "npm run classic:preview -w @night/e2e",
-    "e2e:table:preview": "npm run table:preview -w @night/e2e"
+    "e2e:table:preview": "npm run table:preview -w @night/e2e",
+    "e2e:scenarios": "npm run scenarios -w @night/e2e",
+    "scenario:up": "scripts/scenario-stack.sh up",
+    "scenario:down": "scripts/scenario-stack.sh down",
+    "scenario:status": "scripts/scenario-stack.sh status"
   },
   "overrides": {
     "react": "19.2.7",

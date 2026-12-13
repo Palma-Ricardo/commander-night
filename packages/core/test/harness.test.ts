@@ -89,6 +89,33 @@ describe('snapshot', () => {
     expect(after.turn).toBe(keyframe.state.turn.n);
   });
 
+  it('lists the cards the state names, by name, zone and seat', () => {
+    route(keyframe, ctx);
+    const cards = night.cards();
+    const state = keyframe.state;
+    const me = state.players.find(p => p.id === state.me.playerId)!;
+    expect(cards.filter(c => c.zone === 'hand').map(c => c.name))
+      .toEqual(state.me.hand.map(c => c.name));
+    expect(cards.filter(c => c.zone === 'hand').every(c => c.seat === me.name)).toBe(true);
+    expect(night.seats().map(s => [s.name, s.life]))
+      .toEqual(state.players.map(p => [p.name, p.life]));
+    const perms = state.players.flatMap(p => p.battlefield);
+    expect(cards.filter(c => c.zone === 'battlefield').map(c => [c.id, c.tapped]))
+      .toEqual(perms.map(p => [p.id, p.tapped]));
+  });
+
+  it('reports the scenario: null normally, then the ready edge and its problems', () => {
+    expect(night.snapshot().scenario).toBeNull();
+    stores.scenario.setState({ name: 'creature-type-choice' });
+    expect(night.snapshot().scenario).toEqual({
+      name: 'creature-type-choice', ready: false, problems: [], error: null,
+    });
+    stores.scenario.setState({ ready: true, problems: ['hero.hand: missing'] });
+    expect(night.snapshot().scenario).toMatchObject({ ready: true, problems: ['hero.hand: missing'] });
+    stores.scenario.setState({ error: 'not enabled' });
+    expect(night.snapshot().scenario?.error).toBe('not enabled');
+  });
+
   it('surfaces payRemaining and combatRole — the two progress signals the driver needs', () => {
     route(payMana, ctx);
     expect(night.snapshot().payRemaining)

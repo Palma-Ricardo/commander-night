@@ -14,6 +14,9 @@ downstream, plus a TypeScript web client on top. A TS rules engine was evaluated
   milestones T0–T6. This is the current work; `docs/client/design.md` is the classic client it
   replaces
 - `docs/plans/2026-07-15-xmage-bridge-spike.md` — XMage session API map, spike findings
+- `docs/plans/2026-12-12-scenario-harness.md` — the scenario harness (deterministic board states
+  via XMage's test-mode cheat). To use it, follow the `scenario` skill
+  (`.claude/skills/scenario/SKILL.md`): write a board, open it in the browser, drive it
 
 ## Layout
 
@@ -47,6 +50,9 @@ cd bridge && mvn test             # build + unit tests (live tier excluded)
 (cd vendor/xmage-dist/xmage/mage-server && ../../java/jre1.8.0_201/bin/java -Xmx2048m -jar lib/mage-server-1.4.63.jar)
 
 cd bridge && mvn -Plive test                   # live tier: full game vs 3 AIs through the bridge
+cd bridge && mvn -Pscenario test               # scenario tier: deterministic boards (`scenarios/*.yaml`);
+                                               # XMage must be started with -Dxmage.testMode=true
+                                               # (add it before -jar above). Never on prod.
 cd bridge && mvn -Prun compile exec:exec       # the bridge daemon (repo-root cwd, JDK-26 flags)
 cd bridge && mvn -Pharness compile exec:exec   # interactive terminal client (human seat)
 cd bridge && mvn -Pspike compile exec:exec     # the spike/fixture-capture tool (repo-root cwd)
@@ -59,6 +65,11 @@ cd table && npm run dev           # the table client on :5273  (classic: cd clie
 npm run e2e:table                 # the table client   ·  e2e:classic for the classic one
 npm run e2e:table:preview         # ...against the built bundle (needs `npm run preview:harness`)
 npx playwright test -c e2e/playwright.config.ts two-browser   # one spec (12 s smoke)
+
+# Scenario harness (deterministic boards; dev only, never prod). How-to: the `scenario` skill.
+npm run scenario:up               # test-mode XMage + bridge + table dev server (scenario:down stops them)
+npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers in e2e/scenario.ts)
+                                  # then open http://localhost:5273/?scenario=<name>  (scenarios/*.yaml)
 ```
 
 ## Hard constraints

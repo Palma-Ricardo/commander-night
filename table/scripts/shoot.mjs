@@ -8,6 +8,7 @@
 //   npm run shoot -- --size 2560x1440,1280x720     # several viewports at once
 //   npm run shoot -- --out shots/artbox.png --label artbox
 //   npm run shoot -- --url http://localhost:5273/?demo
+//   npm run shoot -- --scenario creature-type-choice   # a scripted live board (needs `npm run scenario:up`)
 //
 // If nothing is already serving the URL's port, a vite dev server is started for
 // the shot and torn down after; if a dev server is already up, it is reused. The
@@ -23,7 +24,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TABLE_ROOT = resolve(HERE, '..');
 
 function parseArgs(argv) {
-  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null };
+  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1];
     if (k === '--url') { a.url = v; i++; }
@@ -32,6 +33,7 @@ function parseArgs(argv) {
     else if (k === '--label') { a.label = v; i++; }
     else if (k === '--settle') { a.settle = Number(v); i++; }
     else if (k === '--seat') { a.seat = Number(v); i++; }   // focus a seat (0=you..3) before shooting
+    else if (k === '--scenario') { a.scenario = v; i++; }   // scenarios/<name>.yaml, via the live stack
     else if (k === '--no-wait') { a.waitActors = false; }
     else if (k === '--help' || k === '-h') { a.help = true; }
   }
@@ -39,8 +41,14 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+if (args.scenario) {
+  // The scenario harness (docs/plans/2026-12-12-scenario-harness.md): the board is
+  // built live by the bridge, so the wait is on scenario.ready, not on actors.
+  args.url = `http://localhost:5273/?scenario=${encodeURIComponent(args.scenario)}`;
+  args.label ||= args.scenario;
+}
 if (args.help) {
-  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait]');
+  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name]');
   process.exit(0);
 }
 
@@ -94,7 +102,22 @@ for (const size of args.sizes) {
   page.on('pageerror', e => { if (!isNoise(e.message)) errs.push('pageerror: ' + e.message); });
 
   await page.goto(args.url, { waitUntil: 'domcontentloaded' });
-  if (args.waitActors) {
+  if (args.scenario) {
+    // ready + a painted board; a refusal (no test-mode XMage, unknown name) ends the run
+    const state = await page.waitForFunction(() => {
+      const s = globalThis.__night?.snapshot?.().scenario;
+      if (s?.error) return { error: s.error };
+      const painted = (globalThis.__night?.scene?.().actors?.length ?? 0) > 0;
+      return s?.ready && painted ? { problems: s.problems } : false;
+    }, null, { timeout: 60000 }).then(h => h.jsonValue()).catch(() => ({ error: 'not ready after 60 s — is the stack up? (npm run scenario:up)' }));
+    if (state.error) {
+      console.error(`[shoot] scenario ${args.scenario}: ${state.error}`);
+      await browser.close();
+      if (viteServer) await viteServer.close();
+      process.exit(1);
+    }
+    if (state.problems.length) { sawError = true; console.warn(`[shoot]   scenario problems:\n   - ${state.problems.join('\n   - ')}`); }
+  } else if (args.waitActors) {
     await page.waitForFunction(() => (globalThis.__night?.scene?.().actors?.length ?? 0) > 0, null, { timeout: 20000 })
       .catch(() => console.warn('[shoot] timed out waiting for actors — shooting anyway'));
   }

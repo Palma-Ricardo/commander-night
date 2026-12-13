@@ -134,6 +134,16 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       return;
     }
 
+    case 'scenario.ready': {
+      // Scenario harness (protocol §5): the board is built. The keyframe and the
+      // pending prompt follow as an ordinary resume; this is only the edge tests
+      // wait on, plus the place a board that came out wrong gets said out loud.
+      const problems = msg.problems ?? [];
+      stores.scenario.setState({ name: msg.name, ready: true, problems, error: undefined });
+      for (const p of problems) pushNotice(stores.notices, 'error', `scenario ${msg.name}: ${p}`);
+      return;
+    }
+
     case 'game.promptDone': {
       // `superseded` means a replacement prompt follows in the same breath (the
       // bridge emits this done immediately before the new game.prompt — see
