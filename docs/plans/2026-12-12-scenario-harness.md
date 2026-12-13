@@ -1,6 +1,6 @@
 # Scenario harness — deterministic board states on the live stack
 
-**Status:** 2026-12-12. S0 (section 10), S1 (section 11), S2 (section 12) and S3 (section 13) done; S4 (the agent skill) not implemented.
+**Status:** 2026-12-12. All milestones done: S0 (section 10), S1 (11), S2 (12), S3 (13), S4 (14). Opponent-POV scripting (an AI seat that plays a scripted line while the hero watches) is deferred.
 
 ## 1. Goal
 
@@ -402,3 +402,22 @@ Things the specs turned up:
   prompt too). The order is fixed in `passUntil` and noted there.
 - The headless `shoot` frames show text frames, not card art. That is the existing limitation of
   the shoot harness, not something scenarios add.
+
+## 14. S4 as built (2026-12-12)
+
+The skill is `.claude/skills/scenario/SKILL.md`, and `CLAUDE.md` points to it. It covers the stack,
+the scenario file format and its limits, opening and checking a scenario, driving it through
+`window.__night`, looking, promoting to a spec, and troubleshooting.
+
+Exit criterion met. A fresh agent given only the skill brought the stack up, wrote
+`scenarios/graveyard-recursion.yaml` (Raise Dead with two creatures in the graveyard), took the
+headless screenshot, opened it in the built-in browser (`ready: true`, no problems), cast Raise
+Dead on Hill Giant through `window.__night`, confirmed Hill Giant in hand, and brought the stack
+down, with no step failing. Its report listed six places where it had to guess (single-target
+answers, targets before payment, fewer than four seats, `prompt()` being null between prompts,
+what `cards()` includes, time to handover); each is now stated in the skill. The scenario it wrote
+is kept as a fourth example; it has no spec.
+
+Not exercised by that run: the classic client, `startAt`, `heuristic` opponents, `tokens`, `deck:`,
+and the refusal paths. The first three of those are covered by the S2/S3 checks; `tokens` and
+`deck:` have loader unit tests only.

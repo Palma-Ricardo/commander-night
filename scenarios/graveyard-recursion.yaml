@@ -1,0 +1,11 @@
+name: graveyard-recursion
+description: >
+  Raise Dead in hand with two Swamps, and two creatures (Grizzly Bears, Hill Giant) in the hero's
+  graveyard to choose between. Exercises targeting a card in a graveyard.
+seats:
+  hero:
+    battlefield: [Swamp x2]
+    hand: [Raise Dead]
+    graveyard: [Grizzly Bears, Hill Giant]
+  ai1:
+    battlefield: [Grizzly Bears]
