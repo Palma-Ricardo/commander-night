@@ -419,6 +419,44 @@ public final class SeatPump implements AutoCloseable {
         }
     }
 
+    /**
+     * Scenario harness (design §5.3): ask XMage to run the cheat for this seat.
+     * This is a separate RPC, not a positional answer; XMage responds with a
+     * "Choose commands group to run" choice ask, which arrives like any other.
+     */
+    public void requestCheat() {
+        try {
+            exec.execute(() -> {
+                if (gameId == null || playerId == null || over) {
+                    log.warn("cheat requested with no live game — ignored");
+                    return;
+                }
+                boolean ok = xmage.session().cheatShow(gameId, playerId);
+                log.info("scenario cheat requested -> {}", ok);
+            });
+        } catch (RejectedExecutionException e) {
+            // torn down
+        }
+    }
+
+    /**
+     * Scenario harness (design §5.3): hand a seat whose sink was closed during
+     * setup over to its browser. {@code open} runs on the pump thread (it opens
+     * the sink), immediately followed by the §14 resume replay, so the browser's
+     * first game messages are a keyframe and the pending prompt, with nothing in
+     * between.
+     */
+    public void handOver(Runnable open) {
+        try {
+            exec.execute(() -> {
+                open.run();
+                replayForResume(-1);
+            });
+        } catch (RejectedExecutionException e) {
+            // torn down
+        }
+    }
+
     private void replayForResume(long lastSeq) {
         if (gameIdStr == null) {
             return; // resume raced startMatch — the first callbacks will paint state

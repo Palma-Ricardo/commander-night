@@ -423,6 +423,10 @@ const serverChecks: Record<string, Check> = {
   'game.promptDone': obj({
     req: { t: lit('game.promptDone'), seq: num, gameId: idc, promptId: num, reason: strEnum('answered', 'superseded', 'gameOver') },
   }),
+  'scenario.ready': obj({
+    req: { t: lit('scenario.ready'), name: str },
+    opt: { problems: arr(str) },
+  }),
   'game.log': obj({
     req: { t: lit('game.log'), seq: num, gameId: idc, ts: num, kind: strEnum('game', 'chat', 'status', 'error', 'personal'), text: str },
     opt: { turn: str, refs: arr(obj({ req: { objectId: idc, name: str } })), playerId: idc },

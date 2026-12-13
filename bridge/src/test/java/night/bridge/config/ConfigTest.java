@@ -52,9 +52,11 @@ class ConfigTest {
                 callbackTap: true
                 sampleDecksDir: /opt/decks
                 postGameGraceSecs: 60
+                scenarios: { enabled: true, dir: /opt/scenarios, xmageConfigDir: /opt/xmage/config }
                 """);
         assertEquals(new Config("0.0.0.0:9000", new Config.Xmage("xmage.local", 18000), 25,
-                new Config.LogBackfill(500, 100), true, "/opt/decks", 60), c);
+                new Config.LogBackfill(500, 100), true, "/opt/decks", 60,
+                new Config.Scenarios(true, "/opt/scenarios", "/opt/xmage/config")), c);
         assertEquals("0.0.0.0", c.bindHost());
         assertEquals(9000, c.bindPort());
     }

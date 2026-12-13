@@ -13,6 +13,7 @@ import night.bridge.game.SeatPump;
 import night.bridge.lobby.deck.DeckImport;
 import night.bridge.lobby.deck.DeckImporter;
 import night.bridge.net.ClientSink;
+import night.bridge.net.GatedSink;
 import night.bridge.net.SessionRegistry;
 import night.bridge.proto.Ack;
 import night.bridge.proto.ClientMsg;
@@ -25,6 +26,12 @@ import night.bridge.proto.LobbyReady;
 import night.bridge.proto.LobbyStart;
 import night.bridge.proto.LobbyState;
 import night.bridge.proto.ServerMsg;
+import night.bridge.ai.PassiveBrain;
+import night.bridge.lobby.deck.CardDb;
+import night.bridge.scenario.Scenario;
+import night.bridge.scenario.ScenarioDirector;
+import night.bridge.scenario.ScenarioLoader;
+import night.bridge.scenario.StubDeck;
 import night.bridge.xmage.SeatSession;
 import night.bridge.xmage.TableRecipe;
 import night.bridge.xmage.XmageGateway;
@@ -92,6 +99,8 @@ public final class LobbyService implements AutoCloseable {
         final String hostUserId;
         final LinkedHashMap<String, SeatEntry> seats = new LinkedHashMap<>();
         boolean started;
+        /** Scenario harness: set at create; the lobby launches it when the host joins. */
+        Scenario scenario;
         /** Set at launch; the recovery-join path resolves seats through it (design §10). */
         GameCoordinator game;
         long lastTouch = System.currentTimeMillis();
@@ -145,9 +154,25 @@ public final class LobbyService implements AutoCloseable {
             reply.accept(Err.re(cmd.id(), ErrorCode.LOBBY_STATE, "already in a lobby"));
             return;
         }
+        Scenario scenario = null;
+        if (cmd.scenario() != null) {
+            if (!config.scenarios().enabled()) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.LOBBY_STATE,
+                        "scenarios are not enabled on this bridge (scenarios.enabled)"));
+                return;
+            }
+            try {
+                scenario = ScenarioLoader.load(Path.of(config.scenarios().dir()), cmd.scenario(),
+                        LobbyService::cardExists);
+            } catch (ScenarioLoader.ScenarioException e) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.LOBBY_STATE, e.getMessage()));
+                return;
+            }
+        }
         // a started lobby no longer holds its members (protocol §5) — this is the rematch flow
         String code = mintCode();
         Lobby lobby = new Lobby(code, userId);
+        lobby.scenario = scenario;
         byCode.put(code, lobby);
         byUser.put(userId, lobby);
         log.info("lobby {} created by {}", code, userId);
@@ -213,9 +238,18 @@ public final class LobbyService implements AutoCloseable {
             reply.accept(Err.re(cmd.id(), ErrorCode.LOBBY_STATE, "lobby is full"));
             return;
         }
+        if (lobby.scenario != null && !userId.equals(lobby.hostUserId)) {
+            reply.accept(Err.re(cmd.id(), ErrorCode.LOBBY_STATE,
+                    "a scenario lobby seats only its host"));
+            return;
+        }
         lobby.seats.put(userId, new SeatEntry(userId, name));
         byUser.put(userId, lobby);
         log.info("{} ('{}') joined lobby {}", userId, name, lobby.code);
+        if (lobby.scenario != null) {
+            launchScenario(lobby, cmd.id(), reply);   // acks (or errors) the join itself
+            return;
+        }
         reply.accept(new Ack(cmd.id()));
         broadcast(lobby);
     }
@@ -374,6 +408,126 @@ public final class LobbyService implements AutoCloseable {
         log.info("lobby {} started: {} human(s) + {} AI", lobby.code, lobby.seats.size(), aiSeats);
         reply.accept(new Ack(cmd.id()));
         broadcast(lobby);
+    }
+
+    private static boolean cardExists(String name) {
+        return !CardDb.cards().findCards(name).isEmpty();
+    }
+
+    /**
+     * Scenario harness (docs/plans/2026-12-12-scenario-harness.md §5): the host of
+     * a scenario lobby just took its seat, so start the game now. The host is the
+     * hero; the scenario's AI seats fill the rest. The hero's browser sits behind a
+     * closed sink until the {@link ScenarioDirector} has built the board.
+     *
+     * <p>Refused unless the XMage server is in test mode: the stub decks are not
+     * legal outside it, and the cheat that builds the board does not exist.
+     */
+    private void launchScenario(Lobby lobby, String cmdId, Consumer<ServerMsg> reply) {
+        Scenario scenario = lobby.scenario;
+        SeatEntry hero = lobby.seats.values().iterator().next();
+        String failure = startScenario(lobby, scenario, hero);
+        if (failure != null) {
+            // leave nothing behind, so the host can fix the cause and try again
+            byCode.remove(lobby.code);
+            byUser.remove(hero.userId, lobby);
+            reply.accept(Err.re(cmdId, ErrorCode.LOBBY_STATE, failure));
+            return;
+        }
+        lobby.started = true;
+        log.info("lobby {} started scenario '{}' with {} AI seat(s)", lobby.code, scenario.name(),
+                scenario.aiSeats().size());
+        reply.accept(new Ack(cmdId));
+        broadcast(lobby);
+    }
+
+    /** Returns null on success, else why the scenario could not start. */
+    private String startScenario(Lobby lobby, Scenario scenario, SeatEntry hero) {
+        Map<String, DeckCardLists> decks = new LinkedHashMap<>();
+        for (Map.Entry<String, Scenario.Seat> e : scenario.seats().entrySet()) {
+            String deckFile = e.getValue().deck();
+            if (deckFile == null) {
+                decks.put(e.getKey(), StubDeck.build());
+                continue;
+            }
+            try {
+                DeckImport parsed = DeckImporter.parse(LobbyDeck.FORMAT_AUTO,
+                        Files.readString(Path.of(deckFile)));
+                if (!parsed.valid()) {
+                    return "scenario deck " + deckFile + " is invalid: " + parsed.problems();
+                }
+                decks.put(e.getKey(), parsed.deck());
+            } catch (IOException ex) {
+                return "cannot read scenario deck " + deckFile;
+            }
+        }
+        long launchMillis = System.currentTimeMillis();
+        GameCoordinator coordinator = new GameCoordinator(lobby.code, games, gateway,
+                config.postGameGraceSecs() * 1000L);
+        String heroUser = "cn_" + lobby.code + "_1";
+        SeatSession heroSession = gateway.connectSeat(heroUser);
+        if (heroSession == null) {
+            coordinator.close();
+            return "cannot reach the game server — try again in a moment";
+        }
+        if (!heroSession.session().isTestMode()) {
+            gateway.release(heroSession);
+            coordinator.close();
+            return "scenarios need an XMage server started with -Dxmage.testMode=true";
+        }
+        tap(heroSession, config, lobby.code, launchMillis);
+
+        Map<String, String> usernames = new LinkedHashMap<>();
+        Map<String, String> displayNames = new LinkedHashMap<>();
+        usernames.put(Scenario.HERO, heroUser);
+        displayNames.put(Scenario.HERO, hero.name);
+        List<String> aiSeats = scenario.aiSeats();
+        for (int k = 1; k <= aiSeats.size(); k++) {
+            usernames.put(aiSeats.get(k - 1), "cn_" + lobby.code + "_ai" + k);
+            displayNames.put(aiSeats.get(k - 1), "AI " + k);
+        }
+        Brain passive = new PassiveBrain(hero.name, Set.of(StubDeck.BASIC));
+        GatedSink gate = new GatedSink(registry.sinkFor(hero.userId));
+        ScenarioDirector director = new ScenarioDirector(scenario, "night-" + lobby.code,
+                Path.of(config.scenarios().xmageConfigDir()), usernames, displayNames,
+                name -> ScenarioLoader.bareName(name, LobbyService::cardExists), passive, gate);
+        String heroUserId = hero.userId;
+        SeatPump heroPump = coordinator.addSeat(heroUserId, hero.name, heroSession, gate,
+                config.logBackfill().buffer(), config.logBackfill().send(), config.keyframeEvery(),
+                () -> registry.keyframesOnly(heroUserId));
+        heroPump.driver(director);
+        director.attach(heroPump);
+
+        List<TableRecipe.HumanSeat> recipeSeats = new ArrayList<>();
+        recipeSeats.add(new TableRecipe.HumanSeat(heroSession, decks.get(Scenario.HERO)));
+        // AI seats stay passive until the board is built, whatever they play afterwards:
+        // the opening's starting-player answer and an undisturbed board depend on it.
+        Brain real = new BudgetedBrain(
+                new HeuristicBrain(), new FirstLegalMoveBrain(), BudgetedBrain.DEFAULT_BUDGET);
+        Brain aiBrain = !scenario.heuristicOpponents() ? passive
+                : (state, prompt, ctx) -> (director.isReady() ? real : passive).decide(state, prompt, ctx);
+        for (int k = 1; k <= aiSeats.size(); k++) {
+            String label = usernames.get(aiSeats.get(k - 1));
+            SeatSession session = gateway.connectSeat(label);
+            if (session == null) {
+                coordinator.close();
+                return "cannot reach the game server — try again in a moment";
+            }
+            tap(session, config, lobby.code, launchMillis);
+            SeatPump pump = coordinator.addSeat("ai:" + lobby.code + ":" + k, "AI " + k, session,
+                    ClientSink.NONE, config.logBackfill().buffer(),
+                    config.logBackfill().send(), config.keyframeEvery(), () -> true);
+            pump.driver(new AiSeatDriver(label, aiBrain, pump));
+            recipeSeats.add(new TableRecipe.HumanSeat(session, decks.get(aiSeats.get(k - 1))));
+        }
+        try {
+            TableRecipe.createAndStart("Commander Night " + lobby.code, recipeSeats);
+        } catch (TableRecipe.RecipeException e) {
+            coordinator.close();
+            return "table setup failed at step: " + e.getMessage();
+        }
+        lobby.game = coordinator;
+        return null;
     }
 
     /** Attach the per-seat callback tap when enabled (design §12). */

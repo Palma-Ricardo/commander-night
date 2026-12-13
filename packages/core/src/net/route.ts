@@ -134,6 +134,11 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       return;
     }
 
+    case 'scenario.ready':
+      // scenario harness: the keyframe that follows paints the board; the client
+      // side of this (snapshot field, deep link) lands with milestone S2
+      return;
+
     case 'game.promptDone': {
       // `superseded` means a replacement prompt follows in the same breath (the
       // bridge emits this done immediately before the new game.prompt — see

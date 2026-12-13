@@ -155,6 +155,8 @@ class ProtocolSamplesTest {
     void lobbyCommandSamplesDecode() throws Exception {
         assertEquals(new LobbyCreate("c10", "commander-ffa", "Tuesday Night"),
                 decoded("lobby.create.json").msg());
+        assertEquals(new LobbyCreate("c15", "commander-ffa", null, "creature-type-choice"),
+                decoded("lobby.create.scenario.json").msg());
         assertEquals(new LobbyJoin("c11", "XKCD42", "Ricardo"),
                 decoded("lobby.join.json").msg());
         assertEquals(new LobbyDeck("c12", "dck",
@@ -269,6 +271,15 @@ class ProtocolSamplesTest {
                                 new GamePrompt.Combat(GamePrompt.Combat.ATTACKERS,
                                         List.of("elf-1", "elf-2"), List.of("kni-3"), "All attack"))
                         .emitted(915, "g1"));
+    }
+
+    @Test
+    void scenarioReadySamplesAreReproducible() throws Exception {
+        assertProduces("scenario.ready.json",
+                new night.bridge.proto.ScenarioReady("creature-type-choice", List.of()));
+        assertProduces("scenario.ready.problems.json",
+                new night.bridge.proto.ScenarioReady("creature-type-choice",
+                        List.of("hero.hand: wanted 1 × Patchwork Banner, found 0")));
     }
 
     @Test

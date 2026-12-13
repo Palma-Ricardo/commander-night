@@ -39,7 +39,8 @@ export interface Welcome {
 
 // ── §5 Lobby layer ───────────────────────────────────────────────────────────
 
-export interface LobbyCreate extends Command { t: 'lobby.create'; format: 'commander-ffa'; name?: string }
+export interface LobbyCreate extends Command { t: 'lobby.create'; format: 'commander-ffa'; name?: string;
+                                               scenario?: string }   // §5 scenario harness
 export interface LobbyJoin   extends Command { t: 'lobby.join';   code: string; displayName: string }
 export interface LobbyDeck   extends Command { t: 'lobby.deck';   format: 'auto' | 'dck' | 'moxfield' | 'mtgo'; content: string }
 export interface LobbyReady  extends Command { t: 'lobby.ready';  ready: boolean }
@@ -319,6 +320,9 @@ export type Prompt = PromptBase & (
 
 export type PromptKind = Prompt['kind'];
 
+/** §5 scenario harness: the requested board is set up; a keyframe follows. */
+export interface ScenarioReady { t:'scenario.ready'; name: string; problems?: string[] }
+
 export interface PromptDone { t:'game.promptDone'; seq: number; gameId: Id;
                               promptId: number; reason:'answered'|'superseded'|'gameOver' }
 
@@ -384,7 +388,7 @@ export type ErrorCode =
 
 export type ServerMsg =
   | Welcome | Ack | Err | LobbyState
-  | StateKeyframe | StatePatch | Prompt | PromptDone | LogEntry | GameOver;
+  | StateKeyframe | StatePatch | Prompt | PromptDone | LogEntry | GameOver | ScenarioReady;
 
 export type ClientMsg =
   | Hello

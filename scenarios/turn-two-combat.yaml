@@ -1,0 +1,13 @@
+name: turn-two-combat
+description: >
+  Creatures on both sides that are past summoning sickness: the board is built on turn 1 and the
+  hero's prompt arrives in their second precombat main, so the hero can attack and ai1 can block.
+startAt: { turn: 2 }
+seats:
+  hero:
+    battlefield: [Forest x3, Grizzly Bears x2, Llanowar Elves]
+    hand: [Giant Growth]
+  ai1:
+    battlefield: [Grizzly Bears]
+  ai2: {}
+  ai3: {}

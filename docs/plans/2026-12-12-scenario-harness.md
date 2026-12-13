@@ -1,6 +1,6 @@
 # Scenario harness — deterministic board states on the live stack
 
-**Status:** design, 2026-12-12. S0 spike done (section 10); S1 onward not implemented.
+**Status:** 2026-12-12. S0 (section 10) and S1 (section 11) done; S2 onward not implemented.
 
 ## 1. Goal
 
@@ -132,15 +132,18 @@ One optional field on `lobby.create`, added to `docs/protocol/v1.md` §5 first:
 { t:'lobby.create'; id; format:'commander-ffa'; name?: string; scenario?: string }
 ```
 
-With `scenario` set, the bridge loads the file, seats the creator as `hero`, fills the AI seats,
-assigns decks, and starts the match immediately; there is no deck/ready phase. The client reaches
-the board through the usual `lobby.state` → keyframe path, so no client lobby code changes.
+With `scenario` set, the bridge loads and validates the file at create. The lobby has no
+deck/ready phase and seats only its host: the host's `lobby.join` (which carries their display
+name, as always) starts the match at once, with the host as `hero` and the AI seats filled. The
+client reaches the board through its normal resume handling.
 
 Readiness is signaled by a new server event so tests have a hard edge to wait on:
 
 ```ts
-{ t:'scenario.ready'; name: string }      // sent once, after setup, before the hero's prompt
+{ t:'scenario.ready'; name: string; problems?: string[] }   // sent once, when the board is built
 ```
+
+`problems` lists requested cards that did not land (or a setup failure); tests assert it is absent.
 
 `NightSnapshot` gains `scenario: { name: string; ready: boolean } | null`.
 
@@ -279,3 +282,40 @@ of each run are under `bridge/logs/tap/cheat-spike-*`, and the readable trace is
   A scenario should be on screen roughly 3 s after the game starts.
 
 One thing S0 did not cover: `startAt: turn 2` (passing a full round). That is exercised in S1.
+
+
+## 11. S1 as built (2026-12-12)
+
+Bridge side, on branch `scenario-harness`. Unit tier 370 green; the scenario tier
+(`mvn -Pscenario test`, tag `scenario`, needs a test-mode XMage) 3 tests green three runs in a row.
+
+- `night.bridge.scenario`: `Scenario`, `ScenarioLoader` (all problems reported at once, card names
+  checked against `CardDb`), `InitTxt`, `StubDeck`, `ScenarioDirector`.
+- **The director is a `SeatDriver`, not pump surgery.** The hero seat gets the director as its
+  driver and a `GatedSink` as its sink. Until the board is built the director answers the hero's
+  prompts through `SeatPump.submitAnswer`, the same path an AI seat uses, so the FSM, promptId
+  fencing, the mulligan window and `XmageAnswers` pacing all apply unchanged. The pump gained two
+  small methods: `requestCheat()` and `handOver()`.
+- **The browser sees nothing during setup** (stronger than the draft, which only hid prompts):
+  the gate drops every message, then `handOver` opens it on the pump thread and runs the §14
+  resume replay. First messages: `scenario.ready`, a keyframe, the pending prompt, the log tail.
+  No seq gaps to explain, and no new client code path.
+- `PassiveBrain` for AI seats and for the hero during setup; `opponents: heuristic` seats stay
+  passive until ready, then switch.
+- Guards: `scenarios.enabled`, `Session.isTestMode()` at launch, and the director refuses to
+  overwrite an `init.txt` it did not write. `init.txt` is deleted once the board is built.
+  A 60 s watchdog hands the seat over with a problem instead of leaving a blank screen.
+- The bridge half of the protocol change came forward from S2 (the live test needs it):
+  `docs/protocol/v1.md` §5, three samples, the Java records, and the TS types/codec/builder in
+  `@night/core` (the corpus test covers every sample). `route.ts` ignores `scenario.ready` for now.
+- Tests: `ScenarioLoaderTest`, `InitTxtTest`, `PassiveBrainTest`, `ScenarioDirectorReplayTest`
+  (the S0 hero tap through a real pump: one answer per ask, first priority unanswered, one cheat
+  request, nothing to the browser before ready), and `ScenarioLiveTest` (lands on
+  `creature-type-choice` and plays the cast → pay → choose Elf line; `turn-two-combat` arrives on
+  game turn 5 with untapped, non-sick creatures and the hand card not discarded; unknown scenario
+  rejected).
+- **Timing.** A turn-1 scenario is ready about 2 s after the join. `startAt: turn 2` takes about
+  11 s: the passed round is some 60 paced answers.
+
+Left for S2: the client deep link, the harness snapshot field, and making use of `scenario.ready`.
+Not built: `emblem` / `loyalty` / `stack` cheat zones (add when a scenario needs one).

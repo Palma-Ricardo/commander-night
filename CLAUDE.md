@@ -14,6 +14,8 @@ downstream, plus a TypeScript web client on top. A TS rules engine was evaluated
   milestones T0–T6. This is the current work; `docs/client/design.md` is the classic client it
   replaces
 - `docs/plans/2026-07-15-xmage-bridge-spike.md` — XMage session API map, spike findings
+- `docs/plans/2026-12-12-scenario-harness.md` — the scenario harness (deterministic board states
+  via XMage's test-mode cheat); bridge side built, client side (S2+) pending
 
 ## Layout
 
@@ -47,6 +49,9 @@ cd bridge && mvn test             # build + unit tests (live tier excluded)
 (cd vendor/xmage-dist/xmage/mage-server && ../../java/jre1.8.0_201/bin/java -Xmx2048m -jar lib/mage-server-1.4.63.jar)
 
 cd bridge && mvn -Plive test                   # live tier: full game vs 3 AIs through the bridge
+cd bridge && mvn -Pscenario test               # scenario tier: deterministic boards (`scenarios/*.yaml`);
+                                               # XMage must be started with -Dxmage.testMode=true
+                                               # (add it before -jar above). Never on prod.
 cd bridge && mvn -Prun compile exec:exec       # the bridge daemon (repo-root cwd, JDK-26 flags)
 cd bridge && mvn -Pharness compile exec:exec   # interactive terminal client (human seat)
 cd bridge && mvn -Pspike compile exec:exec     # the spike/fixture-capture tool (repo-root cwd)
