@@ -95,6 +95,48 @@ describe('route', () => {
     expect(stores.prompt.getState().pending?.promptId).toBe(next.promptId);
   });
 
+  describe('causeId — the follow-up ask knows what raised it', () => {
+    const picker: Prompt = {
+      t: 'game.prompt', seq: 50, gameId: 'g1', promptId: 50, kind: 'chooseAbility',
+      message: 'Choose mana ability', options: [{ id: 'a1', text: '1. {T}: Add {C}.' }],
+    };
+    const answerOn = (id: string) => stores.prompt.setState({ inflight: true, actedOn: id });
+
+    it('carries across an answered promptDone and its bare gap', () => {
+      route(prompt, ctx);
+      answerOn('forge');
+      route({ t: 'game.promptDone', seq: 49, gameId: 'g1', promptId: prompt.promptId, reason: 'answered' }, ctx);
+      expect(stores.prompt.getState().actedOn).toBeUndefined();   // the spinner badge still clears
+      route(picker, ctx);
+      expect(stores.prompt.getState()).toMatchObject({ causeId: 'forge', actedOn: undefined, inflight: false });
+    });
+
+    it('carries straight across a supersede', () => {
+      route(prompt, ctx);
+      answerOn('forge');
+      route({ t: 'game.promptDone', seq: 49, gameId: 'g1', promptId: prompt.promptId, reason: 'superseded' }, ctx);
+      route(picker, ctx);
+      expect(stores.prompt.getState().causeId).toBe('forge');
+    });
+
+    it('lasts one prompt: a non-object answer to the follow-up clears it', () => {
+      route(prompt, ctx);
+      answerOn('forge');
+      route({ t: 'game.promptDone', seq: 49, gameId: 'g1', promptId: prompt.promptId, reason: 'answered' }, ctx);
+      route(picker, ctx);
+      stores.prompt.setState({ inflight: true });   // e.g. an {option} answer: no actedOn
+      route({ t: 'game.promptDone', seq: 51, gameId: 'g1', promptId: picker.promptId, reason: 'answered' }, ctx);
+      route({ ...prompt, promptId: 52, seq: 52 }, ctx);
+      expect(stores.prompt.getState().causeId).toBeUndefined();
+    });
+
+    it('is absent when the previous prompt went unanswered', () => {
+      route(prompt, ctx);
+      route({ ...picker, promptId: prompt.promptId + 1 }, ctx);
+      expect(stores.prompt.getState().causeId).toBeUndefined();
+    });
+  });
+
   it('log entries dedupe by seq, sort, and ring at 500', () => {
     const entry = (seq: number) => ({
       t: 'game.log' as const, seq, gameId: 'g1', ts: 0, kind: 'game' as const, text: `line ${seq}`,

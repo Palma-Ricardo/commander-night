@@ -1,7 +1,8 @@
 // chooseAbility's surface (prompts-on-the-table §5.4): a vertical option list
 // anchored under the card the player just acted on. The wire `sourceId` is in
 // practice never set (bridge PromptTranslator: "No source id exists on the
-// view"), but the prompt store's `actedOn` knows what was clicked — anchor
+// view"), but the prompt store's `causeId` knows what was clicked to raise
+// it (route carries the clicked object across the prompt boundary) — anchor
 // there, falling back to screen-centre when nothing resolves. The anchor is
 // re-read on a short interval: the source actor may still be easing under the
 // camera flush when the ask arrives.
@@ -19,7 +20,7 @@ export function AbilityOptions() {
   // auto-mana answered this picker for its own tap (core automana.ts) — don't flash it
   if (prompt.autoPay === 'paying') return null;
   return <Panel key={p.promptId} promptId={p.promptId} busy={prompt.inflight}
-    options={p.options} actedOn={prompt.actedOn} />;
+    options={p.options} actedOn={prompt.causeId} />;
 }
 
 function Panel({ promptId, busy, options, actedOn }: {

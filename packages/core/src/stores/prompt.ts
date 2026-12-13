@@ -26,6 +26,13 @@ export interface PromptStoreState {
   autoPay?: 'paying' | 'stood-down';
   /** The object an inflight {object} answer acted on — gets the spinner badge (§7). */
   actedOn?: Id;
+  /** The object the answer that ended the *previous* prompt acted on — the
+   *  subject of a follow-up ask. A chooseAbility after a source click (the
+   *  mana-ability picker) anchors under it; a chooseOption shows it for
+   *  context. `actedOn` can't serve: the promptDone and the next prompt both
+   *  reset scratch, so it is always gone by the time the follow-up renders.
+   *  route carries it exactly one prompt forward. */
+  causeId?: Id;
   /** Pending-intent buffer (prompts-on-the-table §4.3): a pointer-to-target
    *  release recorded ahead of its follow-up ask. Deliberately OUTSIDE
    *  emptyScratch — it must survive the prompt-arrival reset so the consumer
@@ -40,6 +47,6 @@ export interface PromptStoreState {
 
 export const emptyScratch = (): Omit<PromptStoreState, 'pending'> =>
   ({ selected: [], inflight: false, manaProbe: undefined, cantPay: [], actedOn: undefined,
-     autoPay: undefined });
+     causeId: undefined, autoPay: undefined });
 
 export const createPromptStore = () => createStore<PromptStoreState>(() => emptyScratch());

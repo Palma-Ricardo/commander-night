@@ -1,6 +1,6 @@
 // chooseOption's surface (prompts-on-the-table §5.4): pick one *string* —
 // modes, colors, creature types, numbers-as-choices, often with no card at
-// all. Large screen-space tiles, centred; when `actedOn` resolves to a card
+// all. Large screen-space tiles, centred; when `causeId` resolves to a card
 // this seat can see, it renders beside the tiles for context (the resolving
 // object whose mode-text the options usually are). Card-per-option is
 // explicitly not the design — the options are strings. Decline (when
@@ -25,8 +25,8 @@ export function OptionTiles() {
   if (p?.kind !== 'chooseOption') return null;
 
   const busy = prompt.inflight;
-  const context = state !== undefined && prompt.actedOn !== undefined
-    ? findObject(state, prompt.actedOn) : undefined;
+  const context = state !== undefined && prompt.causeId !== undefined
+    ? findObject(state, prompt.causeId) : undefined;
   const pick = (key: string) => void appActions.answerPrompt(p.promptId, { type: 'option', key });
 
   return (
