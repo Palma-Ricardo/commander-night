@@ -186,7 +186,7 @@ class ScenarioLiveTest {
      * handed. Asserts the browser saw no game traffic before {@code scenario.ready}
      * and that the ready message reports no problems.
      */
-    private static JsonNode openScenario(Client c, String name) throws Exception {
+    static JsonNode openScenario(Client c, String name) throws Exception {
         c.hello(Map.of());
         c.awaitAck("lobby.create", c.send("lobby.create",
                 Map.of("format", "commander-ffa", "scenario", name)));
@@ -215,18 +215,18 @@ class ScenarioLiveTest {
         return keyframe.path("state");
     }
 
-    private static JsonNode nextPrompt(Client c) throws Exception {
+    static JsonNode nextPrompt(Client c) throws Exception {
         JsonNode stashed = c.stash.poll();
         return stashed != null ? stashed
                 : c.await("the next prompt", 30, n -> "game.prompt".equals(n.path("t").asText()));
     }
 
-    private static void answer(Client c, JsonNode prompt, ObjectNode answer) {
+    static void answer(Client c, JsonNode prompt, ObjectNode answer) {
         c.send("game.answer", Map.of("gameId", prompt.path("gameId").asText(),
                 "promptId", prompt.path("promptId").asLong(), "answer", answer));
     }
 
-    private static JsonNode player(JsonNode state, String name) {
+    static JsonNode player(JsonNode state, String name) {
         for (JsonNode p : state.path("players")) {
             if (name.equals(p.path("name").asText())) {
                 return p;
@@ -235,7 +235,7 @@ class ScenarioLiveTest {
         throw new AssertionError("no player named " + name + " in " + state.path("players"));
     }
 
-    private static Map<String, Integer> names(JsonNode cards) {
+    static Map<String, Integer> names(JsonNode cards) {
         Map<String, Integer> counts = new java.util.TreeMap<>();
         for (JsonNode card : cards) {
             counts.merge(card.path("name").asText(), 1, Integer::sum);
@@ -243,7 +243,7 @@ class ScenarioLiveTest {
         return counts;
     }
 
-    private static String idOf(JsonNode cards, String name) {
+    static String idOf(JsonNode cards, String name) {
         for (JsonNode card : cards) {
             if (name.equals(card.path("name").asText())) {
                 return card.path("id").asText();

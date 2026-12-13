@@ -604,6 +604,12 @@ final class ManaSolver {
      * the veto exists only to stop the casts the old payer would fumble.
      */
     static boolean canAfford(GameState state, String manaCost, int extraGeneric, List<String> cardText) {
+        return canAfford(state, manaCost, extraGeneric, cardText, null);
+    }
+
+    /** As above, without {@code excludeSourceId} (an ability source that taps as part of its cost). */
+    static boolean canAfford(GameState state, String manaCost, int extraGeneric, List<String> cardText,
+                             String excludeSourceId) {
         Pips base = parse(manaCost, true);
         if (base == null) {
             return true;
@@ -623,7 +629,7 @@ final class ManaSolver {
         List<Mana> cmdColors = commanderColors(me);
         List<Source> sources = new ArrayList<>();
         for (Permanent p : me.battlefield() == null ? List.<Permanent>of() : me.battlefield()) {
-            if (p.tapped()) {
+            if (p.tapped() || p.id().equals(excludeSourceId)) {
                 continue;
             }
             boolean creature = BrainSupport.isType(p.types(), "CREATURE");
