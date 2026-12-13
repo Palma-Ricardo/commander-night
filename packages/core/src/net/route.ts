@@ -129,7 +129,11 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
           ? prev.cantPay
           : [...prev.cantPay, prev.manaProbe.sourceId];
       }
-      stores.prompt.setState({ pending: msg, ...emptyScratch(), cantPay });
+      // The follow-up's subject: what our answer to the prompt just ended acted
+      // on — read straight off scratch when that prompt was superseded, or
+      // from the answered promptDone that already reset it (bare gap).
+      const causeId = prev.actedOn ?? (prev.pending === undefined ? prev.causeId : undefined);
+      stores.prompt.setState({ pending: msg, ...emptyScratch(), cantPay, causeId });
       ctx.session.setResumeAnchor({ gameId: msg.gameId, lastSeq: msg.seq });
       return;
     }
@@ -155,7 +159,7 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       if (msg.reason === 'superseded') return;
       const pending = stores.prompt.getState().pending;
       if (pending?.promptId === msg.promptId) {
-        stores.prompt.setState({ pending: undefined, ...emptyScratch() });
+        stores.prompt.setState({ pending: undefined, ...emptyScratch(), causeId: stores.prompt.getState().actedOn });
       }
       return;
     }

@@ -1,0 +1,11 @@
+name: painland-picker
+description: >
+  Four Battlefield Forges and two spells: Wojek Halberdiers ({R}{W}) and Mind Stone ({2}). Each
+  Forge tapped mid-payment makes XMage ask which mana ability ({C}, {R} or {W}, the colored
+  ones dealing 1 damage). Auto-mana should pick {R}/{W} for the Halberdiers and {C} for the
+  Mind Stone, so the hero takes 2 damage, not 4.
+seats:
+  hero:
+    battlefield: [Battlefield Forge x4]
+    hand: [Wojek Halberdiers, Mind Stone]
+  ai1: {}
