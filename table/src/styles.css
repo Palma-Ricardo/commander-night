@@ -533,7 +533,18 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
   box-shadow: 0 12px 40px #000c, inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .option-tile-list { display: flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; }
-.option-tile-col { flex-direction: column; align-items: stretch; max-height: 55vh; overflow-y: auto; flex-wrap: nowrap; }
+/* justify-content must not stay `center` here: an overflowing scroll box that
+   centres its content spills it above scrollTop 0, where it can never be reached
+   (it hid the first ~200 of 415 creature types, Zombie among them). */
+.option-tile-col { flex-direction: column; align-items: stretch; justify-content: flex-start; max-height: 55vh; overflow-y: auto; flex-wrap: nowrap; }
+.option-search { display: flex; flex-direction: column; gap: 0.5rem; width: min(16rem, 70vw); }
+/* A fixed height, not a max: the panel is centred, so a list that shrank as you
+   typed would re-centre it and slide the filter box out from under the cursor. */
+.option-search .option-tile-col { height: min(55vh, calc(100dvh - 9rem)); max-height: none; }
+.option-filter { font: inherit; font-size: 0.95rem; padding: 0.45rem 0.7rem; }
+.option-tile-pinned { border-color: var(--accent); }
+.option-divider { width: 100%; border: 0; border-top: 1px solid var(--border); margin: 0.1rem 0; }
+.option-empty { opacity: 0.7; font-size: 0.85rem; text-align: center; padding: 0.5rem; }
 .option-tile { font-size: 0.95rem; padding: 0.6rem 1rem; }
 
 /* choosePile (§5): two fans side by side, a pick button per fan. */

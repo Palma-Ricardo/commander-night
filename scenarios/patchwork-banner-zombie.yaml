@@ -1,0 +1,12 @@
+name: patchwork-banner-zombie
+description: >
+  Ghoulcaller Gisa night repro: Patchwork Banner in hand with three Swamps to cast it, Gisa on the
+  battlefield and Grizzly Bears across the table. Cast it and its enters-the-battlefield
+  creature-type choice comes up: 415 types, with XMage's "(me)" / "(opponent)" hints on the
+  types already in play.
+seats:
+  hero:
+    battlefield: [Swamp x3, Ghoulcaller Gisa]
+    hand: [Patchwork Banner]
+  ai1:
+    battlefield: [Grizzly Bears]
