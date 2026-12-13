@@ -31,6 +31,20 @@ public final class BrainContext {
 
     private String intendedBlockAttacker;
 
+    private PayChain payChain;
+
+    private String targetRunMessage;
+    private final Set<String> targetRunPicked = new HashSet<>();
+    private boolean targetRunSaidDone;
+
+    /** Rules text of cards recently seen in my hand / command zone, by id (bounded, LRU). */
+    private final Map<String, Targeting.Source> seenCards = new java.util.LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Targeting.Source> eldest) {
+            return size() > 128;
+        }
+    };
+
     /** How many times this exact confirm message has been seen, counting now. */
     public int confirmsSeen(String message) {
         return confirmSeen.merge(message, 1, Integer::sum);
@@ -99,5 +113,86 @@ public final class BrainContext {
         String attackerId = intendedBlockAttacker;
         intendedBlockAttacker = null;
         return attackerId;
+    }
+
+    /**
+     * The payment in progress — a consecutive run of payMana asks for one cost —
+     * created on first use, dropped by {@link #endPayChain} when any other prompt
+     * arrives. Holds the solver's no-progress bookkeeping (see {@link PayChain}).
+     */
+    PayChain payChain() {
+        if (payChain == null) {
+            payChain = new PayChain();
+        }
+        return payChain;
+    }
+
+    /** The payment in progress, or null — without starting one. */
+    PayChain activePayChain() {
+        return payChain;
+    }
+
+    /** A non-payMana prompt arrived: the payment (if any) is over. */
+    public void endPayChain() {
+        payChain = null;
+    }
+
+    /**
+     * No-progress bookkeeping for one payment, as in the table client's solver:
+     * a click that didn't shrink the remaining cost retires what was clicked (a
+     * restricted pool color XMage folds into the flat counts, or a source XMage
+     * won't tap for this cost); two such clicks in a row stand the solver down.
+     */
+    static final class PayChain {
+        final java.util.Set<String> deadSources = new HashSet<>();
+        final java.util.Set<ManaSolver.Mana> deadPool = java.util.EnumSet.noneOf(ManaSolver.Mana.class);
+        String lastRemaining;
+        ManaSolver.Step lastStep;
+        int strikes;
+        boolean stood;
+    }
+
+    /**
+     * Remember what a card I could cast says. A spell mid-cast is on the stack
+     * under a fresh stack id, but XMage's target ask names it by the id it had
+     * in hand — this is how the brain still reads the effect it's choosing for.
+     */
+    void rememberCard(String id, Targeting.Source source) {
+        seenCards.put(id, source);
+    }
+
+    /** A remembered card's source view, or null. */
+    Targeting.Source rememberedCard(String id) {
+        return id == null ? null : seenCards.get(id);
+    }
+
+    /**
+     * Ids already picked in the current run of identical target asks. XMage
+     * collects multi-picks one ask at a time and treats re-picking a chosen id as
+     * <em>un</em>-choosing it, so a brain that keeps answering the same first
+     * candidate toggles it forever (live 2026-12-13: 1,872 asks). A different
+     * message, or any other prompt kind ({@link #endTargetRun}), starts a new run.
+     */
+    Set<String> targetRun(String message) {
+        if (!message.equals(targetRunMessage) || targetRunSaidDone) {
+            // a new run — or our "done" was answered with the same ask again, which
+            // means it is a fresh ask (another trigger), not more of the old one
+            targetRunMessage = message;
+            targetRunPicked.clear();
+            targetRunSaidDone = false;
+        }
+        return targetRunPicked;
+    }
+
+    /** Record that this run's last answer was "done". */
+    void targetRunDone() {
+        targetRunSaidDone = true;
+    }
+
+    /** A non-target prompt arrived: the target run (if any) is over. */
+    void endTargetRun() {
+        targetRunMessage = null;
+        targetRunPicked.clear();
+        targetRunSaidDone = false;
     }
 }

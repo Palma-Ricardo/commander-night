@@ -85,8 +85,8 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
 };
 
 describe('conformance corpus', () => {
-  it('holds the complete 55-sample set', () => {
-    expect(files.length).toBe(55);
+  it('holds the complete 56-sample set', () => {
+    expect(files.length).toBe(56);
   });
 
   it('covers every sample in exactly one direction', () => {

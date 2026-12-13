@@ -327,7 +327,7 @@ const promptKindChecks: Record<string, Check> = {
   }),
   chooseTargets: obj({
     req: { ...promptBaseReq, kind: lit('chooseTargets'), candidates: arr(idc), min: num, max: num, required: bool },
-    opt: { zone: str, progress: obj({ req: { chosen: num, of: num } }), cards: arr(cardC) },
+    opt: { zone: str, progress: obj({ req: { chosen: num, of: num } }), cards: arr(cardC), for: idc },
   }),
   chooseAbility: obj({
     req: { ...promptBaseReq, kind: lit('chooseAbility'), options: arr(obj({ req: { id: idc, text: str } })) },

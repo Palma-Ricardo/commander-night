@@ -277,7 +277,8 @@ export type Prompt = PromptBase & (
   | { kind:'chooseTargets'; candidates: Id[]; min: number; max: number;
       required: boolean; zone?: string;
       progress?: { chosen: number; of: number };
-      cards?: Card[] }        // full views when candidates aren't in visible state
+      cards?: Card[];         // full views when candidates aren't in visible state
+      for?: Id }              // the object whose target/choice this is (a hint)
 
   // GAME_CHOOSE_ABILITY — which ability/mode of a source
   | { kind:'chooseAbility'; sourceId?: Id; options: { id: Id; text: string }[] }
