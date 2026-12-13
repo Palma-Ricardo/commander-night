@@ -8,4 +8,4 @@ keyframeEvery: 100              # patches between self-healing keyframes
 logBackfill: { buffer: 200, send: 50 }
 callbackTap: false              # true = per-seat callback capture under logs/tap/
 postGameGraceSecs: 900          # post-game chat/resume window before teardown
-sampleDecksDir: /opt/commander-night/xmage-dist/xmage/mage-client/sample-decks/Commander
+sampleDecksDir: /opt/commander-night/bridge/decks/ai   # AI-fill decks (bridge/decks/ai); one distinct deck per AI seat

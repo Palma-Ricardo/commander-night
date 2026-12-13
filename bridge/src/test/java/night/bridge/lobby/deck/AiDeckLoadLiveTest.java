@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Every committed AI-fill deck under {@code bridge/decks/ai} must resolve against
- * the pinned 1.4.60 card database — a deck the server can't build would fail
+ * the pinned XMage card database — a deck the server can't build would fail
  * lobby.start at game time. Needs the card DB (the repo {@code db} symlink), not
  * the running XMage server, so it lives in the offline {@code live} tier.
  */

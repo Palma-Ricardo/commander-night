@@ -112,6 +112,9 @@ rsync -a --rsync-path="sudo rsync" --chown=commander:commander \
     target/night-bridge-*.jar vps:/opt/commander-night/bridge/night-bridge.jar
 rsync -a --delete --rsync-path="sudo rsync" --chown=commander:commander \
     target/lib/ vps:/opt/commander-night/bridge/lib/
+# the AI-fill decks (bridge.yaml sampleDecksDir)
+rsync -a --delete --rsync-path="sudo rsync" --chown=commander:commander \
+    decks/ai/ vps:/opt/commander-night/bridge/decks/ai/
 # target/lib/ is ~90 MB. mage-sets-<version>.jar alone is ~60 MB of that — deck
 # import's CardResolver needs per-card implementation classes, which
 # CardInfo#createCard() loads reflectively at runtime, not just the metadata jars

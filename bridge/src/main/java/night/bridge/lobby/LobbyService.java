@@ -602,8 +602,11 @@ public final class LobbyService implements AutoCloseable {
 
     /**
      * Decks for the bridge-AI fill seats, loaded from {@code sampleDecksDir} (any
-     * supported deck format, auto-detected). Cycled if there are more seats than
-     * decks; the pool is shuffled so repeated games vary.
+     * supported deck format, auto-detected). The pool is shuffled and dealt
+     * without replacement, so no deck appears twice in one game while there are
+     * at least as many decks as AI seats (the committed pool is the five
+     * Foundations Commander precons vs. at most three AI seats); it only cycles
+     * if the pool is smaller than the seat count.
      */
     private List<DeckCardLists> aiDecks(int n) {
         if (n == 0) {
