@@ -105,7 +105,10 @@ export function sourceProduction(card: Card, commanderColors: PoolColor[] = []):
   for (const line of card.text) {
     const m = TAP_ADD.exec(line.trim());
     if (m === null) continue;
-    for (const alt of parseAddClause(m[1]!, commanderColors) ?? []) alts.push(alt);
+    // a painland line runs on past the Add clause ("{T}: Add {B} or {R}.
+    // {this} deals 1 damage to you.") — the rider isn't part of what it makes
+    const clause = m[1]!.split(/\.\s/)[0]!;
+    for (const alt of parseAddClause(clause, commanderColors) ?? []) alts.push(alt);
   }
   // dedupe identical alternatives (a Tundra's subtypes need no text help)
   const seen = new Set<string>();

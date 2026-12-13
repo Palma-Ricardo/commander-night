@@ -112,6 +112,31 @@ const shiftingWoodland = card('wood', 'Shifting Woodland', { text: [
     + ' until end of turn. Activate only if there are four or more card types among cards in your graveyard.',
 ] });
 
+describe('sourceProduction — painland riders', () => {
+  const springs = land('springs', 'Sulfurous Springs', {
+    text: ['{T}: Add {C}.', '{T}: Add {B} or {R}. Sulfurous Springs deals 1 damage to you.'],
+  });
+  const forge = land('forge', 'Battlefield Forge', {
+    text: ['{T}: Add {C}.', '{T}: Add {R} or {W}. {this} deals 1 damage to you.'],
+  });
+
+  it('reads the Add clause before a trailing sentence', () => {
+    expect(sourceProduction(springs)).toEqual([['C'], ['B'], ['R']]);
+    expect(sourceProduction(forge)).toEqual([['C'], ['R'], ['W']]);
+  });
+
+  it('still rejects leftover words inside the Add clause itself', () => {
+    expect(sourceProduction(land('n', 'Nykthos-ish',
+      { text: ['{T}: Add {C} for each artifact you control. You lose 1 life.'] }))).toBeUndefined();
+  });
+
+  it('plans a colored pip off a painland and keeps it a plain mana source', () => {
+    expect(hasReservedAbility(springs)).toBe(false);
+    expect(planPayment(parseRemaining('{B}')!, noPool, [src(springs)]))
+      .toEqual([{ kind: 'tap', id: 'springs' }]);
+  });
+});
+
 describe('hasReservedAbility', () => {
   it('flags a non-mana ability that animates the source into an attacker', () => {
     expect(hasReservedAbility(ebonyFly)).toBe(true);        // {4}: … become an X/X … creature
