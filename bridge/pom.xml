@@ -26,6 +26,8 @@
     <maven.compiler.release>25</maven.compiler.release>
     <!-- Must match the dist under vendor/xmage-dist (design §1: exact-version handshake). -->
     <xmage.version>1.4.63</xmage.version>
+    <!-- -Pspike main class; override with -Dspike.main=night.spike.CheatSpikeMain. -->
+    <spike.main>night.spike.SpikeMain</spike.main>
     <jackson.version>2.19.2</jackson.version>
     <!-- The live tier needs a running local XMage server; -Plive clears this. -->
     <surefire.excludedGroups>live</surefire.excludedGroups>
@@ -406,7 +408,7 @@
                 <argument>-Djava.awt.headless=true</argument>
                 <argument>-classpath</argument>
                 <classpath/>
-                <argument>night.spike.SpikeMain</argument>
+                <argument>${spike.main}</argument>
               </arguments>
             </configuration>
           </plugin>
