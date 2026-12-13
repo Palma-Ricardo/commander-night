@@ -1,0 +1,14 @@
+name: ai-abilities
+description: >
+  For the AI scenario tests: the hero seat is played by the heuristic brain (AiScenarioTest
+  drives it), holding one permanent per activated-ability kind the brain uses: a fetchland, an
+  unattached equipment with a creature to carry it, a planeswalker, and a pinger. AI 1 has a lone
+  Llanowar Elves for the pinger to shoot. The opponents are passive, so the board is fixed.
+startAt: { turn: 2 }
+seats:
+  hero:
+    battlefield: [Forest x3, Evolving Wilds, Grizzly Bears, Bonesplitter, Garruk Wildspeaker, Prodigal Pyromancer]
+  ai1:
+    battlefield: [Llanowar Elves]
+  ai2: {}
+  ai3: {}

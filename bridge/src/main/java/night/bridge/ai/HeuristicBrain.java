@@ -68,6 +68,9 @@ public final class HeuristicBrain implements Brain {
         if (prompt.kind() != GamePrompt.Kind.CHOOSE_TARGETS) {
             ctx.endTargetRun();
         }
+        if (prompt.kind() == GamePrompt.Kind.PRIORITY) {
+            ctx.activeAbility(null);           // an activation in flight ends at the next priority
+        }
         Targeting.remember(state, ctx);
         return switch (prompt.kind()) {
             case PRIORITY -> priority(state, prompt, ctx);
@@ -88,6 +91,12 @@ public final class HeuristicBrain implements Brain {
         BrainContext.PayChain chain = ctx.activePayChain();
         if (chain == null || chain.lastRemaining == null || prompt.options() == null) {
             ctx.endPayChain();
+            BrainContext.ActiveAbility active = ctx.activeAbility();
+            String id = active == null ? null : Abilities.pickerOption(prompt.options(), active.actionText());
+            if (id != null) {
+                log.debug("ability picker: '{}'", active.actionText());
+                return new Answer.Pick(id);
+            }
             return baseline.decide(state, prompt, ctx);
         }
         ManaSolver.Pips pips = ManaSolver.parse(chain.lastRemaining, false);
@@ -263,12 +272,34 @@ public final class HeuristicBrain implements Brain {
                 }
             }
         }
-        String act = bestLand != null ? bestLand : bestSpell;
-        if (act != null) {
-            ctx.markTried(lands, act);
-            return new Answer.Pick(act);
+        Abilities.Plan ability = Abilities.best(state, playable, ctx);
+        if (bestLand != null) {
+            ctx.markTried(lands, bestLand);
+            return new Answer.Pick(bestLand);
+        }
+        if (ability != null && (ability.free() || bestSpell == null)) {
+            return activate(state, ability, ctx);
+        }
+        if (bestSpell != null) {
+            ctx.markTried(lands, bestSpell);
+            return new Answer.Pick(bestSpell);
         }
         return new Answer.Confirm(false);    // nothing worth doing — pass priority
+    }
+
+    /**
+     * Click the ability's source. XMage activates a lone ability directly, or asks
+     * which one through the ability picker, answered from the remembered plan; its
+     * targets are aimed by the ability's own rule (see {@link Targeting#choose}).
+     */
+    private static Answer activate(GameState state, Abilities.Plan plan, BrainContext ctx) {
+        ctx.markActivated(state.turn().n(), Abilities.key(plan.objectId(), plan.actionText()));
+        if (plan.kind() == Abilities.Kind.LOYALTY) {
+            ctx.markActivated(state.turn().n(), Abilities.loyaltyKey(plan.objectId()));
+        }
+        ctx.activeAbility(new BrainContext.ActiveAbility(plan.objectId(), plan.actionText(), plan.rule()));
+        log.debug("activating {} ability of {}: {}", plan.kind(), plan.objectId(), plan.rule());
+        return new Answer.Pick(plan.objectId());
     }
 
     /**

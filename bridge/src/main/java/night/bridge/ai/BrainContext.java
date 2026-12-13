@@ -32,6 +32,9 @@ public final class BrainContext {
     private String intendedBlockAttacker;
     private String intendedAttackDefender;
     private GangHalf gangHalf;
+    private ActiveAbility activeAbility;
+    private int activatedTurn = -1;
+    private final java.util.Set<String> activated = new java.util.HashSet<>();
 
     private PayChain payChain;
 
@@ -142,6 +145,32 @@ public final class BrainContext {
         GangHalf h = gangHalf;
         gangHalf = null;
         return h;
+    }
+
+    /** An ability the brain just chose to activate, until the next priority prompt. */
+    public record ActiveAbility(String objectId, String actionText, String rule) {
+    }
+
+    public void activeAbility(ActiveAbility a) {
+        this.activeAbility = a;
+    }
+
+    public ActiveAbility activeAbility() {
+        return activeAbility;
+    }
+
+    /** Whether {@code key} was activated during turn {@code turn}. */
+    public boolean activatedThisTurn(int turn, String key) {
+        if (turn != activatedTurn) {
+            activated.clear();
+            activatedTurn = turn;
+        }
+        return activated.contains(key);
+    }
+
+    public void markActivated(int turn, String key) {
+        activatedThisTurn(turn, key);
+        activated.add(key);
     }
 
     /**

@@ -28,6 +28,8 @@ import java.util.Map;
  * blockers can't eat it for free or trade it for something cheaper. Then attackers
  * are held back until no single opponent's crack-back is lethal.
  *
+ * A creature with a {T} removal ability and a target for it stays home.
+ *
  * <p><b>Blocks</b>: facing lethal, block to prevent the most damage first. Else
  * prefer kill-and-survive, then a gang block that kills for less than it loses,
  * then an even-or-better trade (any trade when life is getting low), then a free
@@ -84,7 +86,7 @@ final class CombatPlanner {
                 continue;
             }
             Fighter f = CombatMath.fighter(p);
-            if (f.power() > 0) {
+            if (f.power() > 0 && !Abilities.tapsForRemoval(state, p)) {
                 pool.add(f);
                 fresh.add(f);
             }

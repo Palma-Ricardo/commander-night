@@ -52,9 +52,10 @@ final class Targeting {
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern HELPFUL = Pattern.compile(
-            "\\+\\d+/\\+\\d+|\\bgets \\+|\\bgains\\b|\\+1/\\+1 counter|\\buntap target|"
+            "\\+\\d+/\\+\\d+|\\bgets \\+|\\bgains\\b|\\+1/\\+1 counter|\\buntap (?:\\w+ )*?target|"
                     + "from your graveyard|\\bhexproof|\\bindestructible|\\bregenerate\\b|"
-                    + "\\bprotection from|\\bdouble strike|\\bvigilance|\\blifelink|can'?t be blocked",
+                    + "\\bprotection from|\\bdouble strike|\\bvigilance|\\blifelink|can'?t be blocked|"
+                    + "search your library",
             Pattern.CASE_INSENSITIVE);
 
     /** "target … you control" (not "don't control"): an effect aimed at my own stuff. */
@@ -89,8 +90,10 @@ final class Targeting {
             if (line == null) {
                 continue;
             }
+            line = effectOf(line);
             String l = line.toLowerCase(Locale.ROOT);
             boolean relevant = l.contains("target") || l.contains("sacrifice") || l.contains("discard")
+                    || l.contains("search your library")
                     || (source.aura() && (l.contains("enchanted") || l.contains("equipped")));
             if (!relevant) {
                 continue;
@@ -104,13 +107,35 @@ final class Targeting {
         return harm ? Polarity.HARMFUL : Polarity.HELPFUL;
     }
 
+    /** An activated ability's cost ("{T}, Sacrifice ~:") says nothing about its effect. */
+    private static final Pattern ACTIVATION_COST = Pattern.compile(
+            "^(?:[^:.]*(?:\\{|sacrifice|pay |discard|exile|remove|tap )[^:.]*|[+\\-−]?\\d+): ",
+            Pattern.CASE_INSENSITIVE);
+
+    static String effectOf(String line) {
+        java.util.regex.Matcher m = ACTIVATION_COST.matcher(line);
+        return m.find() ? line.substring(m.end()) : line;
+    }
+
+    private static boolean mentions(Source source, String actionText) {
+        for (String line : nullSafe(source.text())) {
+            if (line != null && Abilities.sameRule(actionText, line)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean selfTargeted(Source source) {
         if (source == null || source.text() == null) {
             return false;
         }
         for (String line : source.text()) {
-            if (line != null && SELF_TARGET.matcher(line).find()
-                    && !line.toLowerCase(Locale.ROOT).contains("sacrifice")) {
+            if (line != null && line.toLowerCase(Locale.ROOT).startsWith("equip")) {
+                return true;                       // equip always attaches to my creature
+            }
+            if (line != null && SELF_TARGET.matcher(effectOf(line)).find()
+                    && !effectOf(line).toLowerCase(Locale.ROOT).contains("sacrifice")) {
                 return true;
             }
         }
@@ -203,9 +228,19 @@ final class Targeting {
         if (!castTargets || polarity == Polarity.UNKNOWN || state == null || state.me() == null) {
             return true;
         }
-        boolean harmful = polarity == Polarity.HARMFUL;
+        return hasSensibleTarget(state, card.text(), polarity == Polarity.HARMFUL);
+    }
+
+    /**
+     * Whether a targeted effect in {@code text} finds something on the right side:
+     * an opponent's object for a harmful effect, one of mine for a helpful one.
+     */
+    static boolean hasSensibleTarget(GameState state, List<String> text, boolean harmful) {
+        if (state == null || state.me() == null) {
+            return true;
+        }
         List<String> nouns = new ArrayList<>();
-        for (String line : nullSafe(card.text())) {
+        for (String line : nullSafe(text)) {
             java.util.regex.Matcher e = ENCHANT_NOUN.matcher(line.trim());
             if (e.find()) {
                 nouns.add(e.group(1).toLowerCase(Locale.ROOT));
@@ -387,6 +422,13 @@ final class Targeting {
         Source source = source(state, prompt.forObject());
         if (source == null) {
             source = ctx.rememberedCard(prompt.forObject());
+        }
+        BrainContext.ActiveAbility active = ctx.activeAbility();
+        if (active != null && (prompt.forObject() == null || prompt.forObject().equals(active.objectId())
+                || source == null || mentions(source, active.actionText()))) {
+            // my own activation: aim by that ability's rule, not the whole card
+            source = new Source(meId, List.of(active.rule()), active.rule().toLowerCase(Locale.ROOT)
+                    .startsWith("equip"));
         }
         boolean forcedLoss = message.toLowerCase(Locale.ROOT).contains("discard")
                 || (source != null && source.controllerId() != null && !source.controllerId().equals(meId));
