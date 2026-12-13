@@ -153,9 +153,17 @@ public record GamePrompt(
     public static GamePrompt chooseTargets(long promptId, String message, List<String> candidates,
                                            int min, int max, boolean required, String zone,
                                            Progress progress, List<Card> cards) {
+        return chooseTargets(promptId, message, candidates, min, max, required, zone, progress,
+                cards, null);
+    }
+
+    /** {@code forObject}: the object whose target/choice this is, when derivable (§8). */
+    public static GamePrompt chooseTargets(long promptId, String message, List<String> candidates,
+                                           int min, int max, boolean required, String zone,
+                                           Progress progress, List<Card> cards, String forObject) {
         return new GamePrompt(0, null, promptId, message, Kind.CHOOSE_TARGETS, null, null,
                 null, null, null, candidates, min, max, required, zone, progress, cards, null, null,
-                null, null, null, null, null, null, null);
+                null, forObject, null, null, null, null, null);
     }
 
     public static GamePrompt payMana(long promptId, String message, String remaining,

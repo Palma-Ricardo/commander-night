@@ -6,9 +6,11 @@ import night.bridge.proto.GamePrompt.Combat;
 import night.bridge.proto.GamePrompt.PlayableAction;
 import night.bridge.proto.state.Card;
 import night.bridge.proto.state.CombatGroup;
+import night.bridge.proto.state.CommandObject;
 import night.bridge.proto.state.GameState;
 import night.bridge.proto.state.Permanent;
 import night.bridge.proto.state.Player;
+import night.bridge.proto.state.StackItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,11 +64,134 @@ public final class HeuristicBrain implements Brain {
 
     @Override
     public Answer decide(GameState state, GamePrompt prompt, BrainContext ctx) {
+        // a mana ability choice (which of a land's abilities to tap) is part of the payment
+        if (prompt.kind() != GamePrompt.Kind.PAY_MANA && prompt.kind() != GamePrompt.Kind.CHOOSE_ABILITY) {
+            ctx.endPayChain();
+        }
+        if (prompt.kind() != GamePrompt.Kind.CHOOSE_TARGETS) {
+            ctx.endTargetRun();
+        }
+        Targeting.remember(state, ctx);
         return switch (prompt.kind()) {
             case PRIORITY -> priority(state, prompt, ctx);
-            case CHOOSE_TARGETS -> chooseTargets(state, prompt, ctx);
+            case CHOOSE_TARGETS -> withoutRepicks(prompt, ctx, chooseTargets(state, prompt, ctx));
+            case PAY_MANA -> payMana(state, prompt, ctx);
+            case CHOOSE_ABILITY -> chooseAbility(state, prompt, ctx);
             default -> baseline.decide(state, prompt, ctx);
         };
+    }
+
+    /**
+     * Mid-payment, a tapped source with several mana abilities makes XMage ask
+     * which one (Battlefield Forge: {C}, or {R}/{W} for 1 damage). The baseline's
+     * first option was usually {C}, which starved every colored pip — so pick
+     * the ability that makes a color the remaining cost still needs.
+     */
+    private Answer chooseAbility(GameState state, GamePrompt prompt, BrainContext ctx) {
+        BrainContext.PayChain chain = ctx.activePayChain();
+        if (chain == null || chain.lastRemaining == null || prompt.options() == null) {
+            ctx.endPayChain();
+            return baseline.decide(state, prompt, ctx);
+        }
+        ManaSolver.Pips pips = ManaSolver.parse(chain.lastRemaining, false);
+        GamePrompt.Option best = null;
+        int bestScore = -1;
+        for (GamePrompt.Option o : prompt.options()) {
+            int score = ManaSolver.abilityFit(o.text(), pips);
+            if (score > bestScore) {
+                bestScore = score;
+                best = o;
+            }
+        }
+        if (best == null || bestScore <= 0) {
+            return baseline.decide(state, prompt, ctx);
+        }
+        log.debug("mana ability: '{}' for {}", best.text(), chain.lastRemaining);
+        return new Answer.Pick(best.id());
+    }
+
+    /**
+     * Never re-pick an id already picked in this run of identical asks (XMage
+     * reads a re-pick as un-choosing it); try untouched candidates instead, and
+     * once nothing new is left, say done.
+     * Combat follow-ups never repeat back to back, so they pass through untouched.
+     */
+    private static Answer withoutRepicks(GamePrompt prompt, BrainContext ctx, Answer answer) {
+        java.util.Set<String> picked = ctx.targetRun(prompt.message() == null ? "" : prompt.message());
+        List<String> ids = switch (answer) {
+            case Answer.Pick p -> List.of(p.objectId());
+            case Answer.Picks p -> p.objectIds();
+            default -> null;
+        };
+        if (ids == null) {
+            return answer;
+        }
+        List<String> fresh = new ArrayList<>();
+        for (String id : ids) {
+            if (!picked.contains(id)) {
+                fresh.add(id);
+            }
+        }
+        if (fresh.isEmpty()) {
+            // The same ask right after a pick means XMage either wants more or
+            // silently rejected it (a candidate list can include cards the filter
+            // won't take — Inquisition shows the whole hand). Either way, try an
+            // untouched candidate; only when none is left, say done.
+            if (prompt.candidates() != null) {
+                for (String c : prompt.candidates()) {
+                    if (!picked.contains(c)) {
+                        fresh.add(c);
+                        break;
+                    }
+                }
+            }
+            if (fresh.isEmpty()) {
+                ctx.targetRunDone();
+                return new Answer.Confirm(true);
+            }
+        }
+        picked.addAll(fresh);
+        return answer instanceof Answer.Pick ? new Answer.Pick(fresh.getFirst()) : new Answer.Picks(fresh);
+    }
+
+    /**
+     * Pay with the planner ({@link ManaSolver}): one click per ask, re-planned
+     * from the fresh remaining cost. A click that didn't shrink the cost retires
+     * what was clicked; two in a row, or a cost the readable sources can't cover,
+     * stand the solver down for this payment and hand it to the baseline's
+     * click-through.
+     */
+    private Answer payMana(GameState state, GamePrompt prompt, BrainContext ctx) {
+        BrainContext.PayChain chain = ctx.payChain();
+        String remaining = prompt.remaining();
+        if (chain.lastStep != null) {
+            if (remaining != null && remaining.equals(chain.lastRemaining)) {
+                switch (chain.lastStep) {
+                    case ManaSolver.Spend spend -> chain.deadPool.add(spend.color());
+                    case ManaSolver.Tap tap -> chain.deadSources.add(tap.id());
+                }
+                if (++chain.strikes >= 2) {
+                    chain.stood = true;
+                }
+            } else {
+                chain.strikes = 0;
+            }
+            chain.lastStep = null;
+        }
+        if (!chain.stood) {
+            ManaSolver.Step step = ManaSolver.next(state, prompt, chain.deadSources, chain.deadPool);
+            if (step != null) {
+                chain.lastStep = step;
+                chain.lastRemaining = remaining;
+                return switch (step) {
+                    case ManaSolver.Spend spend -> new Answer.Mana(spend.color().name());
+                    case ManaSolver.Tap tap -> new Answer.Pick(tap.id());
+                };
+            }
+            chain.stood = true;
+            log.debug("mana solver stood down on {} — baseline click-through", remaining);
+        }
+        return baseline.decide(state, prompt, ctx);
     }
 
     /**
@@ -83,7 +208,8 @@ public final class HeuristicBrain implements Brain {
         if (message.contains(ATTACK_DEFENDER_MARKER)) {
             return chooseAttackDefender(state, prompt);
         }
-        return baseline.decide(state, prompt, ctx);
+        Answer aimed = Targeting.choose(state, prompt, ctx);
+        return aimed != null ? aimed : baseline.decide(state, prompt, ctx);
     }
 
     private static Answer priority(GameState state, GamePrompt prompt, BrainContext ctx) {
@@ -102,6 +228,9 @@ public final class HeuristicBrain implements Brain {
      * baseline does, just choosing the <em>best</em> legal play instead of the first.
      */
     private static Answer rankedPlay(GameState state, GamePrompt prompt, BrainContext ctx) {
+        if (myItemOnTop(state)) {
+            return new Answer.Confirm(false);  // let my own spell/ability resolve
+        }
         Map<String, List<PlayableAction>> playable =
                 prompt.playable() == null ? Map.of() : prompt.playable();
         int lands = BrainSupport.myLandCount(state);
@@ -127,6 +256,9 @@ public final class HeuristicBrain implements Brain {
             if (play && bestLand == null) {
                 bestLand = id;               // any land drop develops mana first
             } else if (cast) {
+                if (!worthCasting(state, id)) {
+                    continue;
+                }
                 int score = scoreSpell(state, id);
                 if (score > bestSpellScore) {
                     bestSpellScore = score;
@@ -150,22 +282,66 @@ public final class HeuristicBrain implements Brain {
      */
     private static int scoreSpell(GameState state, String id) {
         Card card = BrainSupport.handCard(state, id);
-        if (card == null) {
+        CommandObject commander = card == null ? BrainSupport.myCommander(state, id) : null;
+        if (card == null && commander == null) {
             return 0;
         }
+        List<String> types = card != null ? card.types() : commander.types();
+        List<String> text = card != null ? card.text() : commander.text();
+        int manaValue = card != null ? card.manaValue() : commander.manaValue();
+        String power = card != null ? card.power() : commander.power();
+        String toughness = card != null ? card.toughness() : commander.toughness();
         int score;
-        if (BrainSupport.isType(card.types(), "CREATURE")) {
-            score = 100 + BrainSupport.pt(card.power()) + BrainSupport.pt(card.toughness())
-                    + card.manaValue();
+        if (BrainSupport.isType(types, "CREATURE")) {
+            score = 100 + BrainSupport.pt(power) + BrainSupport.pt(toughness) + manaValue;
         } else {
-            score = card.manaValue();
+            score = manaValue;
         }
-        if (BrainSupport.hasWord(card.text(), "destroy")
-                || BrainSupport.hasWord(card.text(), "exile")
-                || BrainSupport.hasWord(card.text(), "draw")) {
+        if (BrainSupport.hasWord(text, "destroy")
+                || BrainSupport.hasWord(text, "exile")
+                || BrainSupport.hasWord(text, "draw")) {
             score += 5;
         }
+        if (commander != null) {
+            score += 20;                     // the deck is built around it — cast it when we can
+        }
         return score;
+    }
+
+    /** Whether my own spell or ability is on top of the stack (answering it would be self-harm). */
+    private static boolean myItemOnTop(GameState state) {
+        if (state == null || state.stack() == null || state.stack().isEmpty() || state.me() == null) {
+            return false;
+        }
+        StackItem top = state.stack().getLast();       // protocol §6: bottom → top
+        return state.me().playerId().equals(top.controllerId());
+    }
+
+    /**
+     * Pre-cast checks for a hand card or my commander (anything else — flashback,
+     * adventure halves — is trusted to XMage): skip it when the mana planner says
+     * we can't pay (a fumbled payment reveals the card), and skip a targeted spell
+     * whose effect would only find the wrong side (removal with no opposing
+     * target, a pump with no creature of mine).
+     */
+    private static boolean worthCasting(GameState state, String id) {
+        Card card = BrainSupport.handCard(state, id);
+        CommandObject commander = card == null ? BrainSupport.myCommander(state, id) : null;
+        if (card == null && commander == null) {
+            return true;
+        }
+        String manaCost = card != null ? card.manaCost() : commander.manaCost();
+        List<String> text = card != null ? card.text() : commander.text();
+        int tax = commander == null || commander.castCount() == null ? 0 : 2 * commander.castCount();
+        if (!ManaSolver.canAfford(state, manaCost, tax, text)) {
+            log.debug("skipping {}: can't pay {} (+{} tax) from what's untapped", id, manaCost, tax);
+            return false;
+        }
+        if (card != null && !Targeting.hasSensibleTarget(state, card)) {
+            log.debug("skipping {}: no target on the right side", card.name());
+            return false;
+        }
+        return true;
     }
 
     private static Answer declareCombat(GameState state, Combat combat, BrainContext ctx) {

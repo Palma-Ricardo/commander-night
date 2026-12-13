@@ -241,6 +241,15 @@ class ProtocolSamplesTest {
     // ---- M7: the object an ask is about (protocol §8) ----
 
     @Test
+    void chooseTargetsWithAnAnchorIsReproducible() throws Exception {
+        assertProduces("game.prompt.chooseTargets.for.json",
+                GamePrompt.chooseTargets(24, "Select a permanent", List.of("aaa-1", "bbb-2"),
+                                1, 1, true, null, null, null,
+                                "5c72ba6b-6f83-42d4-b46f-2708c2de1680")
+                        .emitted(512, "g1"));
+    }
+
+    @Test
     void payManaWithAnAnchorIsReproducible() throws Exception {
         assertProduces("game.prompt.payMana.for.json",
                 GamePrompt.payMana(19, "Pay {1}{G}Life from the Loam", "{1}{G}",

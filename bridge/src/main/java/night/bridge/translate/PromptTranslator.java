@@ -198,9 +198,17 @@ public final class PromptTranslator {
         int min = parsedMin != null ? parsedMin : (required ? Math.min(1, max) : 0);
         String message = Html.strip(PROGRESS_SUFFIX.matcher(rawMessage).replaceFirst(""));
         Serializable zone = msg.getOptions() == null ? null : msg.getOptions().get("targetZone");
+        // `for` (protocol §8): HumanPlayer puts the source's log name in secondMessage,
+        // and that HTML links the object's full UUID.
+        Serializable second = msg.getOptions() == null ? null : msg.getOptions().get("secondMessage");
+        String secondHtml = second == null ? null : second.toString();
+        String forObject = ObjectLink.sole(secondHtml);
+        if (forObject == null && ObjectLink.canaryMissed(secondHtml)) {
+            ObjectLink.warnDrift("chooseTargets", secondHtml);
+        }
         return GamePrompt.chooseTargets(promptId, message,
                 candidates, min, max, required,
-                zone == null ? null : zone.toString(), progress, cards);
+                zone == null ? null : zone.toString(), progress, cards, forObject);
     }
 
     /**

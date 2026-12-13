@@ -178,6 +178,26 @@ class PromptTranslatorTest {
     }
 
     @Test
+    void chooseTargetsAnchorsTheSourceFromSecondMessage() {
+        // HumanPlayer.chooseTarget passes the source's log name as secondMessage
+        java.util.Map<String, java.io.Serializable> options = new java.util.HashMap<>();
+        options.put("secondMessage", "<font color='#B0C4DE' object_id='"
+                + "5c72ba6b-6f83-42d4-b46f-2708c2de1680'>Executioner's Hood</font> [5c7]");
+        GameClientMessage msg = new GameClientMessage(null, options,
+                "Select a permanent", null, Set.of(UUID.randomUUID()), true);
+        GamePrompt p = PromptTranslator.chooseTargets(8, msg);
+        assertEquals("5c72ba6b-6f83-42d4-b46f-2708c2de1680", p.forObject());
+    }
+
+    @Test
+    void chooseTargetsWithoutASourceHasNoAnchor() {
+        GameClientMessage msg = new GameClientMessage(null, java.util.Map.of(),
+                "Select a player, planeswalker, or battle to attack", null,
+                Set.of(UUID.randomUUID()), true);
+        assertNull(PromptTranslator.chooseTargets(9, msg).forObject());
+    }
+
+    @Test
     void payManaExtractsRemainingCost() {
         GamePrompt p = PromptTranslator.payMana(6,
                 new GameClientMessage(null, null, "Pay {1}{B/P}{B/P} (as Ricardo)"), null);

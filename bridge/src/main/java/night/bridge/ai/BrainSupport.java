@@ -1,6 +1,7 @@
 package night.bridge.ai;
 
 import night.bridge.proto.state.Card;
+import night.bridge.proto.state.CommandObject;
 import night.bridge.proto.state.GameState;
 import night.bridge.proto.state.Permanent;
 import night.bridge.proto.state.Player;
@@ -150,6 +151,20 @@ final class BrainSupport {
         for (Card card : state.me().hand()) {
             if (objectId.equals(card.id())) {
                 return card;
+            }
+        }
+        return null;
+    }
+
+    /** My commander in the command zone with this id, or null. */
+    static CommandObject myCommander(GameState state, String objectId) {
+        Player me = me(state);
+        if (me == null || me.commandZone() == null) {
+            return null;
+        }
+        for (CommandObject c : me.commandZone()) {
+            if (c.kind() == CommandObject.Kind.COMMANDER && objectId.equals(c.id())) {
+                return c;
             }
         }
         return null;
