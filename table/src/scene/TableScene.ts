@@ -15,7 +15,7 @@
 // onto that stable key via `stackLink` (scene/keys.ts), unifying cast → resolve.
 
 import {
-  Application, Container, FillGradient, Graphics, PerspectiveMesh, Rectangle, Text, Texture, TextStyle,
+  Application, Container, FillGradient, Graphics, PerspectiveMesh, Rectangle, Texture,
 } from 'pixi.js';
 import type { FederatedPointerEvent } from 'pixi.js';
 import type {
@@ -38,6 +38,7 @@ import {
   camera, worldToScreen, screenToWorld, depthScaleAt, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import { Director, type DirectorSink } from './Director';
+import { FurnitureLabels, labelWidth } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, PAGE_TURN_MS } from '../tuning';
@@ -94,23 +95,6 @@ const PLATE_CMDR_INK = 0xa98f5e;  // the mockup's `.cm` — brass gone quiet, un
 const PLATE_PAD = 13;             // plate edge → its first mark
 const PLATE_MARK_GUTTER = 17;     // …and the slot the active-player bead sits in, lit or not
 
-/** Squeeze a plate line into the room the plate has for it. A commander is
- *  "Atraxa" long before it is "Atraxa, Praetors' Voice", so the epithet is what
- *  goes first; only then do we ellipsise. Measured, not counted — the plate holds
- *  proper names, and character counts lie about those. */
-function fitPlateLine(node: Text, max: number): void {
-  if (node.width <= max) return;
-  const comma = node.text.indexOf(',');
-  if (comma > 0) {
-    node.text = node.text.slice(0, comma);
-    if (node.width <= max) return;
-  }
-  const base = node.text;
-  const keep = Math.max(1, Math.floor(base.length * (max / node.width)) - 1);
-  node.text = `${base.slice(0, keep)}…`;
-  while (node.width > max && node.text.length > 2) node.text = `${node.text.slice(0, -2)}…`;
-}
-
 // Table geometry, in world px. The felt is *inlaid* into a wooden rail (the
 // mockup's `--rail: 40px` against its 1664-wide world; ours is 2400 wide, so this
 // is the same fraction) — an edge you can see the table end at. `RAIL` itself is
@@ -145,7 +129,7 @@ function feather(
 const COUNTER_ICON: Record<string, string> = {
   poison: '☠ poison', energy: '⚡ energy', experience: '✦ xp',
 };
-interface SeatChip { label: string; tone: 'danger' | 'note' }
+interface SeatChip { key: string; label: string; tone: 'danger' | 'note' }
 const HAND_RECENTRE_MS = 200;   // the fan slides (not snaps) when the log opens/closes
 const HOVER_GRACE_MS = 140;     // let the pointer cross the gap from a card to its preview
 // Wheel zoom on the raised hand card (Alt+wheel, #13). The ceiling is a hover
@@ -210,12 +194,11 @@ export class TableScene implements DirectorSink {
   // Furniture keystones geometrically (§7): the footprint / nameplate / chip
   // *shapes* are drawn as projected quads into one Graphics every frame, so they
   // lean with the felt; their text labels billboard upright at the projected anchor
-  // (the same pattern as a card's P/T chrome) so they stay legible. The specs are
-  // rebuilt only on a state transition; the projection runs each frame.
+  // (the same pattern as a card's P/T chrome) so they stay legible. Both are
+  // re-derived on a state or prompt change; the projection runs each frame.
   private readonly furnitureShapes = new Graphics();
-  private readonly furnitureText = new Container();
+  private readonly furnitureLabels = new FurnitureLabels();
   private shapeSpecs: FurnitureShape[] = [];
-  private textItems: { node: Text; anchor: Point }[] = [];
   // Who each seat's commander is, accumulated over the game (§7.2 ".cm"). The
   // wire shows a commander in the command zone or flagged on the battlefield
   // (§6 `commander`) but nowhere else, so a memo is what carries the plate's
@@ -393,12 +376,12 @@ export class TableScene implements DirectorSink {
     // Furniture shapes + text draw above the felt, below the cards; neither eats
     // pointer events so a tap on bare felt still reaches the felt mesh below.
     this.furnitureShapes.eventMode = 'none';
-    this.furnitureText.eventMode = 'none';
+    this.furnitureLabels.view.eventMode = 'none';
     this.stackTethers.eventMode = 'none';   // arrows never eat a click
     this.dragLine.eventMode = 'none';
     // Effects: worldFx keystones among the actors (it self-projects), screenFx is a
     // fixed overlay on top of everything (vignette, phase ribbon).
-    this.worldLayer.addChild(this.feltMesh, this.furnitureShapes, this.furnitureText,
+    this.worldLayer.addChild(this.feltMesh, this.furnitureShapes, this.furnitureLabels.view,
       this.worldActors, this.effects.worldFx);
     // Tethers sit above the felt/world actors (so an arrowhead lands visibly on a
     // target permanent) but below the screen cards (so the pile stays readable and
@@ -717,11 +700,7 @@ export class TableScene implements DirectorSink {
         g.poly(poly).stroke({ ...s.stroke, width: Math.max(1, s.stroke.width * preset.scale) });
       }
     }
-    for (const t of this.textItems) {
-      const sp = worldToScreen(preset, t.anchor);
-      t.node.position.set(sp.x, sp.y);
-      t.node.scale.set(preset.scale * depthScaleAt(preset, t.anchor));
-    }
+    this.furnitureLabels.project(preset);
   }
 
   private cameraViewKey(): string {
@@ -1260,8 +1239,8 @@ export class TableScene implements DirectorSink {
     this.updateStackSpread();         // un-fan the pile when a prompt targets a stack item
     this.updateBoardSpread();         // un-fold candidate piles during a multi-target ask (#24)
     // Nameplates carry prompt state now (§5.2 candidate ring), so the furniture
-    // model re-derives on prompt-store changes too — it is spec-cheap (a few
-    // dozen shapes/labels); the projection was per-frame all along.
+    // model re-derives on prompt-store changes too. It is cheap: unchanged labels
+    // are kept, and the projection was per-frame all along.
     if (this.director?.presented !== undefined) this.drawFurniture(this.director.presented);
     // A combat declaration frames the whole table while it is open (#7) — the board
     // has nothing declared yet, so only the ask itself can say combat is happening.
@@ -2179,28 +2158,18 @@ export class TableScene implements DirectorSink {
   }
 
   /** Rebuild the furniture model for a new state: shape specs (drawn as projected
-   *  quads each frame, so they keystone) plus text labels (billboarded upright).
-   *  Cheap — no render textures. */
+   *  quads each frame, so they keystone) plus text labels (billboarded upright),
+   *  which are kept between refreshes and only re-rastered when they change. */
   private drawFurniture(state: GameState): void {
-    for (const c of this.furnitureText.removeChildren()) c.destroy();
     this.shapeSpecs = [];
-    this.textItems = [];
+    this.furnitureLabels.begin();
     this.rememberCommanders(state);
     for (const seat of seatLayouts(state)) {
       this.drawPiles(seat);
       this.drawNameplate(seat, state);
       this.drawHandCount(seat, state.me.playerId);
     }
-  }
-
-  /** A billboarded furniture label: created here, then positioned + depth-scaled at
-   *  its world `anchor` every frame by `projectFurniture`. Returned for measurement. */
-  private addFurnitureText(content: string, style: TextStyle, ax: number, ay: number, anchor: Point): Text {
-    const node = new Text({ text: content, style });
-    node.anchor.set(ax, ay);
-    this.furnitureText.addChild(node);
-    this.textItems.push({ node, anchor });
-    return node;
+    this.furnitureLabels.end();
   }
 
   /** Each seat's pile column (§7.2 ".zones"): a footprint quad (keystoned) under the
@@ -2235,14 +2204,14 @@ export class TableScene implements DirectorSink {
 
       // The command zone is always 1–2 (the commander), so a count there is noise —
       // the zone tag alone. Every other pile carries its size.
-      this.addFurnitureText(
-        zone === 'command' ? PILE_LABEL[zone] : `${PILE_LABEL[zone]} ${count}`,
-        new TextStyle({
+      this.furnitureLabels.put(`${p.id}:pile:${zone}`, {
+        text: zone === 'command' ? PILE_LABEL[zone] : `${PILE_LABEL[zone]} ${count}`,
+        style: {
           fontFamily: 'ui-monospace, monospace', fontSize: 15, letterSpacing: 1,
           fill: count === 0 ? INK_3 : INK_2, fontWeight: '600',
-        }),
-        0.5, 0, { x: a.x, y: a.y + h / 2 + 6 },
-      );
+        },
+        ax: 0.5, ay: 0, anchor: { x: a.x, y: a.y + h / 2 + 6 },
+      });
     }
   }
 
@@ -2257,17 +2226,17 @@ export class TableScene implements DirectorSink {
     if (p.id === meId || p.handSize === 0) return;
     const elided = p.handSize > OPP_HAND_MAX;
     const side = seat.corner.left ? 1 : -1;   // the glyph sits inboard of the fan
-    this.addFurnitureText(
-      `${p.handSize}`,
-      new TextStyle({
+    this.furnitureLabels.put(`${p.id}:hand`, {
+      text: `${p.handSize}`,
+      style: {
         fontFamily: 'ui-monospace, monospace',
         fontSize: elided ? 21 : 16,
         fill: elided ? INK : 0x8b95a0,
         fontWeight: '700',
-      }),
-      side === 1 ? 0 : 1, 0.5,
-      { x: seat.handFan.x + side * (opponentHandHalfWidth(p.handSize) + 10), y: seat.handFan.y },
-    );
+      },
+      ax: side === 1 ? 0 : 1, ay: 0.5,
+      anchor: { x: seat.handFan.x + side * (opponentHandHalfWidth(p.handSize) + 10), y: seat.handFan.y },
+    });
   }
 
   /** Fold whatever the command zones show this state into the per-seat memo, so
@@ -2330,59 +2299,59 @@ export class TableScene implements DirectorSink {
     if (state.turn.activePlayerId === p.id) {
       // Whose turn it is, on the seat itself — the ribbon says it in words, but the
       // felt is where you are looking. A lit brass bead with the lamp's own glow.
-      this.addFurnitureText(
-        '●',
-        new TextStyle({
+      this.furnitureLabels.put(`${p.id}:turn`, {
+        text: '●',
+        style: {
           fontFamily: 'Georgia, serif', fontSize: 20, fill: dead ? 0x8a8375 : BRASS_HI,
           dropShadow: { color: BRASS, alpha: 0.9, blur: 8, distance: 0, angle: 0 },
-        }),
-        0.5, 0.5, { x: box.x + PLATE_PAD + 6, y: cy },
-      );
+        },
+        ax: 0.5, ay: 0.5, anchor: { x: box.x + PLATE_PAD + 6, y: cy },
+      });
     }
     // Life is the number you glance at across the table, so it is the big, bright
     // thing on the plate — bright brass, as the mockup's `.life` does.
     const lifeX = box.x + PLATE_PAD + PLATE_MARK_GUTTER;
-    const life = this.addFurnitureText(
-      `${p.life}`,
-      new TextStyle({
+    const life = this.furnitureLabels.put(`${p.id}:life`, {
+      text: `${p.life}`,
+      style: {
         fontFamily: 'Georgia, serif', fontSize: 34,
         fill: hit ? DMG_INK : dead ? 0x8a8375 : BRASS_HI, fontWeight: '700',
-      }),
-      0, 0.5, { x: lifeX, y: cy },
-    );
+      },
+      ax: 0, ay: 0.5, anchor: { x: lifeX, y: cy },
+    });
     // The name/commander column starts past whatever life actually measured (a
     // three-digit total is a real thing) and owns the rest of the plate.
-    const whoX = lifeX + life.width + 11;
+    const whoX = lifeX + labelWidth(life.node) + 11;
     const whoRoom = box.x + n.w - PLATE_PAD - whoX;
     const commander = this.commanderMemo.get(p.id)?.join(' & ');
-    const name = this.addFurnitureText(
-      p.name,
-      new TextStyle({ fontFamily: 'Georgia, serif', fontSize: 19, fill: dead ? 0x8a8375 : INK, fontWeight: '600' }),
-      0, commander === undefined ? 0.5 : 1,
-      { x: whoX, y: commander === undefined ? cy : cy + 2 },
-    );
-    fitPlateLine(name, whoRoom);
+    this.furnitureLabels.put(`${p.id}:name`, {
+      text: p.name,
+      style: { fontFamily: 'Georgia, serif', fontSize: 19, fill: dead ? 0x8a8375 : INK, fontWeight: '600' },
+      ax: 0, ay: commander === undefined ? 0.5 : 1,
+      anchor: { x: whoX, y: commander === undefined ? cy : cy + 2 },
+      maxWidth: whoRoom,
+    });
     if (commander !== undefined) {
-      const line = this.addFurnitureText(
-        commander,
-        new TextStyle({
+      this.furnitureLabels.put(`${p.id}:commander`, {
+        text: commander,
+        style: {
           fontFamily: 'Georgia, serif', fontSize: 14, fontStyle: 'italic',
           fill: dead ? 0x6f6a5f : PLATE_CMDR_INK,
-        }),
-        0, 0, { x: whoX, y: cy + 5 },
-      );
-      fitPlateLine(line, whoRoom);
+        },
+        ax: 0, ay: 0, anchor: { x: whoX, y: cy + 5 },
+        maxWidth: whoRoom,
+      });
     }
     const chips: SeatChip[] = commanderDamageRows(state, p).map(row => {
       const short = (row.commander.split(/[ ,]/)[0] ?? row.commander).slice(0, 6);
-      return { label: `⚔ ${short} ${row.amount}`, tone: 'danger' as const };
+      return { key: `cmdr:${row.commander}`, label: `⚔ ${short} ${row.amount}`, tone: 'danger' as const };
     });
-    if (incoming > 0) chips.unshift({ label: `⚔ ${incoming} incoming`, tone: 'danger' });
+    if (incoming > 0) chips.unshift({ key: 'incoming', label: `⚔ ${incoming} incoming`, tone: 'danger' });
     // Player counters (§6: poison, energy, experience, …) — visible where the
     // player is, not buried in a panel (#26). Poison kills, so it reads as danger.
     for (const c of p.counters ?? []) {
       const icon = COUNTER_ICON[c.name.toLowerCase()] ?? c.name;
-      chips.push({ label: `${icon} ${c.count}`, tone: c.name.toLowerCase() === 'poison' ? 'danger' : 'note' });
+      chips.push({ key: `counter:${c.name}`, label: `${icon} ${c.count}`, tone: c.name.toLowerCase() === 'poison' ? 'danger' : 'note' });
     }
     this.drawSeatChips(seat, chips);
   }
@@ -2401,16 +2370,20 @@ export class TableScene implements DirectorSink {
     const h = 18;
     const gap = 5;
     const centerX = seat.nameplate.x + NAMEPLATE.w / 2;
-    const chips = chips_.map(({ label, tone }) => {
-      const style = new TextStyle({
-        fontFamily: 'ui-monospace, monospace', fontSize: 13,
-        fill: tone === 'danger' ? DMG_INK : INK, fontWeight: '700',
+    const cy = seat.bandY + seat.out * (NAMEPLATE.h / 2 + h / 2 + 2);
+    // The strip is centred, so a chip's x waits on every chip's measured width.
+    const chips = chips_.map(({ key, label, tone }) => {
+      const item = this.furnitureLabels.put(`${seat.player.id}:chip:${key}`, {
+        text: label,
+        style: {
+          fontFamily: 'ui-monospace, monospace', fontSize: 13,
+          fill: tone === 'danger' ? DMG_INK : INK, fontWeight: '700',
+        },
+        ax: 0, ay: 0.5, anchor: { x: centerX, y: cy },
       });
-      const node = new Text({ text: label, style });
-      return { node, tone, w: Math.round(node.width) + 12 };
+      return { item, tone, w: Math.round(labelWidth(item.node)) + 12 };
     });
     const totalW = chips.reduce((s, c) => s + c.w, 0) + gap * (chips.length - 1);
-    const cy = seat.bandY + seat.out * (NAMEPLATE.h / 2 + h / 2 + 2);
     let x = centerX - totalW / 2;
     for (const chip of chips) {
       this.shapeSpecs.push({
@@ -2418,9 +2391,7 @@ export class TableScene implements DirectorSink {
         fill: { color: chip.tone === 'danger' ? DMG_FILL : BRASS_FILL, alpha: 1 },
         stroke: { width: 1, color: chip.tone === 'danger' ? DMG_EDGE : BRASS, alpha: 1 },
       });
-      chip.node.anchor.set(0, 0.5);
-      this.furnitureText.addChild(chip.node);
-      this.textItems.push({ node: chip.node, anchor: { x: x + 6, y: cy } });
+      chip.item.anchor = { x: x + 6, y: cy };
       x += chip.w + gap;
     }
   }
