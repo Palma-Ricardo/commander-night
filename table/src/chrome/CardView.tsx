@@ -3,8 +3,7 @@
 // client the *board* is the canvas (§10), so this renders only inside DOM modals:
 // chooseTargets card grids, pile columns, the graveyard/exile browser. All
 // highlights and click meanings still derive from the pending prompt (§7) via
-// affordanceFor — identical to the classic client, so a grid card behaves exactly
-// like its board twin. Ported from client/src/ui/cards/CardView.tsx.
+// affordanceFor, so a grid card behaves exactly like its board twin.
 
 import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';

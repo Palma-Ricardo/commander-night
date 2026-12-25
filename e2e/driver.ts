@@ -11,13 +11,13 @@
 // loop now reads the pending prompt itself through `window.__night.prompt()` —
 // the wire's §8 payload — decides a first-legal answer from it, and submits
 // through the semantic actions (`click(objectId)` / `answer(value)` / `pass()`).
-// The same file therefore drives either client.
+// Nothing here depends on how the board is drawn.
 //
 // Two things stay view-observed on purpose, because they are what the specs are
-// for: the dock must actually *render* for the pending prompt, and the client
-// must expose ≥1 enabled control for it (§13's no-dead-end invariant). The dock
-// half is DOM in both clients (identical markup); the board half is the harness's
-// `highlights()` — DOM rings in the classic client, canvas rings in the table.
+// for: a prompt surface must actually *render* for the pending prompt, and the
+// client must expose ≥1 enabled control for it (§13's no-dead-end invariant). The
+// surfaces around the board are DOM; the board half is the harness's
+// `highlights()` — the canvas rings.
 
 import { expect, type Page } from '@playwright/test';
 import type { NightPromptView, NightSnapshot } from '@night/core/harness';
@@ -69,9 +69,7 @@ const pass = (page: Page, promptId: number): Promise<void> =>
 const clickObject = (page: Page, id: Id, promptId: number): Promise<void> =>
   page.evaluate(([o, p]) => { window.__night?.click(o, p); }, [id, promptId] as [Id, number]);
 
-/** Enabled dock/modal controls — the view half of the no-dead-end invariant that
- *  both clients render in DOM. `.ability-popover` and `.card-menu` are the classic
- *  client's anchored popovers; the table client folds both into the dock list.
+/** Enabled DOM controls — the view half of the no-dead-end invariant.
  *
  *  `[role=button]` matters as much as `button`: a modal card grid offers its
  *  candidates as clickable card divs, not buttons. Live-caught 2026-07-24 on
@@ -82,13 +80,10 @@ const clickObject = (page: Page, id: Id, promptId: number): Promise<void> =>
 export async function dockControls(page: Page): Promise<number> {
   return await page.locator(
     [
-      '.prompt-dock button:enabled',
-      // T7 (prompts-on-the-table): confirm/priority/chooseAmount render in the
-      // corner cluster + amount selector instead of the table client's dock
+      // confirm/priority/chooseAmount: the corner cluster + amount selector
       '.corner-cluster button:enabled',
       '.amount-selector button:enabled',
-      // T9: the dock + modals are gone from the table client — each remaining
-      // kind has its own screen-space surface. (Carousel prompt cards are
+      // each remaining kind has its own screen-space surface. (Carousel cards are
       // canvas actors and count through highlights(), not here.)
       '.pay-panel button:enabled',
       '.option-list button:enabled',
@@ -98,14 +93,12 @@ export async function dockControls(page: Page): Promise<number> {
       '.request-panel button:enabled',
       '.modal button:enabled',
       '.modal [role=button]',
-      '.ability-popover button:enabled',
       '.card-menu button:enabled',
-      '.stranded-target:enabled',
     ].join(', '),
   ).count();
 }
 
-/** Every way the client is currently offering to answer: dock controls plus the
+/** Every way the client is currently offering to answer: DOM controls plus the
  *  objects the board rings (§13 — a rendered prompt always has at least one). */
 export async function enabledControls(page: Page): Promise<number> {
   return await dockControls(page) + (await highlights(page)).length;
@@ -131,9 +124,8 @@ export function attachConsole(page: Page, label: string): void {
 
 const IMAGE_NOISE = /scryfall|ERR_FAILED|ERR_NETWORK_CHANGED|Access to fetch|WebGL|GL Driver/i;
 
-/** The board is up: the game store holds a state with all four seats. Replaces
- *  the classic client's `.status-line` + `.seat-panel` DOM probes — the table
- *  client draws both on the canvas. */
+/** The board is up: the game store holds a state with all four seats (the board
+ *  itself is drawn on the canvas, so there is no DOM to probe). */
 export async function waitForBoard(page: Page, timeout: number): Promise<void> {
   await expect.poll(async () => (await snapshot(page))?.seats ?? 0, { timeout }).toBe(4);
 }
@@ -265,15 +257,14 @@ export async function driveGame(page: Page, opts: DriveOpts): Promise<DriveResul
       throw new Error(`[${opts.label}] stuck ≥${stuckMs / 1000}s on ${fingerprint} (${snap.promptKind})`);
     }
 
-    // a prompt surface must render for the pending prompt — the dock (classic,
-    // and the table's unmigrated kinds) or the corner cluster (table, T7+)
-    if (await page.locator('.prompt-dock, .corner-cluster').count() === 0) {
+    // a prompt surface must render for the pending prompt
+    if (await page.locator('.corner-cluster').count() === 0) {
       await page.waitForTimeout(TICK_MS);
       continue;
     }
 
     // The no-dead-end invariant: a rendered prompt exposes ≥1 enabled control.
-    // Polled, not sampled once — the dock is React DOM and the table's affordance
+    // Polled, not sampled once — the controls are React DOM and the affordance
     // rings are painted from a Pixi effect, so the two can legitimately be one
     // frame apart. A dead end is a *sustained* absence of any way to answer.
     // `.dock-busy` marks an answer in flight on whichever surface sent it.
@@ -332,8 +323,8 @@ export async function driveGame(page: Page, opts: DriveOpts): Promise<DriveResul
           break;
         }
         // mana-only objects are never an action (§7, the float-mana lesson); an
-        // object with several non-mana actions is answered the way the classic
-        // client's popover does — one {object}, and the server disambiguates.
+        // object with several non-mana actions is answered with one {object}, and
+        // the server disambiguates.
         const turn = snap.turn;
         const next = Object.entries(p.playable)
           .filter(([, actions]) => actions.some(a => a.kind !== 'mana'))

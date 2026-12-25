@@ -4,13 +4,11 @@
 // first commit rather than being retrofitted after T4: a canvas table is opaque
 // to CSS-selector driving, so the auto-player must express game intent
 // (`click(objectId)`, `answer(...)`, `pass()`) and read a `scene()` of actor
-// keys/positions instead of DOM structure. The same specs then run against both
-// clients — the classic client implements this too, as the reference.
+// keys/positions instead of DOM structure.
 //
 // The view-independent half (snapshot + the semantic actions, all backed by the
-// shared stores/actions) lives here so both clients get identical behavior. Only
-// `scene()` is client-provided: the classic client derives it from state, the
-// table client reads it from its Pixi actors + camera.
+// shared stores/actions) lives here; only `scene()` is client-provided — the table
+// client reads it from its Pixi actors + camera.
 
 import type { createActions } from './net/actions';
 import type { AnswerValue, GameState, Id, Prompt, Zone } from './protocol/protocol';
@@ -36,8 +34,8 @@ export interface NightSnapshot {
   inflight: boolean;
   turn: number | null;
   /** Players the state knows about — the view-independent "the board is up"
-   *  signal (T5). The classic client counted `.seat-panel` DOM nodes; the table
-   *  client's seats are canvas furniture, so the specs read this instead. */
+   *  signal (T5). The table client's seats are canvas furniture, so the specs
+   *  read this instead of the DOM. */
   seats: number;
   /** The socket's own state (§11). Without it a driver cannot tell "the game is
    *  slow" from "this seat has no connection": both look like `promptId === null`,
@@ -100,8 +98,8 @@ export interface NightSeat {
 }
 
 /** One rendered object, keyed by its stable actor key (§6.1). Positions are
- *  world coordinates for the table client; the classic client, which has no
- *  canvas, reports zone membership with zeroed positions. */
+ *  world coordinates for the table client; the state-derived fallback scene
+ *  reports zone membership with zeroed positions. */
 export interface SceneActor {
   key: string;
   objectId?: Id;
@@ -128,13 +126,13 @@ export interface NightScene {
 /** The half of the harness only the view can answer (§12). `scene()` reads the
  *  rendered actors; `highlights()` reports which objects the view is actually
  *  offering as clickable — the canvas-capable form of §13's no-dead-end
- *  invariant, which the classic client used to prove with a `.hl-*` DOM count. */
+ *  invariant. */
 export interface NightHarnessView {
   scene(): NightScene;
   highlights(): Id[];
 }
 
-/** What `window.__night` exposes. Both clients implement it; the driver types
+/** What `window.__night` exposes. The client implements it; the driver types
  *  against this and never against a client's internals. */
 export interface NightHarness extends NightHarnessView {
   snapshot(): NightSnapshot;
@@ -280,9 +278,8 @@ function cardsFromState(state: GameState | undefined): NightCard[] {
 }
 
 /** A `scene()` derived purely from `GameState`, with zeroed positions. The
- *  classic client (no canvas) uses this directly; the table client renders real
- *  world positions from its actors and only falls back here before its first
- *  layout. Enumerates every object the trimmed state names, plus opponent hands
+ *  table client renders real world positions from its actors and only falls back
+ *  here before its first layout. Enumerates every object the trimmed state names, plus opponent hands
  *  as face-down actors (the count is public — §7.2). */
 export function sceneFromState(state: GameState | undefined): NightScene {
   const actors: SceneActor[] = [];

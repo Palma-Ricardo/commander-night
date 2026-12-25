@@ -205,7 +205,7 @@ export interface Resync        { t:'game.resync'; id: string; gameId: Id }   // 
 //
 // Bridge-derived (M6) animation hints riding on the state message they explain.
 // **Advisory, not authoritative** — a client reaches the same board from `ops`
-// alone and may ignore `events` entirely; the classic client does. `move.objectId`
+// alone and may ignore `events` entirely. `move.objectId`
 // is the stable card id on both sides of the move; events are ordered; unknown `k`
 // is ignored (§3 forward-compat), never an error. Absent (never `[]`) when a
 // transition carries none.

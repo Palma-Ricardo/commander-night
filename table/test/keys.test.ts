@@ -31,7 +31,7 @@ describe('stackLink canonicalization (§3, §6.1)', () => {
     const cast = demoSession().steps.find(s => s.label === 'cast')!.state;
 
     // Without the link the stack actor is keyed by the ephemeral stack id — the
-    // teleport-out-of-hand fallback the classic client shows.
+    // teleport-out-of-hand fallback.
     const raw = layoutKeyed(cast, VP, new Map());
     expect(raw.has(STK)).toBe(true);
     expect(raw.has(SPELL)).toBe(false);

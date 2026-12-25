@@ -1,11 +1,6 @@
-// @night/core — the view-independent client engine, extracted from the classic
-// client at T0 (table-client design §11). Both the classic React client and the
-// new Pixi table client compose their runtime from these pieces; only the
-// *rendering* of the resolved state differs between them.
-//
-// Subpaths (`@night/core/protocol/protocol`, `@night/core/stores`, …) stay
-// available for call sites that want a specific module; this barrel is the
-// convenience surface for a composition root.
+// @night/core — the view-independent client engine (table-client design §11): the
+// table client composes its runtime from these pieces and only adds the *rendering*
+// of the resolved state.
 
 // Protocol wire types + codec + command builders
 export * from './protocol/protocol';

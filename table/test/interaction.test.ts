@@ -1,7 +1,7 @@
 // T3 canvas interaction, the Pixi-free half (design §7/§10). The affordance→
 // highlight mapping and the click gate are asserted end-to-end against the shared
 // @night/core affordance model (affordanceFor), so the canvas highlights exactly
-// the cards the classic client would — that shared model is the whole point of
+// the cards the DOM grids do — that shared model is the whole point of
 // §7. Plus the quadrant hit-test (felt tap → seat) and the world→screen anchor.
 
 import { describe, expect, it } from 'vitest';

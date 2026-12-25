@@ -3,7 +3,7 @@
 // client the hover store is filled from two sources — DOM cards in modals
 // (CardView) and canvas actors (TableCanvas maps a Pixi pointerover to an anchor
 // via the live camera), so a card previews the same whether it is on the felt or
-// in a grid. Ported from client/src/ui/cards/HoverPreview.tsx.
+// in a grid.
 //
 // Anchored beside the hovered card rather than pinned to a fixed corner. Offsets
 // off the hovered element's *edges* (left/top/width/height), not its centre

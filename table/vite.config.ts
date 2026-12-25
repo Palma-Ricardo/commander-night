@@ -1,9 +1,8 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
-// The table client — a second static SPA alongside the classic client (design
-// §2). Same shape: caddy serves dist/ with /ws proxied to the bridge. Dev port
-// 5273 keeps it clear of the classic client's 5173 so both can run at once.
+// The table client — a static SPA (design §2): caddy serves dist/ with /ws proxied to the bridge. Dev port
+// 5273 is what the e2e tier and scenario stack expect.
 export default defineConfig({
   // The root `overrides` pin (react 19.2.7, design T0) keeps react/react-dom in
   // each workspace's own node_modules rather than hoisted, while zustand hoists to

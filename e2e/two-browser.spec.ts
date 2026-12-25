@@ -4,9 +4,8 @@
 // player, mulligan keeps, priority passes). Cheap and fast — the full two-browser
 // resilience story is resilience.spec.ts, and a whole game is autoplayer.spec.ts.
 //
-// Client-agnostic since T5: the board is read through the harness (`seats`, the
-// `scene()` actors) rather than through the classic client's DOM board, so this
-// runs against the table client too.
+// The board is read through the harness (`seats`, the `scene()` actors), since it
+// is drawn on a canvas.
 
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
@@ -20,8 +19,7 @@ const DECK_B = repoFile('bridge/decks/coverage_bgu.dck');
 const OPENING_PROMPTS = 8;      // enough to cover the starting-player pick,
                                 // both mulligan windows and a few passes
 
-/** Hand cards the client is really rendering (§7.1): DOM cards in the classic
- *  client, canvas actors in the table client — one accessor covers both. */
+/** Hand cards the client is really rendering (§7.1), as canvas actors. */
 async function handActors(page: Page): Promise<number> {
   return await page.evaluate(() =>
     (window.__night?.scene().actors ?? []).filter(a => a.zone === 'hand' && a.faceUp).length);

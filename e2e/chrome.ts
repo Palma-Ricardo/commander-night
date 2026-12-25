@@ -1,9 +1,8 @@
-// The chrome flow both clients share (T5): home → lobby → deck → ready → start,
+// The chrome flow the specs share (T5): home → lobby → deck → ready → start,
 // chat, and the post-game rematch. This half stays DOM-driven on purpose — the
-// screens outside the board *are* DOM in both clients (the table client ported the
-// classic chrome verbatim at T3, same classes and labels), and driving them
-// through the UI is exactly what the specs are for. Only the board went to canvas,
-// and that is what the semantic driver covers.
+// screens outside the board *are* DOM, and driving them through the UI is exactly
+// what the specs are for. Only the board is canvas, and that is what the semantic
+// driver covers.
 
 import { expect, type Page } from '@playwright/test';
 import fs from 'node:fs';

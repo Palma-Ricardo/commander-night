@@ -121,23 +121,17 @@ rsync -a --delete --rsync-path="sudo rsync" --chown=commander:commander \
 # the bridge compiles against. Trivial next to the ~150 MB card database it sits
 # beside; not worth trimming.
 
-# 5. build + ship the web clients (on the dev machine). Two SPAs (table
-#    design §2): the table client at /, the classic client under /classic —
-#    the latter needs its vite base to match, which is a build-time flag, not
-#    committed config (dev mode and the test:preview tier assume root).
+# 5. build + ship the web client (on the dev machine), served at /.
 #    Same ownership caveat as step 4: these dirs are commander-owned right after
 #    install, so the `--rsync-path="sudo rsync" --chown=…` form is needed. If you
 #    would rather redeploy clients friction-free (frequent, no service restart),
-#    hand the two SPA dirs to the deploy user once — `sudo chown -R rocky:rocky
-#    /opt/commander-night/table /opt/commander-night/classic` — and then a plain
+#    hand the SPA dir to the deploy user once — `sudo chown -R rocky:rocky
+#    /opt/commander-night/table` — and then a plain
 #    `rsync` works. Whichever you pick, keep the SELinux `httpd_sys_content_t`
 #    labels (see "The web client" below); chown does not touch the SELinux type.
 cd table && npm run build
 rsync -a --delete --rsync-path="sudo rsync" --chown=commander:commander \
     dist/ vps:/opt/commander-night/table/
-cd ../client && npm run build -- --base=/classic/
-rsync -a --delete --rsync-path="sudo rsync" --chown=commander:commander \
-    dist/ vps:/opt/commander-night/classic/
 
 # 6. config + units + caddy
 scp docs/deploy/bridge.yaml.example vps:/etc/commander-night/bridge.yaml
@@ -257,8 +251,7 @@ silent 403 rather than an error in caddy's log:
 
 ```sh
 sudo semanage fcontext -a -t httpd_sys_content_t "/opt/commander-night/table(/.*)?"
-sudo semanage fcontext -a -t httpd_sys_content_t "/opt/commander-night/classic(/.*)?"
-sudo restorecon -Rv /opt/commander-night/table /opt/commander-night/classic
+sudo restorecon -Rv /opt/commander-night/table
 ```
 
 (`semanage` comes from `policycoreutils-python-utils`.) Verify with
@@ -270,13 +263,12 @@ always this.
 | Changed | Redeploy |
 |---|---|
 | anything under `table/` or `packages/core/` | rebuild + rsync `dist/`; no service restart — caddy serves from disk |
-| anything under `client/` | rebuild **with `--base=/classic/`** + rsync `dist/`; no service restart |
 | anything under `bridge/` | rebuild + rsync the jar **+ `lib/`**, then `systemctl restart night-bridge` (drops live seats) |
 | `Caddyfile` | `systemctl reload caddy` |
 
-All three rsyncs go into commander-owned dirs under `/opt/commander-night`, so each
+All these rsyncs go into commander-owned dirs under `/opt/commander-night`, so each
 needs `--rsync-path="sudo rsync" --chown=commander:commander` as the SSH user
-(see Install step 4) — unless you handed the SPA dirs to the deploy user per step 5.
+(see Install step 4) — unless you handed the SPA dir to the deploy user per step 5.
 
 Because `index.html` is served `no-cache`, a client redeploy reaches players
 on their next page load. A hard refresh is never required — and if you find

@@ -1,9 +1,9 @@
 // The semantic harness contract (design §12) — `window.__night`, which is what
-// the Playwright live tier drives both clients through. Worth unit-covering
+// the Playwright live tier drives the client through. Worth unit-covering
 // because a bug here fails every live spec in a way that looks like a client bug:
 // snapshot/prompt fidelity against the real conformance samples, the click
-// dispatch per prompt kind (it must mirror a board click exactly — the classic
-// client's interact.ts), and installHarness's core+view assembly.
+// dispatch per prompt kind (it must mirror a board click exactly — the client's
+// interact.ts), and installHarness's core+view assembly.
 
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';

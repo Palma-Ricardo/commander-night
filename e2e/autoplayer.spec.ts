@@ -1,7 +1,6 @@
 // The auto-player (design §12/§13): a full patch-mode game vs 3 AIs, lobby to
 // game.over, driven through the client's own chrome and the semantic harness —
-// the loop itself lives in driver.ts (shared with the resilience spec). Runs
-// against either client by baseURL (T5). Asserts at game.over:
+// the loop itself lives in driver.ts (shared with the resilience spec). Asserts at game.over:
 //   - zero unexpected resyncs and zero dev keyframe-verify divergences (§6),
 //   - patches were really applied (patch mode, not keyframes),
 //   - the no-dead-end-prompt invariant held: a rendered prompt always exposed

@@ -3,7 +3,7 @@
 // it, driven entirely by stores, plus the C4/§11 resilience surfaces (bumped
 // takeover, fatal modal, toast stack). Home and lobby are opaque panels over the
 // felt; the game is a transparent overlay (GameOverlay) so the live table shows
-// through. Ported in shape from client/src/ui/App.tsx, minus the DOM board.
+// through.
 
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
