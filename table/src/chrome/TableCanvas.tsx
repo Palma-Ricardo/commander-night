@@ -35,7 +35,7 @@ export function TableCanvas(): React.JSX.Element {
     let observer: ResizeObserver | undefined;
 
     void scene.mount(host, appScryfall).then(() => {
-      if (disposed) { scene.destroy(); return; }
+      if (disposed) return;   // the cleanup below already destroyed the scene
 
       // Clicks route through the pending prompt's affordance, exactly as a DOM
       // card click does — the felt and a modal grid mean the same thing (§7).

@@ -1,0 +1,144 @@
+// Closing the table while it is still starting up. `TableScene.mount` awaits three
+// times (renderer, card back, mana pips); destroy() at any of them must not throw
+// and must leave no canvas, ticker or listener behind.
+//
+// Node has no GPU or DOM, so the renderer and the browser globals are stand-ins.
+// Pixi's own Application.destroy and its Resize/Ticker plugins are the real ones:
+// they are what threw when destroyed before init() had resolved.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Application, Ticker } from 'pixi.js';
+import type { ScryfallResolver } from '@night/core';
+import { getActiveScene, TableScene } from '../src/scene/TableScene';
+
+/** Records which listeners are still attached. */
+class Listeners {
+  private readonly live: [string, unknown][] = [];
+  addEventListener = (type: string, fn: unknown): void => { this.live.push([type, fn]); };
+  removeEventListener = (type: string, fn: unknown): void => {
+    const i = this.live.findIndex(([t, f]) => t === type && f === fn);
+    if (i >= 0) this.live.splice(i, 1);
+  };
+  get types(): string[] { return this.live.map(([t]) => t); }
+}
+
+/** Images never decode by themselves; the test settles them. */
+class FakeImage {
+  static pending: FakeImage[] = [];
+  onload?: () => void;
+  onerror?: () => void;
+  set src(_url: string) { FakeImage.pending.push(this); }
+}
+
+const tick = (): Promise<void> => new Promise(r => setImmediate(r));
+
+function setup() {
+  const win = new Listeners();
+  const canvas = new Listeners();
+  const attached = new Set<unknown>();
+  const parent = {
+    clientWidth: 800, clientHeight: 600,
+    appendChild: (c: unknown) => attached.add(c),
+  } as unknown as HTMLElement;
+  let subscribers = 0;
+  const resolver = {
+    store: { subscribe: () => { subscribers++; return () => { subscribers--; }; } },
+  } as unknown as ScryfallResolver;
+
+  vi.stubGlobal('window', { ...win, devicePixelRatio: 1 });
+  vi.stubGlobal('addEventListener', win.addEventListener);
+  vi.stubGlobal('removeEventListener', win.removeEventListener);
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  vi.stubGlobal('Image', FakeImage);
+
+  const renderer = {
+    canvas, screen: { width: 800, height: 600 }, resize() {}, render() {},
+    destroy: vi.fn((removeView: unknown) => { if (removeView === true) attached.delete(canvas); }),
+  };
+  let rendererReady!: () => void;
+  const gate = new Promise<void>(r => { rendererReady = r; });
+  // Application.init with the GPU detection swapped out; the plugins are Pixi's.
+  vi.spyOn(Application.prototype, 'init').mockImplementation(async function (this: Application, options) {
+    await gate;
+    this.renderer = renderer as unknown as Application['renderer'];
+    for (const p of Application._plugins) p.init.call(this, options ?? {});
+  });
+  const startTicker = vi.spyOn(Ticker.prototype, 'start');
+  const destroyTicker = vi.spyOn(Ticker.prototype, 'destroy');
+
+  const scene = new TableScene();
+  const mounted = scene.mount(parent, resolver);
+  return {
+    scene, mounted, rendererReady, attached, win, startTicker,
+    /** Fail every image now loading: the card back first, then the mana pips. */
+    settleImages: async () => {
+      for (const image of FakeImage.pending.splice(0)) image.onerror?.();
+      await tick();
+    },
+    expectNothingLeft: () => {
+      expect([...attached]).toEqual([]);
+      expect(win.types).toEqual([]);
+      expect(canvas.types).toEqual([]);
+      expect(subscribers).toBe(0);
+      expect(destroyTicker.mock.contexts).toEqual(startTicker.mock.contexts);
+      expect(renderer.destroy).toHaveBeenCalledTimes(1);
+      expect(getActiveScene()).toBeNull();
+    },
+  };
+}
+
+beforeEach(() => { FakeImage.pending = []; });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('destroying the scene during startup', () => {
+  it('while the renderer is starting', async () => {
+    const t = setup();
+    t.scene.destroy();
+    t.rendererReady();
+    await t.mounted;
+    expect(FakeImage.pending).toEqual([]);   // stopped there: no art requested
+    t.expectNothingLeft();
+  });
+
+  it('while the card back is loading', async () => {
+    const t = setup();
+    t.rendererReady();
+    await tick();
+    expect(FakeImage.pending).toHaveLength(1);
+    t.scene.destroy();
+    t.expectNothingLeft();                   // released at once, not when the art lands
+    await t.settleImages();
+    await t.mounted;
+    t.expectNothingLeft();
+  });
+
+  it('while the mana pips are loading', async () => {
+    const t = setup();
+    t.rendererReady();
+    await tick();
+    await t.settleImages();
+    expect(FakeImage.pending.length).toBeGreaterThan(1);
+    t.scene.destroy();
+    t.expectNothingLeft();
+    await t.settleImages();
+    await t.mounted;
+    t.expectNothingLeft();
+  });
+
+  it('after startup, twice', async () => {
+    const t = setup();
+    t.rendererReady();
+    await tick();
+    await t.settleImages();
+    await t.settleImages();
+    await t.mounted;
+    expect(getActiveScene()).toBe(t.scene);
+    expect(t.attached.size).toBe(1);
+    expect(t.win.types).toContain('pointerup');
+    expect(t.startTicker).toHaveBeenCalled();
+    t.scene.destroy();
+    t.scene.destroy();
+    t.expectNothingLeft();
+  });
+});
