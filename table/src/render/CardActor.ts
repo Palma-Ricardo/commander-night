@@ -128,6 +128,10 @@ export class CardActor {
   private lungeT = 0;
   private hoverAmt = 0;        // 0..1 hand hover-lift (eases toward hoverTarget)
   private hoverTarget = 0;     // the scene sets this: 1 while a hand card is pointed at
+  // What `render` draws may differ from what it last drew. Every mutator raises
+  // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
+  // juice channel (`moving`), must join in or its change is never painted.
+  private stale = true;
   // The face's four screen corners from the last render (TL, TR, BR, BL), so the
   // scene can anchor a DOM hover preview to the actual projected quad (§10).
   private readonly corners: Point[] = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
@@ -165,7 +169,11 @@ export class CardActor {
   }
 
   setTexture(texture: Texture): void {
-    this.face.texture = texture;   // rebuilds geometry to the new tex dims; render() re-corners it
+    // Art-status changes re-set every actor's texture, nearly always to the same one.
+    if (texture !== this.face.texture) {
+      this.face.texture = texture;   // rebuilds geometry to the new tex dims; render() re-corners it
+      this.stale = true;
+    }
     this.refreshChrome();          // texture size drives badge placement; card may have changed
   }
 
@@ -219,11 +227,23 @@ export class CardActor {
   setHighlight(spec: HighlightSpec | undefined): void {
     if (sameHighlight(this.highlightSpec, spec)) return;
     this.highlightSpec = spec;
-    if (spec === undefined) this.highlight.clear();
+    this.stale = true;
   }
 
   /** Whether this actor currently offers a click affordance (drives the cursor). */
   get highlighted(): boolean { return this.highlightSpec !== undefined; }
+
+  /** Whether the actor must be rendered again even under an unmoved camera. */
+  get needsRender(): boolean { return this.stale; }
+
+  /** Whether any time-driven channel is still short of its rest value. */
+  private get moving(): boolean {
+    return this.duration > 0 || this.squash > 0 || this.flashAmt > 0 || this.glowAmt > 0
+      || this.chillAmt > 0 || this.spin !== 0 || this.lungeDur > 0
+      || this.mortis !== (this.dying ? 1 : 0)
+      || this.vanishAmt !== (this.vanishing ? 1 : 0)
+      || this.hoverAmt !== this.hoverTarget;
+  }
 
   /** The actor's current scale in its own space — the scene reads it when
    *  re-projecting a card across the world↔screen seam (§6.2). */
@@ -239,6 +259,7 @@ export class CardActor {
    *  eases back to rest in `decayJuice` rather than popping. */
   private noteZone(zone: ActorPlacement['zone']): void {
     if (zone === this.placement.zone) return;
+    this.stale = true;
     this.dying = false;
     this.chillHold = 0;
     this.vanishing = false;
@@ -246,6 +267,7 @@ export class CardActor {
 
   /** Jump instantly to `p` — first sight, snap steps, or the reduced-motion cut. */
   snapTo(p: ActorPlacement): void {
+    this.stale = true;
     this.noteZone(p.zone);
     this.placement = p;
     Object.assign(this.target, transformOf(p));
@@ -262,6 +284,7 @@ export class CardActor {
    *  by the next step continues smoothly from its live position (§6.3). `arc` bows
    *  the path upward (§9 cast/draw), in the actor's own-space units. */
   animateTo(p: ActorPlacement, durationMs: number, arc = 0): void {
+    this.stale = true;
     this.noteZone(p.zone);
     this.placement = p;
     Object.assign(this.target, transformOf(p));
@@ -278,11 +301,14 @@ export class CardActor {
 
   /** A landing squash on arrival (resolve/play): compress vertically, spread
    *  horizontally, spring back. `strength` 0..1 scales the depth of the squash. */
-  land(strength = 1): void { this.squash = Math.max(this.squash, Math.min(1, strength)); }
+  land(strength = 1): void {
+    this.squash = Math.max(this.squash, Math.min(1, strength));
+    this.stale = true;
+  }
 
   /** A rotation overshoot (tap/untap): the card turns a touch past its target and
    *  settles back — the §9 "overshoot ease" without disturbing the tween's target. */
-  overshoot(rad: number): void { this.spin = rad; }
+  overshoot(rad: number): void { this.spin = rad; this.stale = true; }
 
   /** A cast/colour-identity glow that blooms then fades (§9 cast). `holdMs` keeps
    *  it at full — set it to the flight duration so the glow rides the whole arc
@@ -291,32 +317,34 @@ export class CardActor {
     this.glowColor = color;
     this.glowAmt = 1;
     this.glowHold = Math.max(this.glowHold, holdMs);
+    this.stale = true;
   }
 
   /** A white impact flash (§9 combat damage). */
-  sparkFlash(): void { this.flashAmt = 1; }
+  sparkFlash(): void { this.flashAmt = 1; this.stale = true; }
 
   /** Begin the death read (§9 destroy/sacrifice): desaturate + tip over as the card
    *  falls to the graveyard. Ramps while dying; `revive()` (the scene fires it once
    *  the fall has landed, and any later zone change forces it) eases it back so the
    *  card never sits permanently grey and tipped in the pile — or worse, carries the
    *  death read to a zone it later moves to. */
-  die(): void { this.dying = true; }
+  die(): void { this.dying = true; this.stale = true; }
 
   /** End the death read — mortis eases back to rest in `decayJuice`. */
-  revive(): void { this.dying = false; }
+  revive(): void { this.dying = false; this.stale = true; }
 
   /** The exile read (§9): cold-tinted and half-faded for `holdMs` (the flight off
    *  the table), then eases back so the pile's top card renders plainly. */
   chill(holdMs: number): void {
     this.chillAmt = 1;
     this.chillHold = Math.max(this.chillHold, holdMs);
+    this.stale = true;
   }
 
   /** Hide the face/chrome while a counter's shatter plays (§9) — the shards are the
    *  card now. `unvanish()` brings it back (in the graveyard pile). */
-  vanish(): void { this.vanishing = true; }
-  unvanish(): void { this.vanishing = false; }
+  vanish(): void { this.vanishing = true; this.stale = true; }
+  unvanish(): void { this.vanishing = false; this.stale = true; }
 
   /** A there-and-back punch (§9 combat damage): the face travels `(dx, dy)`
    *  own-space units, striking at ~LUNGE_IMPACT_AT of `durationMs` and recovering
@@ -327,6 +355,7 @@ export class CardActor {
     this.lungeVec.y = dy;
     this.lungeDur = durationMs;
     this.lungeT = 0;
+    this.stale = true;
   }
 
   /** Raise/lower the hand hover-lift (§9). The scene drives this for a pointed-at
@@ -337,13 +366,17 @@ export class CardActor {
    *  growing the card in place — the hand's equivalent of zooming the preview
    *  panel, since a hand card reads by lift and never opens one. Safe past 1: the
    *  bottom edge stays monotonically *lower* at every amount (handHoverLift). */
-  setHover(on: boolean, amount = 1): void { this.hoverTarget = on ? amount : 0; }
+  setHover(on: boolean, amount = 1): void {
+    this.hoverTarget = on ? amount : 0;
+    this.stale = true;
+  }
 
   /** Place the actor's *current* position without touching its target — used to
    *  seed a freshly-created actor at its entry origin before animating it in. */
   seedCurrent(t: Transform): void {
     Object.assign(this.current, t);
     Object.assign(this.from, t);
+    this.stale = true;
   }
 
   /** Advance the tween by `dtMs`; returns true while still animating. Painting is a
@@ -382,12 +415,16 @@ export class CardActor {
       if (this.lungeT >= this.lungeDur) this.lungeDur = 0;
     }
     this.hoverAmt += (this.hoverTarget - this.hoverAmt) * Math.min(1, dtMs / 70);   // ~snappy lift
+    // The ease only ever approaches its target; land it once the rest is sub-pixel.
+    if (Math.abs(this.hoverTarget - this.hoverAmt) < 0.0005) this.hoverAmt = this.hoverTarget;
   }
 
   /** Project the card through `proj` and paint it: the face's four corners
    *  (keystoned in world space, an upright rect on the hand), the affordance ring
    *  around them, and the chrome billboarded upright at the projected centre. */
   render(proj: Projector): void {
+    // Still moving ⇒ stay stale, so the frame that brings it to rest is painted too.
+    this.stale = this.moving;
     // §9 juice folded into the geometry: `arc` bows the path up mid-tween, `squash`
     // compresses the face vertically on landing, `spin` + death `mortis` add to the
     // turn. None of these touch the settled transform — they vanish as the channels
