@@ -114,6 +114,9 @@ export class Effects {
     for (const fx of this.list) fx.render(proj);
   }
 
+  /** Whether any effect is on screen, and so needs re-rendering every frame. */
+  get active(): boolean { return this.list.length > 0; }
+
   /** The current screen-shake offset (design §9: scaled to damage). The scene adds
    *  this to the stage each frame; it decays on its own. */
   shakeOffset(): Point {

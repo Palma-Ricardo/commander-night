@@ -35,7 +35,7 @@ import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
 import {
-  camera, worldToScreen, screenToWorld, depthScaleAt, type CameraPreset, type CameraView,
+  camera, samePreset, worldToScreen, screenToWorld, depthScaleAt, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import { Director, type DirectorSink } from './Director';
 import { FurnitureLabels, labelWidth } from './FurnitureLabels';
@@ -183,6 +183,15 @@ interface FurnitureShape {
   stroke?: { width: number; color: number; alpha: number };
 }
 
+/** The inputs `paint` reads that are cheap to compare, as of its last run. */
+interface PaintedInputs {
+  preset: CameraPreset;
+  presented: GameState | undefined;
+  handFan: HandFan | undefined;
+  carouselStrip: CarouselStrip | undefined;
+  dragKey: string | undefined;
+}
+
 export class TableScene implements DirectorSink {
   private app!: Application;   // assigned only once init() resolves: Pixi cannot destroy an app before that
   private destroyed = false;
@@ -256,6 +265,10 @@ export class TableScene implements DirectorSink {
   // in the frame loop, re-resolving actors by id so a replaced actor is a no-op.
   private timers: { left: number; fn: () => void }[] = [];
   private reducedMotion = false;
+  /** What the last `paint` drew from, so `frame` can skip a still table. */
+  private painted: PaintedInputs | undefined;
+  /** Raised by a change `needsPaint` can't see by comparing (furniture, dimming). */
+  private repaint = true;
 
   // ── interaction (T3) ─────────────────────────────────────────────────────────
   /** The pending prompt + selection scratch, so the scene can derive board
@@ -613,7 +626,7 @@ export class TableScene implements DirectorSink {
     this.effects.update(dtMs);
     const shake = this.effects.shakeOffset();
     this.app.stage.position.set(shake.x, shake.y);
-    this.paint(preset);
+    if (this.needsPaint(preset)) this.paint(preset);
     this.verifyHover(dtMs);   // the scene's hover authority — never let a preview stick (§10)
     // Re-dim only when the focused seat actually changed (a manual camera move
     // has no state transition to re-apply §7.3 dimming, so do it here).
@@ -622,11 +635,32 @@ export class TableScene implements DirectorSink {
     this.emitCameraView(key);
   }
 
+  /** Whether `paint` would draw anything different from last time. Clearing and
+   *  re-filling a Graphics makes Pixi rebuild its draw list even when the shapes
+   *  come out identical, so a still table must not reach `paint` at all. Anything
+   *  new that `paint` reads has to be accounted for here. */
+  private needsPaint(preset: CameraPreset): boolean {
+    const last = this.painted;
+    if (this.repaint || last === undefined || !samePreset(last.preset, preset)) return true;
+    if (last.presented !== this.director.presented) return true;          // the stack tethers
+    if (last.handFan !== this.handFan || last.carouselStrip !== this.carouselStrip) return true;
+    if (last.dragKey !== this.drag?.key || this.drag?.moved === true) return true;
+    if (this.effects.active) return true;
+    for (const a of this.actors.values()) if (a.needsRender) return true;
+    for (const a of this.carouselActors.values()) if (a.needsRender) return true;
+    return false;
+  }
+
   /** Project everything to the screen for `preset` (T4): the felt mesh, the
    *  furniture (shapes as projected quads + text billboards), and every actor. The
    *  world has no container transform now — the perspective warp lives in the
-   *  projection, so each object is re-placed per frame (worldLayer stays identity). */
+   *  projection, so each object is re-placed here (worldLayer stays identity). */
   private paint(preset: CameraPreset): void {
+    this.repaint = false;
+    this.painted = {
+      preset, presented: this.director.presented, handFan: this.handFan,
+      carouselStrip: this.carouselStrip, dragKey: this.drag?.key,
+    };
     const world: Projector = {
       toScreen: p => worldToScreen(preset, p),
       scaleAt: p => preset.scale * depthScaleAt(preset, p),
@@ -691,8 +725,7 @@ export class TableScene implements DirectorSink {
 
   /** Redraw every furniture shape as a projected quad (so it keystones with the
    *  felt) and billboard each text label upright at its projected anchor, depth-
-   *  scaled so far seats read smaller. Runs every frame — cheap over a few dozen
-   *  shapes/labels. */
+   *  scaled so far seats read smaller. Runs on every paint. */
   private projectFurniture(preset: CameraPreset): void {
     const g = this.furnitureShapes.clear();
     for (const s of this.shapeSpecs) {
@@ -1234,6 +1267,7 @@ export class TableScene implements DirectorSink {
   private redim(): void {
     const state = this.director.presented;
     if (state === undefined) return;
+    this.repaint = true;   // the hand's end-fade shares view.alpha; `paint` restores it
     const focusedId = this.focusedPlayerId(state);
     for (const a of this.actors.values()) {
       a.view.alpha = this.dimAlpha(a.space, a.placement, focusedId);
@@ -2180,6 +2214,7 @@ export class TableScene implements DirectorSink {
     this.shapeSpecs = [];
     this.furnitureLabels.begin();
     this.rememberCommanders(state);
+    this.repaint = true;
     for (const seat of seatLayouts(state)) {
       this.drawPiles(seat);
       this.drawNameplate(seat, state);

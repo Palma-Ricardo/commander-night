@@ -40,6 +40,11 @@ export const seatView = (seat: number): CameraView => ({ kind: 'seat', seat });
  *  projection (`worldToScreen`, `depthScaleAt`) reads it. */
 export interface CameraPreset { x: number; y: number; scale: number; tilt: number }
 
+/** Whether two presets project every point identically. */
+export function samePreset(a: CameraPreset, b: CameraPreset): boolean {
+  return a.x === b.x && a.y === b.y && a.scale === b.scale && a.tilt === b.tilt;
+}
+
 const SAFE_MARGIN = 16;          // inset from the window edges
 // The top-right compass HUD sits over the felt (styles.css: 162px wide, 12px in),
 // anchored *left of* the log rail (`right: var(--rail-w) + 12px`), so it always
