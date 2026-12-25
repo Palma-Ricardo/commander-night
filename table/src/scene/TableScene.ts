@@ -17,7 +17,7 @@
 import {
   Application, Container, FillGradient, Graphics, PerspectiveMesh, Rectangle, Text, Texture, TextStyle,
 } from 'pixi.js';
-import type { FederatedPointerEvent } from 'pixi.js';
+import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
 import type {
   Card, GameEvent, GameState, Id, NightScene, Phase, SceneActor, ScryfallResolver, Step, Verb, Zone,
 } from '@night/core';
@@ -380,6 +380,7 @@ export class TableScene implements DirectorSink {
     // A card's art resolves (store) then decodes (onArtReady), both after first
     // paint — swap it onto the live actors when either fires (§10 image fallback).
     this.textures.onArtReady = () => this.refreshAllTextures();
+    this.textures.inUse = () => this.texturesInUse();
     this.unsubResolver = resolver.store.subscribe(() => this.refreshAllTextures());
     // Face-down cards (the library stack, opponents' hand fans, morphs) show the
     // real card back (§7.2): preload it so `faceDown()` returns the art from first
@@ -1170,6 +1171,15 @@ export class TableScene implements DirectorSink {
         a.setTexture(this.textures.face(a.card, imgTier(zone), imgPriority(zone)));
       }
     }
+  }
+
+  /** Every texture source an actor or a live effect is drawing, so the caches
+   *  never evict one out from under the renderer. */
+  private texturesInUse(): Set<TextureSource> {
+    const used = new Set<TextureSource>(this.effects.sources());
+    for (const a of this.actors.values()) used.add(a.faceTexture.source);
+    for (const a of this.carouselActors.values()) used.add(a.faceTexture.source);
+    return used;
   }
 
   private layerFor(space: ActorSpace): Container {

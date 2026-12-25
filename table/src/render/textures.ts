@@ -11,6 +11,7 @@
 //                       the tap glyph are drawn as live overlays by CardActor.
 //   • DETAIL full res  — the stack's big front card (its own tight LRU).
 // Each cache is still LRU-capped, generously, so a long game can't leak unbounded.
+// The caps are soft: a texture something on screen still draws is never evicted.
 // The **text-frame** face (name + mana + P/T on a colour-identity panel) is
 // rendered into a texture — that is also the permanent fallback for an unresolved
 // image (§10: the frame is rendered into a texture, never dropped), so a card with
@@ -20,10 +21,13 @@
 // swaps it onto the actor once ready. The detail tier stays a text frame here —
 // the full-res hover preview is DOM (design §10), not drawn on the canvas.
 
-import { CanvasSource, Container, Graphics, type Renderer, Sprite, Text, TextStyle, Texture } from 'pixi.js';
+import {
+  CanvasSource, Container, Graphics, type Renderer, Sprite, Text, TextStyle, Texture, type TextureSource,
+} from 'pixi.js';
 import type { Card, ScryfallResolver } from '@night/core';
 import backArtUrl from '../assets/cards/Back.png';
 import { CPU_CANVAS } from './canvas2d';
+import { FREE_TREE } from './free';
 import { manaCostRow, richText } from './richtext';
 
 export type Tier = 'table' | 'detail' | 'artbox';
@@ -41,6 +45,7 @@ const DETAIL_LRU_CAP = 24;   // §10: only a handful of full-res text frames liv
 const IMAGE_LRU_CAP = 400;   // decoded art-box textures (battlefield); ~590 KB each
 const PORTRAIT_HD_CAP = 220;   // full-res portrait art for hand/pile/table tier (~1.3 MB each)
 const DETAIL_ART_LRU_CAP = 24;   // full-res stack art (~1.3 MB each)
+const ABILITY_LRU_CAP = 64;   // baked ability faces (art + plate)
 
 // Colour-identity → frame fill. Single colour = its WUBRG hue, multicolour =
 // gold, artifact/colourless = steel, land = tan. Read at a glance from across
@@ -192,6 +197,11 @@ export class CardTextures {
    *  onto the actors still showing the text-frame placeholder. */
   onArtReady?: () => void;
 
+  /** The texture sources the scene is drawing right now. Eviction skips them:
+   *  destroying one crashes the next render, and a visible card would only ask for
+   *  its art again, evicting another visible card in turn. */
+  inUse?: () => ReadonlySet<TextureSource>;
+
   constructor(private readonly renderer: Renderer, private readonly resolver: ScryfallResolver) {}
 
   /** A stable cache key for the text frame: identical printings share a frame
@@ -272,9 +282,9 @@ export class CardTextures {
     }
     root.addChild(abilityPlate(card, w, h));
     const tex = this.renderer.generateTexture({ target: root, resolution: 2 });
-    root.destroy({ children: true });
+    root.destroy(FREE_TREE);
     this.abilityFaces.set(k, tex);
-    if (this.abilityFaces.size > 64) this.evictOldest(this.abilityFaces);
+    this.evict(this.abilityFaces, ABILITY_LRU_CAP);
     return tex;
   }
 
@@ -297,9 +307,9 @@ export class CardTextures {
       if (tier === 'detail') { store.delete(k); store.set(k, hit); }   // LRU touch
       return hit;
     }
-    const tex = this.renderer.generateTexture(frameContainer(card, tier));
+    const tex = this.bake(frameContainer(card, tier));
     store.set(k, tex);
-    if (tier === 'detail' && store.size > DETAIL_LRU_CAP) this.evictOldest(store);
+    if (tier === 'detail') this.evict(store, DETAIL_LRU_CAP);
     return tex;
   }
 
@@ -326,7 +336,7 @@ export class CardTextures {
       this.loading.delete(url);
       try {
         into.set(url, build(image));
-        if (into.size > cap) this.evictOldest(into);
+        this.evict(into, cap);
         this.onArtReady?.();
       } catch { /* upload failed — the fallback frame stays, still fully playable */ }
     };
@@ -352,9 +362,28 @@ export class CardTextures {
     this.loadImage(url, this.artbox, img => artboxCanvas(card, img));
   }
 
-  private evictOldest(store: Map<string, Texture>): void {
-    const oldest = store.keys().next().value as string | undefined;
-    if (oldest !== undefined) { store.get(oldest)?.destroy(true); store.delete(oldest); }
+  /** Shed the least-recently-drawn textures until `store` is back at `cap`. Skips
+   *  what is on screen, and the newest entry (just cached, so not shown yet); the
+   *  store runs over its cap until enough of those leave the screen. */
+  private evict(store: Map<string, Texture>, cap: number): void {
+    let over = store.size - cap;
+    if (over <= 0) return;
+    const used = this.inUse?.();
+    const newest = [...store.keys()].at(-1);
+    for (const [key, tex] of store) {
+      if (over <= 0) return;
+      if (key === newest || used?.has(tex.source) === true) continue;
+      store.delete(key);
+      tex.destroy(true);
+      over--;
+    }
+  }
+
+  /** Render a throwaway display tree to a texture, then free the tree. */
+  private bake(target: Container): Texture {
+    const tex = this.renderer.generateTexture(target);
+    target.destroy(FREE_TREE);
+    return tex;
   }
 
   /** The shared face-down back for every hidden card — the library stack, opponents'
@@ -362,7 +391,7 @@ export class CardTextures {
    *  has decoded it, else the procedural back as an immediate fallback. */
   faceDown(): Texture {
     if (this.cardBackTex !== undefined) return this.cardBackTex;
-    if (this.back === undefined) this.back = this.renderer.generateTexture(backContainer('table'));
+    if (this.back === undefined) this.back = this.bake(backContainer('table'));
     return this.back;
   }
 
@@ -386,7 +415,9 @@ export class CardTextures {
 
   destroy(): void {
     this.destroyed = true;
-    for (const store of [this.frames, this.detail, this.art, this.detailArt, this.artbox, this.artboxFrames]) {
+    for (const store of [
+      this.frames, this.detail, this.art, this.detailArt, this.artbox, this.artboxFrames, this.abilityFaces,
+    ]) {
       for (const t of store.values()) t.destroy(true);
       store.clear();
     }
