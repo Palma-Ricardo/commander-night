@@ -146,6 +146,36 @@ class CombatTest {
     }
 
     @Test
+    void doesNotRepeatAGangBlockXmageRefused() {
+        // "big" can't be blocked by more than one creature, and nothing on it says so.
+        List<Permanent> mine = List.of(cr("b1", ME, 3, 3), cr("b2", ME, 3, 3));
+        GameState open = blocks(20, mine, List.of(cr("big", OPP, 5, 5)));
+        List<String> cands = List.of("b1", "b2");
+        assertEquals(new Answer.Pick("b1"), brain.decide(open, block(cands, List.of()), ctx));
+        assertEquals(new Answer.Pick("b2"),
+                brain.decide(blockedBy(open, "b1"), block(cands, List.of("b1")), ctx));
+        assertEquals(new Answer.Confirm(true),
+                brain.decide(blockedBy(open, "b1", "b2"), block(cands, cands), ctx));
+
+        // refused: both blockers are free again, and one alone isn't worth losing
+        assertEquals(new Answer.Confirm(true), brain.decide(open, block(cands, List.of()), ctx));
+
+        // a later combat starts clean
+        brain.decide(open, GamePrompt.priority(1, "Priority", Map.of(), null), ctx);
+        assertEquals(new Answer.Pick("b1"), brain.decide(open, block(cands, List.of()), ctx));
+    }
+
+    @Test
+    void stopsBlockingAnAttackerWhoseBlocksKeepBeingRefused() {
+        GameState open = blocks(20, List.of(cr("wall", ME, 1, 5)), List.of(cr("a", OPP, 3, 3)));
+        List<String> cands = List.of("wall");
+        assertEquals(new Answer.Pick("wall"), brain.decide(open, block(cands, List.of()), ctx));
+        assertEquals(new Answer.Confirm(true),
+                brain.decide(blockedBy(open, "wall"), block(cands, cands), ctx));
+        assertEquals(new Answer.Confirm(true), brain.decide(open, block(cands, List.of()), ctx));
+    }
+
+    @Test
     void wallsWithACreatureThatSurvives() {
         GameState state = blocks(20, List.of(cr("wall", ME, 1, 5)), List.of(cr("a", OPP, 3, 3)));
         assertEquals(new Answer.Pick("wall"), brain.decide(state, block(List.of("wall"), List.of()), ctx));
@@ -219,6 +249,14 @@ class CombatTest {
         return new GameState("g", GameState.Status.ACTIVE, true,
                 new GameState.Turn(5, Phase.COMBAT, Step.DECLARE_BLOCKERS, OPP, ME),
                 List.of(me, opp), List.of(), combat, null, null, new GameState.Me(ME, List.of(), null));
+    }
+
+    /** {@code s} with these creatures blocking its only attacker. */
+    private static GameState blockedBy(GameState s, String... blockerIds) {
+        CombatGroup g = s.combat().getFirst();
+        return new GameState(s.gameId(), s.status(), s.rollbackTurnsAllowed(), s.turn(), s.players(), s.stack(),
+                List.of(new CombatGroup(g.attackerIds(), g.defenderId(), List.of(blockerIds), true)),
+                s.revealed(), s.lookedAt(), s.me());
     }
 
     private static GameState withMe(GameState s, Player me) {

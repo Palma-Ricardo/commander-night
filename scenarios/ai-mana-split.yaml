@@ -1,0 +1,13 @@
+name: ai-mana-split
+description: >
+  For the AI scenario tests: the hero seat is played by the heuristic brain (AiScenarioTest
+  drives it). Air Elemental needs {U}{U}, and the only blue comes from Flamebraider's "two mana
+  in any combination of colors", which XMage asks the player to split among the five colors.
+startAt: { turn: 2 }
+seats:
+  hero:
+    battlefield: [Forest x3, Flamebraider]
+    hand: [Air Elemental]
+  ai1: {}
+  ai2: {}
+  ai3: {}

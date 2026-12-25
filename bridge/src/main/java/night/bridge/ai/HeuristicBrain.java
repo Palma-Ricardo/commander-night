@@ -5,6 +5,7 @@ import night.bridge.proto.GamePrompt;
 import night.bridge.proto.GamePrompt.Combat;
 import night.bridge.proto.GamePrompt.PlayableAction;
 import night.bridge.proto.state.Card;
+import night.bridge.proto.state.CombatGroup;
 import night.bridge.proto.state.CommandObject;
 import night.bridge.proto.state.GameState;
 import night.bridge.proto.state.Permanent;
@@ -14,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -61,6 +63,7 @@ public final class HeuristicBrain implements Brain {
 
     @Override
     public Answer decide(GameState state, GamePrompt prompt, BrainContext ctx) {
+        String owed = ctx.activePayChain() == null ? null : ctx.activePayChain().owed;
         // a mana ability choice (which of a land's abilities to tap) is part of the payment
         if (prompt.kind() != GamePrompt.Kind.PAY_MANA && prompt.kind() != GamePrompt.Kind.CHOOSE_ABILITY) {
             ctx.endPayChain();
@@ -70,6 +73,9 @@ public final class HeuristicBrain implements Brain {
         }
         if (prompt.kind() == GamePrompt.Kind.PRIORITY) {
             ctx.activeAbility(null);           // an activation in flight ends at the next priority
+            if (prompt.combat() == null || !Combat.BLOCKERS.equals(prompt.combat().role())) {
+                ctx.endBlocks();
+            }
         }
         Targeting.remember(state, ctx);
         return switch (prompt.kind()) {
@@ -77,6 +83,7 @@ public final class HeuristicBrain implements Brain {
             case CHOOSE_TARGETS -> withoutRepicks(prompt, ctx, chooseTargets(state, prompt, ctx));
             case PAY_MANA -> payMana(state, prompt, ctx);
             case CHOOSE_ABILITY -> chooseAbility(state, prompt, ctx);
+            case DISTRIBUTE -> FirstLegalMoveBrain.distribute(prompt, neededColors(prompt, owed));
             default -> baseline.decide(state, prompt, ctx);
         };
     }
@@ -114,6 +121,27 @@ public final class HeuristicBrain implements Brain {
         }
         log.debug("mana ability: '{}' for {}", best.text(), chain.lastRemaining);
         return new Answer.Pick(best.id());
+    }
+
+    /**
+     * The rows of a "which colors of mana?" split that the cost being paid needs,
+     * one entry per colored pip. Empty for any other split, or outside a payment.
+     */
+    private static List<String> neededColors(GamePrompt prompt, String owed) {
+        ManaSolver.Pips pips = ManaSolver.parse(owed, false);
+        if (pips == null || prompt.among() == null) {
+            return List.of();
+        }
+        List<String> rows = new ArrayList<>();
+        for (java.util.Set<ManaSolver.Mana> pip : pips.colored()) {
+            for (GamePrompt.Among row : prompt.among()) {
+                if (pip.stream().anyMatch(m -> m.name().equals(row.label()))) {
+                    rows.add(row.id());
+                    break;
+                }
+            }
+        }
+        return rows;
     }
 
     /**
@@ -170,6 +198,7 @@ public final class HeuristicBrain implements Brain {
     private Answer payMana(GameState state, GamePrompt prompt, BrainContext ctx) {
         BrainContext.PayChain chain = ctx.payChain();
         String remaining = prompt.remaining();
+        chain.owed = remaining;
         if (chain.lastStep != null) {
             if (remaining != null && remaining.equals(chain.lastRemaining)) {
                 switch (chain.lastStep) {
@@ -411,11 +440,14 @@ public final class HeuristicBrain implements Brain {
      * gang block goes first; otherwise re-plan ({@link CombatPlanner#planBlock}),
      * remember which attacker the blocker is for (the follow-up ask needs it) and
      * toggle it in. When no block is worth it, confirm done and take the hits.
+     * Blocks XMage refuses come back as a fresh ask; those aren't planned again.
      */
     private static Answer declareBlocks(GameState state, Combat combat, BrainContext ctx) {
         List<String> candidates = combat.candidates() == null ? List.of() : combat.candidates();
         List<String> declared = combat.declared() == null ? List.of() : combat.declared();
 
+        Map<String, Integer> blocks = blockersByAttacker(state);
+        ctx.noteBlocks(blocks);
         if (ctx.combatTries() <= candidates.size() + 3) {
             BrainContext.GangHalf half = ctx.takeGangHalf();
             if (half != null && candidates.contains(half.blockerId()) && !declared.contains(half.blockerId())) {
@@ -424,7 +456,8 @@ public final class HeuristicBrain implements Brain {
                 log.debug("declaring block: {} joins the gang on attacker {}", half.blockerId(), half.attackerId());
                 return new Answer.Pick(half.blockerId());
             }
-            CombatPlanner.BlockPlan block = CombatPlanner.planBlock(state, candidates, declared);
+            CombatPlanner.BlockPlan block = CombatPlanner.planBlock(state, candidates, declared,
+                    ctx.illegalBlocks());
             if (block != null) {
                 ctx.bumpCombatTries();
                 ctx.intendBlock(block.attackerId());
@@ -437,7 +470,21 @@ public final class HeuristicBrain implements Brain {
                 return new Answer.Pick(first);
             }
         }
+        ctx.confirmBlocks(blocks);
         return new Answer.Confirm(true);     // nothing worth blocking — take the damage
+    }
+
+    /** How many creatures block each blocked attacker right now. */
+    private static Map<String, Integer> blockersByAttacker(GameState state) {
+        Map<String, Integer> out = new HashMap<>();
+        if (state.combat() != null) {
+            for (CombatGroup group : state.combat()) {
+                if (group.blockerIds() != null && !group.blockerIds().isEmpty() && group.attackerIds() != null) {
+                    group.attackerIds().forEach(id -> out.put(id, group.blockerIds().size()));
+                }
+            }
+        }
+        return out;
     }
 
     /**

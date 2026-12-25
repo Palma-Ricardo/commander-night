@@ -7,6 +7,8 @@ import night.bridge.proto.GamePrompt.PlayableAction;
 import night.bridge.proto.state.GameState;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -160,13 +162,45 @@ public final class FirstLegalMoveBrain implements Brain {
     }
 
     private static Answer distribute(GamePrompt prompt) {
-        List<Answer.Distribution.Share> shares = new ArrayList<>();
+        return distribute(prompt, List.of());
+    }
+
+    /**
+     * XMage's suggested amounts, topped up to the minimum total. The suggestions
+     * alone can fall short of it ("add two mana in any combination of colors"
+     * suggests 0 of each), and XMage waits forever on a short answer.
+     *
+     * @param preferred row ids to give one more each, in order, before the rest of
+     *                  the shortfall goes to whichever rows have room
+     */
+    static Answer distribute(GamePrompt prompt, List<String> preferred) {
         List<GamePrompt.Among> among = prompt.among() == null ? List.of() : prompt.among();
+        Map<String, Long> amounts = new LinkedHashMap<>();
+        Map<String, Long> room = new HashMap<>();
+        long missing = prompt.min() == null ? 0 : prompt.min();
         for (GamePrompt.Among row : among) {
             long amount = row.suggested() != null ? row.suggested()
                     : row.min() != null ? row.min() : 0;
-            shares.add(new Answer.Distribution.Share(row.id(), amount));
+            amounts.put(row.id(), amount);
+            room.put(row.id(), row.max() == null ? Long.MAX_VALUE : row.max() - amount);
+            missing -= amount;
         }
+        for (String id : preferred) {
+            if (missing > 0 && room.getOrDefault(id, 0L) > 0) {
+                amounts.merge(id, 1L, Long::sum);
+                room.merge(id, -1L, Long::sum);
+                missing--;
+            }
+        }
+        for (GamePrompt.Among row : among) {
+            long more = Math.min(missing, room.get(row.id()));
+            if (more > 0) {
+                amounts.merge(row.id(), more, Long::sum);
+                missing -= more;
+            }
+        }
+        List<Answer.Distribution.Share> shares = new ArrayList<>();
+        amounts.forEach((id, amount) -> shares.add(new Answer.Distribution.Share(id, amount)));
         return new Answer.Distribution(shares);
     }
 }
