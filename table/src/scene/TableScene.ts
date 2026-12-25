@@ -200,7 +200,8 @@ interface FurnitureShape {
 }
 
 export class TableScene implements DirectorSink {
-  private app!: Application;
+  private app!: Application;   // assigned only once init() resolves: Pixi cannot destroy an app before that
+  private destroyed = false;
   private textures!: CardTextures;
   private director!: Director;
   private unsubResolver?: () => void;
@@ -364,13 +365,16 @@ export class TableScene implements DirectorSink {
   private lastCamSig = '';
 
   async mount(parent: HTMLElement, resolver: ScryfallResolver): Promise<void> {
-    this.app = new Application();
-    await this.app.init({
+    const app = new Application();
+    await app.init({
       background: ROOM, antialias: true, resizeTo: parent,
       // Capped at 2×: phones report 3×, which nearly doubles the fill cost of an
       // already-heavy perspective scene for a difference no one sees at arm's length.
       resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
     });
+    // Closed while the renderer was starting: destroy() had no app to release yet.
+    if (this.destroyed) { app.destroy(true, { children: true }); return; }
+    this.app = app;
     parent.appendChild(this.app.canvas);
     this.textures = new CardTextures(this.app.renderer, resolver);
     // A card's art resolves (store) then decodes (onArtReady), both after first
@@ -381,10 +385,12 @@ export class TableScene implements DirectorSink {
     // real card back (§7.2): preload it so `faceDown()` returns the art from first
     // paint rather than the procedural back that would pop a frame later.
     await this.textures.loadCardBack();
+    if (this.destroyed) return;   // destroy() already released everything above
     // Mana pips on the felt (stack/ability panels, card faces) draw from the same
     // bundled SVGs as the DOM chrome — rasterize them once before first paint so
     // "{G}"/"{W/U}"/"{T}" read as real symbols, not the procedural fallback discs.
     await loadManaPips();
+    if (this.destroyed) return;
 
     // The felt is a PerspectiveMesh: a baked felt texture mapped onto the four
     // projected world corners each frame, so the whole surface keystones (T4). A
@@ -2484,7 +2490,11 @@ export class TableScene implements DirectorSink {
     return ids;
   }
 
+  /** Safe at any point, including while `mount` is still awaiting (it stops at its
+   *  next step and leaves nothing behind), and safe to call twice. */
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
     if (getActiveScene() === this) setActiveScene(null);
     this.detachPointer?.();
     this.unsubResolver?.();
