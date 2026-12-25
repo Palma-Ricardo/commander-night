@@ -18,6 +18,7 @@
 
 import { Container, Graphics, GraphicsPath, PerspectiveMesh, Rectangle, Text, TextStyle, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
+import { FREE_TREE } from './free';
 import { identityColor } from './textures';
 import { richText } from './richtext';
 import type { ActorPlacement, ActorSpace, Point, Transform } from '../layout/types';
@@ -204,7 +205,7 @@ export class CardActor {
 
     // (face tint is applied per-frame in render — it blends the tap dim with the
     //  death ramp, so it can't be baked here.)
-    for (const c of this.chrome.removeChildren()) c.destroy({ children: true });
+    for (const c of this.chrome.removeChildren()) c.destroy(FREE_TREE);
     if (effect) this.chrome.addChild(stackEffectPanel(w, h, effect.label, effect.lines));
     if (!artbox) return;
     if (pt !== '') this.chrome.addChild(ptBadge(pt, w, h, identityColor(card)));
@@ -548,7 +549,7 @@ export class CardActor {
   }
 
   destroy(): void {
-    this.view.destroy({ children: true });
+    this.view.destroy(FREE_TREE);
   }
 }
 

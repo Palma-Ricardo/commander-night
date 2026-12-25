@@ -13,15 +13,22 @@
 // stable across frames); the small spawn jitter here is per-effect and one-shot,
 // so a plain counter-seeded value is fine.
 
-import { Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture, PerspectiveMesh } from 'pixi.js';
+import {
+  Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture, type TextureSource, PerspectiveMesh,
+} from 'pixi.js';
 import type { Point } from '../layout/types';
 import type { Projector } from '../scene/interaction';
+import { FREE_TREE } from './free';
 
 /** One live effect. `render` positions its node(s) for the current camera; world
  *  effects project `anchor` through `proj`, screen effects ignore it. */
 interface Fx {
   readonly node: Container;
   readonly screen: boolean;
+  /** The cached card texture this effect draws, borrowed: the cache must not evict it. */
+  readonly source?: TextureSource;
+  /** The node's textures are this effect's own cuts of `source`, freed along with it. */
+  readonly ownsTextures?: boolean;
   update(dtMs: number): boolean;   // false ⇒ finished, node destroyed
   render(proj: Projector): void;
 }
@@ -56,6 +63,12 @@ const ribbonAlpha = (t: number): number => clamp01(
   t < RIBBON_IN ? t / RIBBON_IN
     : t > RIBBON_TTL - RIBBON_OUT ? (RIBBON_TTL - t) / RIBBON_OUT : 1);
 
+/** Destroy an effect's node. A shard's `Texture` listens on the card's shared source,
+ *  so it has to be destroyed too, but never the source itself: the card owns that. */
+function freeFx(fx: Fx): void {
+  fx.node.destroy(fx.ownsTextures === true ? { ...FREE_TREE, texture: true, textureSource: false } : FREE_TREE);
+}
+
 export class Effects {
   readonly worldFx = new Container();
   readonly screenFx = new Container();
@@ -85,10 +98,15 @@ export class Effects {
     if (this.shake < 0.3) this.shake = 0;
     for (let i = this.list.length - 1; i >= 0; i--) {
       if (!this.list[i]!.update(dtMs)) {
-        this.list[i]!.node.destroy({ children: true });
+        freeFx(this.list[i]!);
         this.list.splice(i, 1);
       }
     }
+  }
+
+  /** The card textures live effects are drawing, for the cache's eviction check. */
+  *sources(): Iterable<TextureSource> {
+    for (const fx of this.list) if (fx.source !== undefined) yield fx.source;
   }
 
   /** Project every world effect for this frame's camera; screen effects self-place. */
@@ -283,7 +301,7 @@ export class Effects {
     const hw = texture.width * scale / 2;
     const hh = texture.height * scale / 2;
     this.add({
-      node: mesh, screen: false,
+      node: mesh, screen: false, source: texture.source,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = ease(clamp01(t / ttl));
@@ -309,7 +327,7 @@ export class Effects {
     const hw = texture.width * scale / 2;
     const hh = texture.height * scale / 2;
     this.add({
-      node: mesh, screen: false,
+      node: mesh, screen: false, source: texture.source,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = ease(clamp01(t / ttl));
@@ -359,7 +377,7 @@ export class Effects {
     let t = 0;
     const ttl = 780;
     this.add({
-      node, screen: false,
+      node, screen: false, source: texture.source, ownsTextures: true,
       update: dt => {
         const d = dt / 1000;
         for (const s of shards) {
@@ -501,7 +519,7 @@ export class Effects {
   }
 
   clear(): void {
-    for (const fx of this.list) fx.node.destroy({ children: true });
+    for (const fx of this.list) freeFx(fx);
     this.list.length = 0;
     this.shake = 0;
     this.ribbon = undefined;
