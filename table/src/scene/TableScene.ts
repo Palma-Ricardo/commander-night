@@ -237,6 +237,11 @@ export class TableScene implements DirectorSink {
   // live-caught at the 2026-07-26 night, Issues.txt #1). The DOM bar and the
   // shortcuts already read the store's state; this keeps the scene agreeing.
   private latestState: GameState | undefined;
+  // The state the last transition laid the table out for: the one the actors rest
+  // at, or are still easing into. The director's `presented` trails it until the
+  // ease settles, and settling re-lays nothing, so anything redrawn mid-ease from
+  // `presented` would stay one state behind (an attack's incoming-damage chip did).
+  private shownState: GameState | undefined;
   private readonly carouselActors = new Map<string, CardActor>();
   private carouselKey: string | undefined;          // last content identity, for open/turn juice
   /** The last laid-out strip, kept so `paint` can dissolve each card against the
@@ -518,6 +523,7 @@ export class TableScene implements DirectorSink {
     duration: number,
     links: StackLinks,
   ): void {
+    this.shownState = to;
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
     const placed = layoutKeyed(to, size, links, this.rightInset, this.spreadStack, this.handFan.offset,
@@ -1291,7 +1297,7 @@ export class TableScene implements DirectorSink {
     // Nameplates carry prompt state now (§5.2 candidate ring), so the furniture
     // model re-derives on prompt-store changes too. It is cheap: unchanged labels
     // are kept, and the projection was per-frame all along.
-    if (this.director?.presented !== undefined) this.drawFurniture(this.director.presented);
+    if (this.shownState !== undefined) this.drawFurniture(this.shownState);
     // A combat declaration frames the whole table while it is open (#7) — the board
     // has nothing declared yet, so only the ask itself can say combat is happening.
     const pendingAsk = prompt?.pending;
@@ -2098,15 +2104,15 @@ export class TableScene implements DirectorSink {
   }
 
   /** Re-lay at the live viewport (window resize): world layout is viewport-free,
-   *  so only the hand and the camera framing change — snap the current presented
-   *  state to the new viewport rather than enqueuing a spurious animated step. */
+   *  so only the hand and the camera framing change — snap the state on show
+   *  to the new viewport rather than enqueuing a spurious animated step. */
   resize(): void {
     if (this.director === undefined) return;
     this.director.setViewport(this.size);
     this.updateCarouselMask();
-    const presented = this.director.presented;
-    if (presented !== undefined) {
-      this.applyTransition(presented, presented, [], 0, new Map());
+    const shown = this.shownState;
+    if (shown !== undefined) {
+      this.applyTransition(shown, shown, [], 0, new Map());
     }
     this.syncCarousel();   // the strip re-measures: card size, run width, maxOffset
   }
