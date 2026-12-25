@@ -39,6 +39,29 @@ class ManaSolverTest {
     private final BrainContext ctx = new BrainContext();
 
     @Test
+    void splitsManaIntoTheColorsTheCostNeeds() {
+        HeuristicBrain brain = new HeuristicBrain();
+        BrainContext ctx = new BrainContext();
+        GameState s = Boards.state(List.of(), Boards.seat(Boards.ME, 40, Boards.emptyPool(),
+                List.of(), List.of(), List.of()));
+        List<GamePrompt.Among> rows = new java.util.ArrayList<>();
+        for (String color : List.of("W", "U", "B", "R", "G")) {
+            rows.add(new GamePrompt.Among(String.valueOf(rows.size()), color, 0, 2, 0));
+        }
+        GamePrompt split = GamePrompt.distribute(2, "Distribute mana among colors", 2, 2, rows, false);
+
+        brain.decide(s, payMana("{3}{U}{R}", "source"), ctx);
+        assertEquals(List.of(0L, 1L, 0L, 1L, 0L), amounts(brain.decide(s, split, ctx)));
+        // outside a payment any legal split will do
+        assertEquals(List.of(2L, 0L, 0L, 0L, 0L), amounts(brain.decide(s, split, ctx)));
+    }
+
+    private static List<Long> amounts(Answer answer) {
+        return ((Answer.Distribution) answer).amounts().stream()
+                .map(Answer.Distribution.Share::amount).toList();
+    }
+
+    @Test
     void parsesHybridPhyrexianAndGeneric() {
         ManaSolver.Pips pips = ManaSolver.parse("{2}{G}{W/U}{B/P}", false);
         assertEquals(2, pips.generic());

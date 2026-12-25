@@ -1,0 +1,14 @@
+name: ai-illegal-gang-block
+description: >
+  For the AI scenario tests: AI 1 wants to double-block the hero's Spined Wurm with its two Hill
+  Giants, but Familiar Ground says each of the hero's creatures can't be blocked by more than one
+  creature, so XMage refuses the block and asks again. The test attacks AI 1 with the Wurm.
+startAt: { turn: 2 }
+opponents: heuristic
+seats:
+  hero:
+    battlefield: [Familiar Ground, Spined Wurm]
+  ai1:
+    battlefield: [Hill Giant x2]
+  ai2: {}
+  ai3: {}

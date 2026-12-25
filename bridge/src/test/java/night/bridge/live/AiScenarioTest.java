@@ -114,6 +114,59 @@ class AiScenarioTest {
         assertEquals(List.of(), c.auditor.violations, "protocol invariant violations");
     }
 
+    @Test
+    @Timeout(value = 3, unit = TimeUnit.MINUTES)
+    void splitsAnyColorManaToPayForASpell() throws Exception {
+        Client c = Client.connect(app.port(), "ai-mana-split");
+        openScenario(c, "ai-mana-split");
+
+        JsonNode end = playHeroUntil(c, "Air Elemental on the battlefield", s ->
+                names(player(s, HERO).path("battlefield")).containsKey("Air Elemental"));
+
+        assertTrue(permanent(player(end, HERO), "Flamebraider").path("tapped").asBoolean(),
+                "Flamebraider's mana paid the {U}{U}");
+        assertEquals(List.of(), c.auditor.violations, "protocol invariant violations");
+    }
+
+    /** Here the brain under test is AI 1's own; the test only attacks into it. */
+    @Test
+    @Timeout(value = 3, unit = TimeUnit.MINUTES)
+    void givesUpAGangBlockXmageRefuses() throws Exception {
+        Client c = Client.connect(app.port(), "ai-gang-block");
+        JsonNode start = openScenario(c, "ai-illegal-gang-block");
+        String wurm = idOf(player(start, HERO).path("battlefield"), "Spined Wurm");
+        String ai1 = player(start, "AI 1").path("id").asText();
+
+        Predicate<JsonNode> hit = s -> player(s, "AI 1").path("life").asInt() < 40;
+        boolean attacked = false;
+        while (!hit.test(c.auditor.applied)) {
+            JsonNode p = c.stash.poll();
+            if (p == null) {
+                p = c.await("combat damage to AI 1", 30, f -> "game.prompt".equals(f.path("t").asText())
+                        || hit.test(c.auditor.applied));
+                if (hit.test(c.auditor.applied)) {
+                    break;
+                }
+            }
+            boolean attackers = "attackers".equals(p.path("combat").path("role").asText());
+            Answer a;
+            if ("chooseTargets".equals(p.path("kind").asText())) {
+                a = new Answer.Pick(ai1);
+            } else if (attackers && !attacked) {
+                attacked = true;
+                a = new Answer.Pick(wurm);
+            } else {
+                a = new Answer.Confirm(attackers);     // done declaring, or pass priority
+            }
+            answer(c, p, (com.fasterxml.jackson.databind.node.ObjectNode) WIRE.valueToTree(a));
+        }
+
+        assertEquals(35, player(c.auditor.applied, "AI 1").path("life").asInt(), "the Wurm got through");
+        assertEquals(2, names(player(c.auditor.applied, "AI 1").path("battlefield")).get("Hill Giant"),
+                "neither Giant was thrown away on a lone block");
+        assertEquals(List.of(), c.auditor.violations, "protocol invariant violations");
+    }
+
     /**
      * Plays the hero seat with the heuristic brain — each prompt and the state it
      * was asked against are decoded from the wire into the bridge's own records,

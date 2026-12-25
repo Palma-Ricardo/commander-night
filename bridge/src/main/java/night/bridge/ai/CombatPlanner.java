@@ -15,6 +15,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Whole-combat planning for the heuristic brain. XMage takes declarations one at
@@ -249,8 +250,12 @@ final class CombatPlanner {
     record BlockPlan(String attackerId, List<String> blockerIds, String why) {
     }
 
-    /** The best block to declare now, or null to take what's left. */
-    static BlockPlan planBlock(GameState state, List<String> candidates, List<String> declared) {
+    /**
+     * The best block to declare now, or null to take what's left. {@code illegal}
+     * maps an attacker's id to the blocker counts XMage already refused for it.
+     */
+    static BlockPlan planBlock(GameState state, List<String> candidates, List<String> declared,
+                               Map<String, Set<Integer>> illegal) {
         Player me = BrainSupport.me(state);
         if (me == null) {
             return null;
@@ -285,14 +290,15 @@ final class CombatPlanner {
         List<Option> options = new ArrayList<>();
         for (Fighter a : attackers) {
             boolean mustStop = CombatMath.commanderLethal(a, me, a.totalDamage());
-            if (!a.has(Kw.MENACE)) {
+            Set<Integer> refused = illegal.getOrDefault(a.id(), Set.of());
+            if (!a.has(Kw.MENACE) && !refused.contains(1)) {
                 for (Fighter b : blockers) {
                     if (CombatMath.canBlock(b, a)) {
                         options.add(single(a, b, lethal, mustStop, endangered));
                     }
                 }
             }
-            for (int i = 0; i < blockers.size(); i++) {
+            for (int i = 0; i < blockers.size() && !refused.contains(2); i++) {
                 for (int j = i + 1; j < blockers.size(); j++) {
                     Fighter b1 = blockers.get(i);
                     Fighter b2 = blockers.get(j);

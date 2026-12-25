@@ -32,6 +32,8 @@ public final class BrainContext {
     private String intendedBlockAttacker;
     private String intendedAttackDefender;
     private GangHalf gangHalf;
+    private Map<String, Integer> confirmedBlocks = Map.of();
+    private final Map<String, Set<Integer>> illegalBlocks = new HashMap<>();
     private ActiveAbility activeAbility;
     private int activatedTurn = -1;
     private final java.util.Set<String> activated = new java.util.HashSet<>();
@@ -147,6 +149,40 @@ public final class BrainContext {
         return h;
     }
 
+    /** Block declaration was just confirmed with this many blockers on each attacker. */
+    void confirmBlocks(Map<String, Integer> blockersByAttacker) {
+        this.confirmedBlocks = blockersByAttacker;
+    }
+
+    /**
+     * A blockers ask arrived showing these blocks. XMage only asks again after a
+     * confirm when it refused the blocks, and it empties each group it refused
+     * ("can't be blocked by more than 1 creature. Blockers discarded."). Nothing
+     * on the attacker need say so, since another permanent can grant the limit, so
+     * the refusal itself is what we learn from: that attacker, that many blockers.
+     */
+    void noteBlocks(Map<String, Integer> blockersByAttacker) {
+        confirmedBlocks.forEach((attackerId, count) -> {
+            if (blockersByAttacker.getOrDefault(attackerId, 0) < count
+                    && !illegalBlocks.computeIfAbsent(attackerId, k -> new HashSet<>()).add(count)) {
+                // the same count refused twice: the plan isn't coming out as intended
+                illegalBlocks.get(attackerId).addAll(Set.of(1, 2));
+            }
+        });
+        confirmedBlocks = Map.of();
+    }
+
+    /** Attacker id to the blocker counts XMage has refused for it this combat. */
+    Map<String, Set<Integer>> illegalBlocks() {
+        return illegalBlocks;
+    }
+
+    /** Block declaration is over: forget what was confirmed and refused. */
+    void endBlocks() {
+        confirmedBlocks = Map.of();
+        illegalBlocks.clear();
+    }
+
     /** An ability the brain just chose to activate, until the next priority prompt. */
     public record ActiveAbility(String objectId, String actionText, String rule) {
     }
@@ -204,6 +240,9 @@ public final class BrainContext {
     static final class PayChain {
         final java.util.Set<String> deadSources = new HashSet<>();
         final java.util.Set<ManaSolver.Mana> deadPool = java.util.EnumSet.noneOf(ManaSolver.Mana.class);
+        /** The cost still owed at the latest payMana ask, whoever answers it. */
+        String owed;
+        /** The cost owed when the solver last clicked something. */
         String lastRemaining;
         ManaSolver.Step lastStep;
         int strikes;

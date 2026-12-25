@@ -171,6 +171,15 @@ class FirstLegalMoveBrainTest {
     }
 
     @Test
+    void topsUpADistributionThatFallsShortOfTheMinimum() {
+        // XMage suggests 0 everywhere for "two mana in any combination" and waits for a total of 2.
+        GamePrompt p = GamePrompt.distribute(1, "Distribute mana among colors", 2, 2,
+                List.of(new Among("0", "W", 0, 1, 0), new Among("1", "U", 0, 2, 0)), false);
+        assertEquals(new Answer.Distribution(List.of(new Answer.Distribution.Share("0", 1),
+                new Answer.Distribution.Share("1", 1))), decide(p));
+    }
+
+    @Test
     void answersAPlayerRequestWithTheFirstOption() {
         GamePrompt p = GamePrompt.playerRequest(1, "Approve rollback?", "rollback",
                 List.of(Option.byKey("yes", "Yes"), Option.byKey("no", "No")));
