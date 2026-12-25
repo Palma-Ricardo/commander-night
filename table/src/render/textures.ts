@@ -185,6 +185,7 @@ export class CardTextures {
   private readonly abilityFaces = new Map<string, Texture>(); // ability id → art+plate face (LRU)
   private readonly loading = new Set<string>();             // image urls currently decoding
   private back?: Texture;                                    // procedural fallback back
+  private destroyed = false;
   private cardBackTex?: Texture;                             // the real card back art (assets/cards/Back.png)
 
   /** Fired when an async art texture finishes decoding, so the scene can swap it
@@ -374,6 +375,7 @@ export class CardTextures {
     return new Promise(resolve => {
       const image = new Image();
       image.onload = () => {
+        if (this.destroyed) { resolve(); return; }   // nothing left to release a late texture
         try { this.cardBackTex = tableArtTexture(image); this.onArtReady?.(); } catch { /* keep the fallback */ }
         resolve();
       };
@@ -383,6 +385,7 @@ export class CardTextures {
   }
 
   destroy(): void {
+    this.destroyed = true;
     for (const store of [this.frames, this.detail, this.art, this.detailArt, this.artbox, this.artboxFrames]) {
       for (const t of store.values()) t.destroy(true);
       store.clear();
