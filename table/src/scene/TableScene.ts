@@ -275,7 +275,7 @@ export class TableScene implements DirectorSink {
 
   // ── interaction (T3) ─────────────────────────────────────────────────────────
   /** The pending prompt + selection scratch, so the scene can derive board
-   *  affordances (§7) exactly as the classic client's CardView does. */
+   *  affordances (§7) exactly as the DOM CardView does. */
   private currentPrompt: PromptStoreState | undefined;
   private lastPromptId: number | undefined;
   private lastViewKey = '';
@@ -2460,10 +2460,9 @@ export class TableScene implements DirectorSink {
   }
 
   /** §12/§13 highlights accessor — the object ids the felt is currently ringing
-   *  as clickable. The classic client proves its no-dead-end invariant with a
-   *  `.hl-*` DOM count; on the canvas the ring is a Pixi graphic, so the harness
-   *  reports it from the same affordance the ring was painted from. Dock and modal
-   *  buttons are DOM in both clients and counted by the driver separately. */
+   *  as clickable. On the canvas the ring is a Pixi graphic, so the harness reports
+   *  it from the same affordance the ring was painted from. Modal and panel
+   *  buttons are DOM and counted by the driver separately. */
   highlights(): Id[] {
     const prompt = this.currentPrompt;
     if (prompt === undefined) return [];

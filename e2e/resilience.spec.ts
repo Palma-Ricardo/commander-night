@@ -6,9 +6,7 @@
 // re-bind), and a rematch into a second completed game (§10 chat-convention
 // flow). The client-side mirror of the bridge's MultiHumanLiveTest.
 //
-// Client-agnostic (T5): the board is driven through the semantic harness and the
-// chrome through the DOM both clients share, so this is the table client's
-// resilience proof as much as the classic client's.
+// The board is driven through the semantic harness and the chrome through the DOM.
 
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import fs from 'node:fs';

@@ -60,8 +60,8 @@ const RING_SELECTED_GAIN = 1.35;
 const RING_SELECTED_FILL = 0.26;
 const RING_DIM_GAIN = 0.42;    // an unpayable source (§7 `cantPay`) — present, not offered
 
-// Hand hover-lift (§9), restoring the classic client's `.hand-slot:hover`
-// (translateY up + scale 1.35): a pointed-at hand card rises and enlarges so it
+// Hand hover-lift (§9), (translateY up + scale): a
+// pointed-at hand card rises and enlarges so it
 // reads in place. HOVER_LIFT is capped so the *bottom* edge never rises above rest
 // — see handHoverLift — because a bottom edge sliding up out from under the pointer
 // would drop the hover, lower the card, re-enter, and flicker.

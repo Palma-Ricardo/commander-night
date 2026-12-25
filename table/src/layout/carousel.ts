@@ -118,7 +118,7 @@ export function carouselContent(
   // open under any pending prompt (whose candidates, when they point into a
   // window, ring these very cards via affordanceFor) and win over an open
   // browse for exactly as long as the state carries them. They leave via
-  // patches, never by dismissal — the classic client's RevealPanels rule.
+  // patches, never by dismissal.
   if (state !== undefined) {
     const windows = [
       ...(state.revealed ?? []).map(w => ({ ...w, private: false })),

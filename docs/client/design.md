@@ -1,5 +1,8 @@
 # Commander Night — Web Client Design (implementation spec)
 
+> **Historical.** The classic React client this describes (`client/`) was removed on 2026-12-24.
+> The protocol, store and state design lives on in `packages/core`, used by the table client.
+
 **Date:** 2026-07-18 · **Status:** DRAFT for review · **Scope:** the TypeScript web client —
 the static browser app that speaks protocol v1 to the bridge and carries a player from lobby
 code to `game.over`. The other side of the wire is already built and live-verified (bridge

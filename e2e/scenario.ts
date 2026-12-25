@@ -68,11 +68,10 @@ export async function seat(page: Page, name: string): Promise<NightSeat> {
 }
 
 // ── paying costs ─────────────────────────────────────────────────────────────
-// The table client pays a cost by itself (its auto-mana solver); the classic
-// client leaves the payMana prompt up for the player. A spec is about the line,
-// not about tapping lands, so the waits below pay any cost that is still standing
-// after the client has had its chance: one untried source per ask, as a board
-// click would. Every click names its prompt, so one the client's own solver
+// The client pays a cost by itself (its auto-mana solver). A spec is about the
+// line, not about tapping lands, so the waits below pay any cost that is still
+// standing after the client has had its chance: one untried source per ask, as a
+// board click would. Every click names its prompt, so one the client's own solver
 // answers first drops ours.
 
 const AUTO_PAY_GRACE_MS = 1500;

@@ -6,12 +6,6 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "-w", "table"],
       "port": 5273
-    },
-    {
-      "name": "classic",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "-w", "client"],
-      "port": 5173
     }
   ]
 }

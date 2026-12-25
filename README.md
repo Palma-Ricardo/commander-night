@@ -5,8 +5,7 @@
 Commander Night doesn't reimplement the rules of Magic. Instead, a self-hosted, version-pinned
 [**XMage**](https://xmage.today/) server acts as the authoritative rules engine, and a **JVM bridge**
 translates XMage's native protocol (Java serialization over JBoss Remoting) into a clean
-JSON/WebSocket contract that browsers can speak. On top of that sit two TypeScript web clients that
-share one core library.
+JSON/WebSocket contract that browsers can speak. On top of that sits a TypeScript web client.
 
 ## Architecture
 
@@ -23,20 +22,17 @@ Browser (TS client)  ──JSON/WebSocket (protocol v1)──►  JVM bridge  �
   sealed interfaces, virtual threads). It speaks XMage's serialized protocol upstream and our own
   JSON/WebSocket **protocol v1** downstream, deriving high-level game *events* from XMage's callback
   stream and enforcing the delicate timing rules XMage's `HumanPlayer` needs (see the design docs).
-- **The clients** — two TypeScript web apps sharing a `@night/core` library:
-  - `client/` — the React "classic" client, deployed at `/classic` as the stable fallback.
-  - `table/` — the PixiJS "table client" (a rendered felt table with camera and animation),
-    deployed at `/`.
+- **The client** (`table/`) — a PixiJS "table client" (a rendered felt table with camera and
+  animation), built on the view-independent `@night/core` library.
 
 ## Layout
 
 | Path | What it is |
 |------|-----------|
 | `bridge/` | Maven project `night-bridge` — the JVM daemon. Spike/capture tooling under `bridge/src/spike/java` (`-Pspike`). |
-| `packages/core` | `@night/core` — protocol, networking, stores, state, image handling, and the semantic test harness. Shared by both clients. |
-| `client/` | The React "classic" web client (deployed at `/classic`). |
+| `packages/core` | `@night/core` — protocol, networking, stores, state, image handling, and the semantic test harness. |
 | `table/` | The PixiJS "table" web client (deployed at `/`). |
-| `e2e/` | `@night/e2e` — the live Playwright tier; one spec set drives either client by base URL. |
+| `e2e/` | `@night/e2e` — the live Playwright tier; specs run against the table client. |
 | `docs/` | Specs and design docs (see below). Includes the normative wire-protocol contract and a conformance corpus. |
 | `vendor/` | *(gitignored)* the runnable XMage dist, a shallow `mage/` source clone, and tools. |
 
@@ -46,7 +42,6 @@ The design is spec-first. Start with these:
 
 - [`docs/protocol/v1.md`](docs/protocol/v1.md) — the browser ⇄ bridge wire contract (**normative**).
 - [`docs/bridge/design.md`](docs/bridge/design.md) — bridge implementation spec (threading, translation, FSM, milestones).
-- [`docs/client/design.md`](docs/client/design.md) — the classic TS client spec.
 - [`docs/plans/2026-07-21-table-client-design.md`](docs/plans/2026-07-21-table-client-design.md) — the table client (Pixi), current work.
 - [`docs/plans/2026-07-15-xmage-bridge-spike.md`](docs/plans/2026-07-15-xmage-bridge-spike.md) — XMage session API map and spike findings.
 
@@ -79,9 +74,8 @@ npm install
 # 2. Start the bridge daemon (repo-root cwd, JDK-26 flags).
 cd bridge && mvn -Prun compile exec:exec
 
-# 3. Start a web client dev server.
-cd table  && npm run dev     # the table client on :5273
-cd client && npm run dev     # the classic client on :5173
+# 3. Start the web client dev server.
+cd table && npm run dev      # :5273
 ```
 
 ### Testing
@@ -89,10 +83,9 @@ cd client && npm run dev     # the classic client on :5173
 ```sh
 cd bridge && mvn test              # bridge build + unit tests (live tier excluded)
 cd bridge && mvn -Plive test       # live tier: a full game vs 3 AIs through the bridge
-npm test                           # every JS workspace's unit tier (core · client · table)
+npm test                           # every JS workspace's unit tier (core · table)
 
-npm run e2e:table                  # live browser tier against the table client
-npm run e2e:classic                # ...against the classic client
+npm run e2e:table                  # live browser tier
 ```
 
 ## Notes on licensing & IP

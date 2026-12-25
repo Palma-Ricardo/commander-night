@@ -27,8 +27,8 @@ export interface Projector {
   scaleAt(p: Point): number;
 }
 
-// Highlight ring colours (§7), mirroring the classic client's CSS
-// (--in / --accent / --out / --error).
+// Highlight ring colours (§7), mirroring the CSS
+// variables (--in / --accent / --out / --error).
 export const HL_ACTION = 0x9ece6a;
 export const HL_TARGET = 0x7aa2f7;
 export const HL_SOURCE = 0xe0af68;
@@ -38,7 +38,7 @@ const CARD_NATIVE = { w: 200, h: 280 } as const;   // native table-tier px (worl
 
 /** The ring an affordance paints on the felt. Undefined ⇒ no highlight — either
  *  no affordance, or manaOnly, which is never a click target (context menu only,
- *  a T4 item), matching the classic client. */
+ *  a T4 item). */
 export function highlightForAffordance(aff: Affordance | undefined): HighlightSpec | undefined {
   if (aff === undefined) return undefined;
   switch (aff.kind) {

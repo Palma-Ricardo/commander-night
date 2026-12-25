@@ -308,7 +308,7 @@ export class CardTextures {
    *
    *  Scryfall's CDN returns `access-control-allow-origin: *` **only when the
    *  request carries an `Origin` header** (and sets `vary: Origin` there). A plain
-   *  `<img>` — the classic client, and our own DOM hover preview (§10) — is a
+   *  `<img>` — such as our own DOM hover preview (§10) — is a
    *  no-cors request that sends no Origin, so its cached response has neither ACAO
    *  nor `vary`. The browser then reuses that poisoned entry for this CORS request
    *  and blocks it ("No 'Access-Control-Allow-Origin' header is present"). We give

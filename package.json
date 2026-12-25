@@ -5,16 +5,13 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "client",
     "table",
     "e2e"
   ],
   "scripts": {
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
-    "e2e:classic": "npm run classic -w @night/e2e",
     "e2e:table": "npm run table -w @night/e2e",
-    "e2e:classic:preview": "npm run classic:preview -w @night/e2e",
     "e2e:table:preview": "npm run table:preview -w @night/e2e",
     "e2e:scenarios": "npm run scenarios -w @night/e2e",
     "scenario:up": "scripts/scenario-stack.sh up",

@@ -1,4 +1,4 @@
-// The hand hover-lift geometry (§9), restoring the classic `.hand-slot:hover`.
+// The hand hover-lift geometry (§9), `.hover` lift and scale.
 // The one property that matters for feel is the no-flicker invariant: the lifted
 // card's *bottom* edge must never rise above its resting bottom, or it slides up
 // out from under the pointer that triggered the hover — dropping :hover, lowering

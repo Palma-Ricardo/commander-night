@@ -309,7 +309,7 @@ function Camstate() {
 }
 
 /** §10 rematch. The host creates a fresh lobby and announces its code in the game
- *  chat; everyone else joins from that code. Ported from the classic Game screen.
+ *  chat; everyone else joins from that code.
  *
  *  Live-verified 2026-07-18: XMage 1.4.60 stops delivering CHATMESSAGE once
  *  GAME_OVER fires, so a post-game chat line reaches nobody — the announce is

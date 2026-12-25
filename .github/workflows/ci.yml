@@ -58,7 +58,7 @@ jobs:
         run: mvn -B test -Dxmage.unit-only
 
   js:
-    name: JS unit tests (core · client · table)
+    name: JS unit tests (core · table)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

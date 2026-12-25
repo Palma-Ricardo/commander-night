@@ -1,6 +1,6 @@
 // Click routing for objects (§7): what a click on an object means is derived
-// from the pending prompt's affordance, never from state. Shared verbatim with
-// the classic client — both route through the same @night/core affordance model.
+// from the pending prompt's affordance, never from state — routed through the
+// @night/core affordance model.
 // The table client calls this from two places: the DOM card grids in modals
 // (CardView), and the canvas hit-test (TableCanvas wires a Pixi pointer tap to
 // objectClick with the same prompt state), so a click means the same thing

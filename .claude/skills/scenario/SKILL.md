@@ -25,8 +25,7 @@ npm run scenario:down      # stops only what scenario:up started
 - An already-running bridge is reused as is. It reads `scenarios/` on every request, so new or
   edited scenario files need no restart; changed bridge Java code does (`down`, then `up`).
 - Logs are in `.scenario-stack/{xmage,bridge,table}.log`. Bridge health: `curl -s localhost:8484/healthz`.
-- The table client is on `http://localhost:5273`. For the classic client, also run
-  `cd client && npm run dev` (port 5173); the same links work there.
+- The table client is on `http://localhost:5273`.
 - Run `scenario:down` when you are done.
 
 ## 2. Write a scenario
@@ -127,7 +126,7 @@ Answer shapes for every prompt kind are in `docs/protocol/v1.md` §8. How the co
 
 - **Cast a spell:** at a `priority` prompt, `click` the card in hand (it is in `pending.playable`).
   If the spell has targets, that prompt comes first and payment follows it. The table client pays
-  the cost itself, with no prompt for you to answer. The classic client shows a `payMana` prompt: `click` the
+  the cost itself, with no prompt for you to answer. If a `payMana` prompt stays up, `click` the
   ids in `pending.sources` one at a time until it goes away.
 - **Let it resolve:** `pass` at each `priority` prompt until the result shows. One action per
   prompt: after acting, wait until `snapshot().inflight` is false and `promptId` has changed
@@ -158,8 +157,7 @@ When the behavior should stay fixed, write `e2e/scenarios/<name>.spec.ts` using 
 `click` / `answer` / `pass`). The three specs there are the templates. Run them with:
 
 ```sh
-npm run e2e:scenarios                       # table client
-NIGHT_CLIENT=classic npm run e2e:scenarios  # classic client (its dev server must be up)
+npm run e2e:scenarios
 ```
 
 Scenario specs hard-assert everything, because the board is the same on every run. Do not use

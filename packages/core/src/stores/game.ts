@@ -32,8 +32,7 @@ export interface GameStoreState {
   /** The §7.1 advisory events that rode on the transition into the current
    *  `state`. Set on every keyframe/patch (to the message's events, or empty
    *  when it carried none) so the table client's director always reads the
-   *  hints for exactly the transition it is about to present; the classic
-   *  client ignores it entirely. Empty (never stale) after a bare state. */
+   *  hints for exactly the transition it is about to present. Empty (never stale) after a bare state. */
   lastEvents: GameEvent[];
   /** Latest game.log kind:'status' line — bridge-side upstream trouble,
    *  rendered as a banner over the board until the next status line or

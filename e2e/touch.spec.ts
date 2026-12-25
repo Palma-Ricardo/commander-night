@@ -2,14 +2,12 @@
 // emulated phone — real touch events, no mouse — plays a land and casts a spell
 // through the client's own UI:
 //
-//   table (landscape): tap a playable hand card on the canvas → the inspect sheet
-//     opens with Play/Cast → tap it → the card leaves the hand. The path a phone
-//     had no way through before (casting was drag-only, and a finger press never
-//     armed the drag).
-//   classic (portrait): tap the hand card → it plays (classic casts on click).
+//   tap a playable hand card on the canvas → the inspect sheet opens with
+//   Play/Cast → tap it → the card leaves the hand. The path a phone had no way
+//   through before (casting was drag-only, and a finger press never armed the drag).
 //
-// Both also check a long-press reads a battlefield card (the table's inspect
-// sheet, the classic hover preview). Everything else (mulligan, other players'
+// It also checks that a long-press on a battlefield card opens the same sheet.
+// Everything else (mulligan, other players'
 // turns, combat) is coasted by the shared semantic driver, so the spec only
 // drives by touch the thing it is about.
 
@@ -19,11 +17,11 @@ import type { SceneActor } from '@night/core/harness';
 import { createLobby, openHome, repoFile, startGame, submitDeckAndReady } from './chrome';
 import { coverageGoal } from './coverage';
 import { attachConsole, driveGame, promptView, waitForBoard } from './driver';
-import { CLIENT, SHOTS } from './target';
+import { SHOTS } from './target';
 
 const DECK = repoFile('bridge/src/test/resources/decks/upgrades_unleashed.dck');
-// The table client is landscape-first; the classic DOM layout is tested upright.
-const PHONE = CLIENT === 'table' ? { width: 844, height: 390 } : { width: 390, height: 844 };
+// The table client is landscape-first.
+const PHONE = { width: 844, height: 390 };
 
 test.use({ viewport: PHONE, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 
@@ -71,7 +69,7 @@ async function coastUntil(page: Page, kind: Kind, deadlineAt: number): Promise<P
     const hand = await handActors(page);
     if (playableOf(view.pending, hand, kind) !== undefined) return view.pending;
     // Waiting on a spell: build mana meanwhile, or a one-land seat only ever
-    // casts a 1-drop and can deck out first (live-caught on the classic run).
+    // casts a 1-drop and can deck out first (live-caught).
     // Played semantically — the touch path for lands is step 1's job.
     const land = kind === 'cast' ? playableOf(view.pending, hand, 'play') : undefined;
     if (land !== undefined) {
@@ -97,25 +95,15 @@ async function tapToPlay(page: Page, kind: Kind, label: RegExp): Promise<void> {
   const hand = await handActors(page);
   const card = playableOf(view.pending, hand, kind)!;
   const id: Id = card.objectId!;
-  if (CLIENT === 'table') {
-    const at = tapPoint(hand, card);
-    await page.touchscreen.tap(at.x, at.y);
-    const sheet = page.getByTestId('inspect-sheet');
-    await expect(sheet, 'a touch tap on a playable hand card opens the inspect sheet').toBeVisible();
-    const verb = sheet.locator('button[data-inspect="click"]');
-    await expect(verb).toHaveText(label);
-    if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/touch-sheet-${kind}.png` });
-    await verb.tap();
-    await expect(sheet).toBeHidden();
-  } else {
-    const el = page.locator(`.hand [data-card-id="${id}"]`);
-    await el.scrollIntoViewIfNeeded();
-    await el.tap();
-    // several non-mana actions open the card menu; take the first
-    const menu = el.locator('.card-menu button').first();
-    if (await menu.isVisible().catch(() => false)) await menu.tap();
-    if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/touch-classic-${kind}.png` });
-  }
+  const at = tapPoint(hand, card);
+  await page.touchscreen.tap(at.x, at.y);
+  const sheet = page.getByTestId('inspect-sheet');
+  await expect(sheet, 'a touch tap on a playable hand card opens the inspect sheet').toBeVisible();
+  const verb = sheet.locator('button[data-inspect="click"]');
+  await expect(verb).toHaveText(label);
+  if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/touch-sheet-${kind}.png` });
+  await verb.tap();
+  await expect(sheet).toBeHidden();
 
   // A cast may ask follow-ups (targets, modes, X, payment): the driver answers
   // them until priority comes back, then the card must be gone from the hand.
@@ -161,26 +149,17 @@ test('touch: play a land and cast a spell on a phone', async ({ page }) => {
     await page.waitForTimeout(700);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  if (CLIENT === 'table') {
-    const mine = (await page.evaluate(() => window.__night!.scene().actors))
-      .find(a => a.zone === 'battlefield' && a.faceUp && (a.screen?.width ?? 0) > 8
-        && a.screen!.left > 0 && a.screen!.top > 0
-        && a.screen!.left + a.screen!.width < PHONE.width && a.screen!.top + a.screen!.height < PHONE.height);
-    coverageGoal('a card of mine on screen to long-press', mine !== undefined, 'table client');
-    if (mine !== undefined) {
-      await longPress(mine.screen!);
-      await expect(page.getByTestId('inspect-sheet'), 'long-press opens the inspect sheet').toBeVisible();
-      if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/touch-longpress.png` });
-      await page.getByTestId('inspect-sheet').locator('.inspect-close').tap();
-      await expect(page.getByTestId('inspect-sheet')).toBeHidden();
-    }
-  } else {
-    const land = page.locator('.battlefield-mine .card').first();
-    await land.scrollIntoViewIfNeeded();
-    const box = (await land.boundingBox())!;
-    await longPress({ left: box.x, top: box.y, width: box.width, height: box.height });
-    await expect(page.locator('.hover-preview'), 'long-press previews the card').toBeVisible();
-    if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/touch-classic-longpress.png` });
+  const mine = (await page.evaluate(() => window.__night!.scene().actors))
+    .find(a => a.zone === 'battlefield' && a.faceUp && (a.screen?.width ?? 0) > 8
+      && a.screen!.left > 0 && a.screen!.top > 0
+      && a.screen!.left + a.screen!.width < PHONE.width && a.screen!.top + a.screen!.height < PHONE.height);
+  coverageGoal('a card of mine on screen to long-press', mine !== undefined, 'on the battlefield');
+  if (mine !== undefined) {
+    await longPress(mine.screen!);
+    await expect(page.getByTestId('inspect-sheet'), 'long-press opens the inspect sheet').toBeVisible();
+    if (SHOTS !== undefined) await page.screenshot({ path: `${SHOTS}/touch-longpress.png` });
+    await page.getByTestId('inspect-sheet').locator('.inspect-close').tap();
+    await expect(page.getByTestId('inspect-sheet')).toBeHidden();
   }
 
   // 3. a spell, by tap → Cast (auto-mana pays)

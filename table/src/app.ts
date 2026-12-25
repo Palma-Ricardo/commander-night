@@ -1,7 +1,6 @@
-// Composition root for the table client — the same @night/core stack the classic
-// client builds (design §11): one set of stores, socket manager, actions, image
-// resolver. The only differences are the renderer (Pixi, not React DOM) and that
-// the harness scene() reads the live table's actors.
+// Composition root for the table client: the @night/core stack (design §11) — one set
+// of stores, socket manager, actions, image resolver — plus the Pixi renderer and a
+// harness scene() that reads the live table's actors.
 
 import { recorder } from '@night/core/dev/recorder';
 import { parseScenarioQuery } from '@night/core/deeplink';
@@ -68,8 +67,7 @@ export function seedDemo(): void {
 }
 
 export function bootApp(): void {
-  // T3: the client is interactive — dial the bridge and start at Home, exactly
-  // like the classic client. `?demo` still seeds the offline demo table (visual
+  // T3: the client is interactive — dial the bridge and start at Home. `?demo` still seeds the offline demo table (visual
   // dev + the headless boot smoke); a live keyframe overwrites it, and if no
   // bridge answers the demo simply stays on screen.
   if (typeof location !== 'undefined' && location.search.includes('demo')) {
@@ -90,7 +88,7 @@ export function bootApp(): void {
   appManager.connect();
 }
 
-// Semantic harness (§12), identical contract to the classic client. scene()
+// Semantic harness (§12). scene()
 // reads the live Pixi actors; before the first frame it falls back to the
 // state-derived scene so the handle is never empty.
 if (HARNESS && typeof window !== 'undefined') {

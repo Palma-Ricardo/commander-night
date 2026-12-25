@@ -8,11 +8,11 @@ downstream, plus a TypeScript web client on top. A TS rules engine was evaluated
 **Read before changing anything:**
 
 - `docs/bridge/design.md` — bridge implementation spec (threading, translation, FSM, milestones)
-- `docs/client/design.md` — TS web client spec (stores, prompt UX, Scryfall, milestones C0–C5)
+- `docs/client/design.md` — historical spec of the removed classic React client; its stores,
+  prompt UX and Scryfall sections still explain `@night/core`
 - `docs/protocol/v1.md` — browser ⇄ bridge wire contract (**normative** for message shapes)
 - `docs/plans/2026-07-21-table-client-design.md` — **the table client** (Pixi), bridge M6 +
-  milestones T0–T6. This is the current work; `docs/client/design.md` is the classic client it
-  replaces
+  milestones T0–T6. This is the current work
 - `docs/plans/2026-07-15-xmage-bridge-spike.md` — XMage session API map, spike findings
 - `docs/plans/2026-12-12-scenario-harness.md` — the scenario harness (deterministic board states
   via XMage's test-mode cheat). To use it, follow the `scenario` skill
@@ -23,9 +23,8 @@ downstream, plus a TypeScript web client on top. A TS rules engine was evaluated
 - `bridge/` — Maven project `night-bridge` (the daemon). Spike/capture tool under
   `bridge/src/spike/java`, activated by `-Pspike`.
 - npm workspaces (root `package.json`): `packages/core` (`@night/core` — protocol, net, stores,
-  state, images, the semantic test harness; shared by both clients), `client/` (the classic React
-  client, deployed at `/classic`), `table/` (the Pixi table client, deployed at `/`), `e2e/`
-  (`@night/e2e` — the live Playwright tier, one spec set for either client).
+  state, images, the semantic test harness), `table/` (the Pixi table client, deployed at `/`),
+  `e2e/` (`@night/e2e` — the live Playwright tier).
 - `vendor/` (gitignored) — `xmage-dist/` runnable server + client jars; `mage/` shallow source
   clone for reading XMage internals; `tools/`.
 - `docs/deploy/` — genericized, publishable deployment templates (systemd units, Caddyfile, prod
@@ -57,12 +56,11 @@ cd bridge && mvn -Prun compile exec:exec       # the bridge daemon (repo-root cw
 cd bridge && mvn -Pharness compile exec:exec   # interactive terminal client (human seat)
 cd bridge && mvn -Pspike compile exec:exec     # the spike/fixture-capture tool (repo-root cwd)
 
-npm test                          # every JS workspace's unit tier (core · client · table)
-cd table && npm run dev           # the table client on :5273  (classic: cd client, :5173)
+npm test                          # every JS workspace's unit tier (core · table)
+cd table && npm run dev           # the table client on :5273
 
-# Live browser tier (`e2e/`, one spec set for either client — needs XMage + bridge + that
-# client's dev server up). NIGHT_BASE_URL overrides the port, e.g. a deployed host:
-npm run e2e:table                 # the table client   ·  e2e:classic for the classic one
+# Live browser tier (`e2e/` — needs XMage + bridge + the table dev server up). NIGHT_BASE_URL overrides the port, e.g. a deployed host:
+npm run e2e:table
 npm run e2e:table:preview         # ...against the built bundle (needs `npm run preview:harness`)
 npx playwright test -c e2e/playwright.config.ts two-browser   # one spec (12 s smoke)
 
@@ -101,10 +99,10 @@ npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers 
 - Modern Java (release 25): records + sealed interfaces for protocol types, virtual threads.
 - One owning executor per piece of mutable state (design §4) — no shared-state shortcuts.
 - Wire-protocol changes happen in `docs/protocol/v1.md` first, then code follows.
-- **Both client packages need `resolve.dedupe: ['react', 'react-dom']`** in their vite config. The
+- **The client package needs `resolve.dedupe: ['react', 'react-dom']`** in its vite config. The
   root `overrides` pin keeps react inside each package while zustand hoists to the repo root, so
   bundling the root's zustand leaves its `import 'react'` unresolvable — and rolldown does *not*
   fail the build over it: it emits a top-level `throw Error("Could not resolve \"react\"…")` and
-  drops everything after it. The classic client shipped that for two days (a bundle with no UI, and
+  drops everything after it. The since-removed classic client shipped that for two days (a bundle with no UI, and
   `npm run build` exit 0). After any build, sanity-check the output by grepping it for one of its own
-  class names (`grep -c prompt-dock dist/assets/index-*.js`) — size alone won't tell you.
+  class names (`grep -c carousel dist/assets/index-*.js`) — size alone won't tell you.

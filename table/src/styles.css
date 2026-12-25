@@ -1,9 +1,8 @@
 /* Table client chrome (design §10/§11): a full-viewport Pixi canvas with the
    React DOM chrome floating over it. The theme vars + the shared component
    styles (card, mana, text-frame, modal, hover, dock, log, home/lobby, toasts)
-   are the classic client's — the modals and hover preview reuse CardView/
-   ManaSymbols verbatim, so their CSS is shared. Only the *layout* differs: no DOM
-   board, an overlay instead of a grid. */
+   are used by the modals and hover preview through CardView/ManaSymbols. The
+   layout has no DOM board: an overlay over the canvas. */
 
 :root {
   color-scheme: dark;
