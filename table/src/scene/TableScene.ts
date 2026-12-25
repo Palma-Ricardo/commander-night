@@ -2216,11 +2216,11 @@ export class TableScene implements DirectorSink {
    *  quads each frame, so they keystone) plus text labels (billboarded upright).
    *  Cheap — no render textures. */
   private drawFurniture(state: GameState): void {
-    this.repaint = true;
     for (const c of this.furnitureText.removeChildren()) c.destroy();
     this.shapeSpecs = [];
     this.textItems = [];
     this.rememberCommanders(state);
+    this.repaint = true;
     for (const seat of seatLayouts(state)) {
       this.drawPiles(seat);
       this.drawNameplate(seat, state);
