@@ -292,7 +292,6 @@ cd bridge && mvn -Plive test -Dtest=PublicEndpointGameTest \
 
 It plays a full auto-answered game through the deployed stack and asserts the
 protocol invariants; add `-Dnight.printGameLog=true` to echo the game log.
-Restart xmage-server afterwards (AI threads of finished games leak, see below).
 On small hosts the CPU-starved AIs win fast — the test seats the aggressive
 Zurgo sample deck so combat still fires inside a short game.
 
@@ -302,11 +301,6 @@ Zurgo sample deck so combat still fires inside a short game.
   `journalctl -u xmage-server -f`. XMage also writes
   `/opt/commander-night/xmage-dist/xmage/mage-server/mageserver.log`
   (grep `"AI player thinks too long"` when AI seats stall).
-- **Restart the XMage server between game nights.** 1.4.60 cannot cancel AI
-  simulation threads of dead games; they accumulate, burn cores, and skew
-  timing. `systemctl restart xmage-server night-bridge` after everyone's
-  done — never during a game: either process dying loses running games
-  (protocol §14).
 - **Callback tap** (`callbackTap: true` in bridge.yaml): per-seat capture
   under `/var/lib/commander-night/logs/tap/` — the golden-fixture source and
   the debugging tool of first resort. Off by default in production; a full
