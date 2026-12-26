@@ -23,10 +23,10 @@ jobs:
     env:
       # XMage isn't on Maven Central. The unit tier only needs the two compile
       # jars, published unmodified from the dist as a release on this repo.
-      # On an XMage upgrade: publish a new xmage-jars-<version> release and
-      # update these checksums (the version itself is read from bridge/pom.xml).
-      MAGE_SHA256: 3dea36cc2893408115dc72142b70748971c313b711126d99c371d909be7527c9
-      MAGE_COMMON_SHA256: 5697e308857e866a73b855df2a2a9ddf07a6182f234f90007ac5fa619a7b0b28
+      # On an XMage upgrade: publish a new xmage-jars-<version>v<build> release, then
+      # update the tag below and these checksums (the version itself is read from bridge/pom.xml).
+      MAGE_SHA256: ac6cc8b6ff75a1d67b2371396a7ab142787742c3f3e0456af165cd6bcae8a3fe
+      MAGE_COMMON_SHA256: 8e581de84ccec48c69ce63e3a4dc653b4152e0aa83a2d82f75f91256dacc4772
     steps:
       - uses: actions/checkout@v7
 
@@ -43,7 +43,7 @@ jobs:
         run: |
           v=$(sed -n 's:.*<xmage.version>\(.*\)</xmage.version>.*:\1:p' bridge/pom.xml)
           mkdir -p "$RUNNER_TEMP/xmage" && cd "$RUNNER_TEMP/xmage"
-          gh release download "xmage-jars-$v" --repo "$GITHUB_REPOSITORY" \
+          gh release download "xmage-jars-${v}v2" --repo "$GITHUB_REPOSITORY" \
             --pattern "mage-$v.jar" --pattern "mage-common-$v.jar"
           printf '%s  %s\n' "$MAGE_SHA256" "mage-$v.jar" \
                             "$MAGE_COMMON_SHA256" "mage-common-$v.jar" | sha256sum -c
