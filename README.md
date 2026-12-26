@@ -16,7 +16,7 @@ Browser (TS client)  ──JSON/WebSocket (protocol v1)──►  JVM bridge  �
 ```
 
 - **XMage server** — the authoritative Magic rules engine. Self-hosted and **pinned to version
-  1.4.63**; the bridge compiles against the dist's own jars because the server rejects any non-exact
+  1.4.63 V2**; the bridge compiles against the dist's own jars because the server rejects any non-exact
   version handshake. XMage jars are vendored locally (gitignored), not pulled from Central.
 - **The bridge** (`bridge/`) — a Maven daemon (`night-bridge`) written in modern Java (records,
   sealed interfaces, virtual threads). It speaks XMage's serialized protocol upstream and our own
@@ -47,7 +47,7 @@ The design is spec-first. Start with these:
 
 ## Getting started
 
-You need **JDK 26**, **Node.js** (with npm workspaces), and a local copy of the pinned **XMage 1.4.63**
+You need **JDK 26**, **Node.js** (with npm workspaces), and a local copy of the pinned **XMage 1.4.63 V2**
 distribution under `vendor/`.
 
 ### One-time setup

@@ -20,9 +20,9 @@ runs:
         GH_TOKEN: ${{ github.token }}
         # On an XMage upgrade, update these with the new official zip (and xmage.version
         # in bridge/pom.xml).
-        XMAGE_TAG: xmage_1.4.63V1
-        XMAGE_ZIP: mage-full_1.4.63-dev_2026-10-31_09-42.zip
-        XMAGE_ZIP_SHA256: f48e69a2583720800ab6a447458ede73bded5cb21905b0d9658a6052ab43908a
+        XMAGE_TAG: xmage_1.4.63V2
+        XMAGE_ZIP: mage-full_1.4.63-dev_2026-11-17_18-06.zip
+        XMAGE_ZIP_SHA256: b6f5d182aafd40e531e05647a15245456ff9e7e3d5ef684cd946af397150f191
       run: |
         cd "$RUNNER_TEMP"
         gh release download "$XMAGE_TAG" --repo magefree/mage --pattern "$XMAGE_ZIP"
