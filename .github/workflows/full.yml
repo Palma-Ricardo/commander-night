@@ -71,12 +71,12 @@ jobs:
           mvn -B -Plive test
 
       # The live tests skip themselves (assumeTrue) when no server answers on :17171, so
-      # a broken setup would otherwise pass green. Only these three skip by design: they
-      # need tap captures from a dev machine or a deployed endpoint.
+      # a broken setup would otherwise pass green. Only this one skips by design: it
+      # needs a deployed endpoint.
       - name: No unexpected skips
         working-directory: bridge/target/surefire-reports
         run: |
-          expected='PublicEndpointGameTest|PayManaAnchorReplayTest|EventCoverageReplayTest'
+          expected='PublicEndpointGameTest'
           skipped=$(grep -l '<skipped' TEST-*.xml | sed 's/^TEST-night\.bridge\.//; s/\.xml$//' \
                       | grep -vE "\.($expected)$" || true)
           if [ -n "$skipped" ]; then
