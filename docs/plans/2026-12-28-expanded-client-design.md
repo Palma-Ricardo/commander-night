@@ -280,26 +280,34 @@ seat color. A placard holds **life and what kills you**: the life total as the b
 commander damage, poison and incoming unblocked damage as chips. The nameplate keeps the player's
 name, commander name and other counters, and gets narrower. A player can be targeted by clicking
 either the placard or the nameplate; both show the target ring and the incoming-damage warning.
-Life and damage numbers and arrows aimed at a player land on the placard.
+Life and damage numbers and arrows aimed at a player land on the placard. Placards are drawn above
+the battlefield cards, so nothing on the felt hides a life total. A press on a placard goes to the
+card beneath it unless that player can be picked (a target prompt, or an attack being declared).
 
 **Commander damage** chips are filled with the color of the seat whose commander dealt it (its
 owner: the chip must not change color when a commander is stolen) **(call)**. A seat with one
 commander shows only the amount; with two, each chip also carries the start of the name. When the
-owner cannot be worked out the chip keeps today's dark red.
+owner cannot be worked out the chip keeps today's dark red; that includes a double-faced commander
+whose battlefield id differs from its command-zone id. One exception to the color rule: the game
+state carries no owner, so a commander that is stolen and first seen after a reload shows its
+controller's color until it is seen in a command zone. When a placard is crowded, names are shed
+first, then the smallest commander damage amounts fold into `+N`; incoming damage and poison never
+fold.
 
 **Hover:** resting the pointer on a card for a short delay (about 350 ms) opens the preview, with a
 details panel beside it: types, power/toughness and damage, loyalty, counters, status (tapped,
 summoning sick, token, copy, face-down, transformed, commander) and what it is attached to or
 carries. Alt still opens it at once. The wheel keeps scrolling and Alt+wheel keeps zooming, so the
-delay is all that separates hover from scroll. Phased-out status and a breakdown of what changed
-power/toughness are left out: the bridge does not send them.
+delay is all that separates hover from scroll. A click on a card spends its rest until the pointer
+leaves it, so a card just clicked does not open its preview; right-click only inspects. Phased-out
+status and a breakdown of what changed power/toughness are left out: the bridge does not send them.
 
 **Stack hide:** today's screen-space stack pile (right edge) gets a tab that hides and shows it,
 plus a Settings toggle; the choice is remembered. Hidden, the pile collapses to the tab with the
 item count and the camera takes its room back. It reopens by itself while a prompt asks you to pick
-something on the stack. There is no world-space stack yet; that arrives with E4, and the screen
-pile then becomes its mirror **(call)**. Which player controls each stack item is not shown: the
-game state does not carry it for spells.
+something on the stack: a target choice only, not priority or mana payment. There is no world-space
+stack yet; that arrives with E4, and the screen pile then becomes its mirror **(call)**. Which
+player controls each stack item is not shown: the game state does not carry it for spells.
 
 ### 6.4 E4 — 3D
 

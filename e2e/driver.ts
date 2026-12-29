@@ -509,6 +509,26 @@ export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: 
     return { x: at.x + box.left, y: at.y + box.top };
   }, playerId);
 
+/** Resolves once the scene's own clock, the ticker that counts a hover rest, has run
+ *  for twice the rest that opens a preview: one still shut then is not coming. Like
+ *  cardUnder it reads the live scene, so it needs the dev server. */
+export const outlastHoverRest = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
+      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+    const { ticker } = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene().app;
+    const { HOVER_DWELL_MS } = await import(/* @vite-ignore */ loaded('/src/tuning.ts'));
+    await new Promise<void>(resolve => {
+      let ms = 0;
+      const count = (t: { deltaMS: number }): void => {
+        if ((ms += t.deltaMS) <= 2 * HOVER_DWELL_MS) return;
+        ticker.remove(count);
+        resolve();
+      };
+      ticker.add(count);
+    });
+  });
+
 /** Drag a card by its center, `by` CSS px from where it lies, with the real mouse.
  *  `drop: false` leaves the button down. Each step gets a frame of its own, because
  *  the table reads the pointer once per frame. Fails if the press would not reach the

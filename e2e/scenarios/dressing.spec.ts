@@ -11,7 +11,7 @@ import type { SceneActor } from '@night/core/harness';
 import {
   answer, card, cards, castFromHand, click, expectCards, openScenario, passUntil, seat, waitForPrompt,
 } from '../scenario';
-import { boardAtRest, cardUnder, placardPoint, snapshot, waitForBoard } from '../driver';
+import { boardAtRest, cardUnder, outlastHoverRest, placardPoint, snapshot, waitForBoard } from '../driver';
 
 const STEP_MS = 20_000;
 const MINE = { zone: 'battlefield', seat: 'Hero' } as const;
@@ -117,6 +117,7 @@ test('a rest on a card opens its details, leaving closes them, and Alt needs no 
   // ── Alt ────────────────────────────────────────────────────────────────────
   // The press spends this card's rest, so from here on only Alt can open its preview.
   await page.mouse.click(onGiant.x, onGiant.y);
+  await outlastHoverRest(page);
   await expect(preview(page)).toHaveCount(0);
   await page.keyboard.down('Alt');
   await expect(preview(page)).toContainText('Hill Giant');
