@@ -535,7 +535,9 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
       if (stores.prompt.getState().autoPay !== undefined) {
         stores.prompt.setState({ autoPay: undefined });          // §6: re-renders manual immediately
       }
-    } else if (!stores.prompt.getState().inflight) {             // an answered ask gets no second one
+    } else if (stores.prompt.getState().inflight) {              // an answered ask gets no second one
+      if (chain?.stood === true) chain = undefined;              // ...but the next one gets a fresh chance
+    } else {
       chain = undefined;                                         // fresh chance — the player asked
       solve();
     }

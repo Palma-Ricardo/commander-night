@@ -418,6 +418,18 @@ describe('wireAutoManaSolver', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('toggling off and on while a click is inflight revives a stood-down chain at the next ask', () => {
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{U}{G}', ['forest'], 2), ctx);           // cannot cover {U}: stands down
+    expect(stores.prompt.getState().autoPay).toBe('stood-down');
+    stores.prompt.setState({ inflight: true });             // the player pays some of it
+    stores.game.setState({ autoMana: false });
+    stores.game.setState({ autoMana: true });
+    expect(sent).toEqual([]);
+    route(ask(71, '{G}', ['forest'], 3), ctx);
+    expect(sent).toEqual([{ kind: 'tap', promptId: 71, what: 'forest' }]);
+  });
+
   it('a non-payMana prompt ends the chain; the next payMana chain starts fresh', () => {
     route(keyframe(1, [forest]), ctx);
     route(ask(70, '{U}', ['forest'], 2), ctx);              // stands down
