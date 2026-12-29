@@ -19,11 +19,11 @@
 // press sequences (chrome/modifier-keys.ts). While Full Control is held (Shift+Ctrl
 // down) all the keys above still work, unshifted.
 //
-// Esc precedence: an open browse fan (the thing visually on top) → an armed Pass
-// Until Response → a declinable pending prompt (declining is the more
-// consequential intent, and the game shortcut already fences it on promptId) →
-// the camera pin. Digits, backtick and arrows are never game shortcuts, so they
-// can't steal a prompt.
+// Esc precedence: a card being moved → an open browse fan (the thing visually on
+// top) → an armed Pass Until Response → a declinable pending prompt (declining is
+// the more consequential intent, and the game shortcut already fences it on
+// promptId) → the camera pin. Digits, backtick and arrows are never game
+// shortcuts, so they can't steal a prompt.
 
 import { useEffect } from 'react';
 import { appActions, appStores } from '../app';
@@ -131,9 +131,10 @@ export function createKeyHandlers() {
       return;
     }
 
-    // Esc closes an open browse fan before anything else — it is the surface
-    // visually on top. (Prompt mode has no close; the ask owns it.)
+    // Esc drops a card being moved back where it was, else closes an open browse
+    // fan — the surface visually on top. (Prompt mode has no close; the ask owns it.)
     if (e.key === 'Escape') {
+      if (scene?.cancelCardMove() === true) { e.preventDefault(); return; }
       const ui = carouselStore.getState();
       const content = carouselContent(appStores.prompt.getState(), game.state, ui.browse, ui.filter);
       if (content?.mode === 'browse') { e.preventDefault(); closeBrowse(); return; }

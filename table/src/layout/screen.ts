@@ -8,7 +8,8 @@
 // motion no longer crosses the world↔screen seam (T4 cast animation). Pure and
 // headless — no renderer, no camera, no time.
 
-import type { GameState, StackItem } from '@night/core';
+import type { GameState, Id, StackItem } from '@night/core';
+import { orderHand } from '@night/core/state/hand-order';
 import { chosenX, substituteX } from '../text';
 import type { ActorPlacement, PlacedActor, Point, Size } from './types';
 
@@ -60,12 +61,14 @@ export function handBandHeight(viewport: Size): number {
  *  is the width the open log sidebar steals from the right (§8): the hand centres
  *  in the felt *left* of it and the stack pins to that inset right edge, so nothing
  *  ever tucks under the panel. 0 ⇒ the whole viewport. `handOffset` is the hand
- *  fan's horizontal scroll in px (clamped here; ignored once the hand fits). */
+ *  fan's horizontal scroll in px (clamped here; ignored once the hand fits), and
+ *  `handOrder` the order you keep your hand in. */
 export function layoutScreen(
   state: GameState, viewport: Size, rightInset = 0, spreadStack = false, handOffset = 0,
+  handOrder: readonly Id[] = [],
 ): PlacedActor[] {
   const out: PlacedActor[] = [];
-  layoutHand(state, viewport, rightInset, handOffset, out);
+  layoutHand(state, viewport, rightInset, handOffset, handOrder, out);
   if (spreadStack) layoutStackSpread(state, viewport, rightInset, out);
   else layoutStack(state, viewport, rightInset, out);
   return out;
@@ -141,6 +144,24 @@ export function handFanAlphaAt(fan: HandFan, x: number): number {
   return a < 0 ? 0 : a > 1 ? 1 : a;
 }
 
+/** Center x of the hand's slot `i`. A hand that fits is centered and never scrolls; a
+ *  longer one is pinned to the run's left and slid by the clamped offset, so the first
+ *  card sits where the eye already is. */
+export function handSlotX(fan: HandFan, count: number, i: number): number {
+  const first = fan.maxOffset === 0
+    ? fan.run.left + (fan.run.width - fan.step * (count - 1)) / 2
+    : fan.run.left + fan.cardW / 2 - fan.offset;
+  return first + i * fan.step;
+}
+
+/** The slot, of those in the reading window, whose center is nearest screen-x `x`. */
+export function handSlotAt(fan: HandFan, count: number, x: number): number {
+  const half = fan.cardW / 2;
+  const inRun = Math.min(Math.max(x, fan.run.left + half), fan.run.left + fan.run.width - half);
+  const slot = Math.round((inRun - handSlotX(fan, count, 0)) / fan.step);
+  return Math.min(Math.max(slot, 0), count - 1);
+}
+
 /** Your hand, fanned and centred along the bottom edge. Once it outgrows the run
  *  window it *scrolls* rather than cramming or paging (Issues.txt #8, modelled on
  *  the carousel strip): every card keeps a placement along one line — none is
@@ -153,9 +174,10 @@ export function handFanAlphaAt(fan: HandFan, x: number): number {
  *  overflows, so a long hand never rotates its edge cards absurdly; the actual
  *  span when it fits, so a small hand still fans fully. */
 function layoutHand(
-  state: GameState, viewport: Size, rightInset: number, handOffset: number, out: PlacedActor[],
+  state: GameState, viewport: Size, rightInset: number, handOffset: number, handOrder: readonly Id[],
+  out: PlacedActor[],
 ): void {
-  const hand = state.me.hand;
+  const hand = orderHand(state.me.hand, handOrder);
   const n = hand.length;
   if (n === 0) return;
 
@@ -164,17 +186,12 @@ function layoutHand(
   const scale = (band * 0.9) / CARD_TEX.h;
   const availW = 2 * fan.run.left + fan.run.width;   // the felt width left of the gutter
   const spanW = fan.step * (n - 1) + fan.cardW;
-  // Fits ⇒ centre it and never scroll; longer ⇒ pin to the run's left and slide by
-  // the clamped offset, so the first card sits where the eye already is.
-  const x0 = fan.maxOffset === 0
-    ? (availW - spanW) / 2 + fan.cardW / 2
-    : fan.run.left + fan.cardW / 2 - fan.offset;
   const centreX = availW / 2;
   const halfExtent = Math.max(1, Math.min(spanW, fan.run.width) / 2);
   const baseY = viewport.h - band / 2;
 
   hand.forEach((card, i) => {
-    const x = x0 + i * fan.step;
+    const x = handSlotX(fan, n, i);
     const t = Math.max(-1, Math.min(1, (x - centreX) / halfExtent));   // -1 … 1 across the fan
     const placement: ActorPlacement = {
       x,

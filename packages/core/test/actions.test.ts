@@ -430,3 +430,61 @@ describe('scenario harness (protocol §5 scenario lobbies)', () => {
     expect(stores.scenario.getState().name).toBeUndefined();
   });
 });
+
+describe('card spots (protocol §10.2)', () => {
+  beforeEach(() => {
+    stores.game.setState({ state: { gameId: 'g1' } as never });
+  });
+
+  it('moveCard sends table.move with `final` as given; the store waits for the echo', async () => {
+    await actions.moveCard('sig-1', 0.25, 0.5, false);
+    await actions.moveCard('sig-1', 0.5, 0.75, true);
+    expect(sent).toMatchObject([
+      { t: 'table.move', gameId: 'g1', card: 'sig-1', u: 0.25, v: 0.5, final: false },
+      { t: 'table.move', gameId: 'g1', card: 'sig-1', u: 0.5, v: 0.75, final: true },
+    ]);
+    expect(stores.spots.getState()).toEqual({ spots: {} });
+  });
+
+  it('tidy sends table.tidy and leaves the store to the echo', async () => {
+    await actions.tidy();
+    expect(sent).toMatchObject([{ t: 'table.tidy', gameId: 'g1' }]);
+    expect(stores.spots.getState()).toEqual({ spots: {} });
+  });
+
+  it('surfaces a rejected move', async () => {
+    scripted = cmd => ({ t: 'error', re: cmd.id, code: 'BAD_MESSAGE', message: 'not your card' });
+    await expect(actions.moveCard('sig-1', 0, 0, true)).rejects.toThrow('not your card');
+  });
+
+  it('no-ops outside a game', async () => {
+    stores.game.setState({ state: undefined });
+    await actions.moveCard('sig-1', 0, 0, true);
+    await actions.tidy();
+    expect(sent).toEqual([]);
+  });
+
+  it('leaving the game clears the spots, the game id and lastPlaced', () => {
+    stores.spots.setState({
+      spots: { 'sig-1': { seat: 'p1', u: 0, v: 0 } }, gameId: 'g1',
+      lastPlaced: { n: 1, cards: ['sig-1'], live: false },
+    });
+    actions.leaveGame();
+    expect(stores.spots.getState()).toEqual({ spots: {}, gameId: undefined, lastPlaced: undefined });
+  });
+});
+
+describe('hand order', () => {
+  it('is kept here and never sent', () => {
+    stores.game.setState({ state: { gameId: 'g1' } as never });
+    actions.reorderHand(['b', 'a']);
+    expect(stores.handOrder.getState()).toEqual({ order: ['b', 'a'] });
+    expect(sent).toEqual([]);
+  });
+
+  it('is forgotten on leaving the game', () => {
+    actions.reorderHand(['b', 'a']);
+    actions.leaveGame();
+    expect(stores.handOrder.getState()).toEqual({ order: [] });
+  });
+});

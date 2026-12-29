@@ -12,6 +12,7 @@ import night.bridge.proto.GamePrompt;
 import night.bridge.proto.ScenarioReady;
 import night.bridge.proto.ServerMsg;
 import night.bridge.proto.StateKeyframe;
+import night.bridge.proto.TableLayoutMsg;
 import night.bridge.scenario.Scenario;
 import night.bridge.scenario.ScenarioDirector;
 import night.bridge.scenario.ScenarioLoader;
@@ -154,13 +155,14 @@ class ScenarioDirectorReplayTest {
 
             // the board lands and XMage re-fires priority: hand the seat over
             feed(pump, tap.subList(GROUP_CHOICE + 1, REFIRED_PRIORITY + 1));
-            await(() -> browser.size() >= 3, "the hand-over: " + browser);
+            await(() -> browser.size() >= 4, "the hand-over: " + browser);
             Thread.sleep(500);
             ScenarioReady ready = assertInstanceOf(ScenarioReady.class, browser.get(0));
             assertEquals("spike", ready.name());
             assertNull(ready.problems(), "every requested card is on the board");
             assertInstanceOf(StateKeyframe.class, browser.get(1));
-            GamePrompt prompt = assertInstanceOf(GamePrompt.class, browser.get(2));
+            assertInstanceOf(TableLayoutMsg.class, browser.get(2));
+            GamePrompt prompt = assertInstanceOf(GamePrompt.class, browser.get(3));
             assertEquals(GamePrompt.Kind.PRIORITY, prompt.kind());
             assertTrue(director.isReady());
             for (ServerMsg msg : browser) {

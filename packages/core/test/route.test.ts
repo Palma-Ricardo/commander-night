@@ -314,6 +314,56 @@ describe('route', () => {
     expect(count).toBe(20);
   });
 
+  it('keyframe then table.layout (the wire order) replaces the spots and records the game (§10.2)', () => {
+    stores.spots.setState({ spots: { gone: { seat: 'p1', u: 0, v: 0 } }, gameId: 'g-old' });
+    route(keyframe, ctx);
+    route(sample('table.layout.json'), ctx);
+    expect(stores.spots.getState()).toEqual({
+      gameId: 'g1',
+      spots: { 'sig-1': { seat: 'p1', u: 0.25, v: 0.5 }, 'land-1': { seat: 'p2', u: 0.75, v: 0.9 } },
+    });
+  });
+
+  it('table.layout and table.placed for another game are ignored', () => {
+    route(keyframe, ctx);
+    const spots = [{ card: 'sig-1', seat: 'p1', u: 0.5, v: 0.5 }];
+    route({ t: 'table.layout', gameId: 'g-old', spots }, ctx);
+    route({ t: 'table.placed', gameId: 'g-old', spots }, ctx);
+    expect(stores.spots.getState()).toEqual({ spots: {} });
+  });
+
+  it('table.placed before the first game.state is dropped', () => {
+    route(sample('table.placed.json'), ctx);
+    expect(stores.spots.getState()).toEqual({ spots: {} });
+  });
+
+  it('table.placed merges into the layout and bumps lastPlaced.n', () => {
+    route(keyframe, ctx);
+    route(sample('table.layout.json'), ctx);
+    route(sample('table.placed.json'), ctx);
+    expect(stores.spots.getState().lastPlaced).toEqual({ n: 1, cards: ['sig-1'], by: 'p1', live: true });
+
+    // the bridge's own default spots: no `by`, no `live`
+    route({
+      t: 'table.placed', gameId: 'g1',
+      spots: [{ card: 'land-1', seat: 'p2', u: 0.1, v: 0.2 }, { card: 'new-1', seat: 'p1', u: 0.3, v: 0.4 }],
+    }, ctx);
+    expect(stores.spots.getState().spots).toEqual({
+      'sig-1': { seat: 'p1', u: 0.25, v: 0.5 },
+      'land-1': { seat: 'p2', u: 0.1, v: 0.2 },
+      'new-1': { seat: 'p1', u: 0.3, v: 0.4 },
+    });
+    expect(stores.spots.getState().lastPlaced).toStrictEqual({ n: 2, cards: ['land-1', 'new-1'], live: false });
+  });
+
+  it('table.layout leaves lastPlaced alone', () => {
+    route(keyframe, ctx);
+    route(sample('table.placed.json'), ctx);
+    const { lastPlaced } = stores.spots.getState();
+    route(sample('table.layout.json'), ctx);
+    expect(stores.spots.getState().lastPlaced).toBe(lastPlaced);
+  });
+
   it('status lines raise the board banner; the next status line replaces it, a keyframe clears it (§11)', () => {
     route(keyframe, ctx);
     const status = (seq: number, text: string) => ({

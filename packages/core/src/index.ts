@@ -17,6 +17,7 @@ export type {
   SocketStatus,
   GameStoreState,
   SyncCounters,
+  HandOrderState,
   LobbyStoreState,
   LogStoreState,
   Notice,
@@ -27,9 +28,14 @@ export type {
   ResumeAnchor,
   SessionState,
   SettingsState,
+  LastPlaced,
+  Spot,
+  SpotsState,
 } from './stores';
 export { freshGame } from './stores/game';
 export { createPingsStore } from './stores/pings';
+export { createSpotsStore } from './stores/spots';
+export { createHandOrderStore } from './stores/hand-order';
 export { freshControls, isFullControl } from './stores/controls';
 export { DEFAULT_SETTINGS } from './stores/settings';
 export { browserKV, memoryKV, KEYS } from './stores/storage';
@@ -42,6 +48,9 @@ export { createActions } from './net/actions';
 
 // State application (keyframe / patch)
 export { applyKeyframe, applyStatePatch } from './state/apply';
+
+// Your hand's own order
+export { moveInOrder, orderHand } from './state/hand-order';
 
 // Seat colors (§6.3)
 export { SEAT_COLORS, seatColor } from './state/seat-colors';

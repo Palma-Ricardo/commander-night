@@ -20,7 +20,7 @@
 // `highlights()` — the canvas rings.
 
 import { expect, type Page } from '@playwright/test';
-import type { NightPromptView, NightSnapshot } from '@night/core/harness';
+import type { NightHarness, NightPromptView, NightSnapshot } from '@night/core/harness';
 import type { AnswerValue, Id } from '@night/core/protocol/protocol';
 
 const TICK_MS = 200;
@@ -169,7 +169,7 @@ export interface DriveOpts {
    *  *events* ("once the reload is done and a few prompts have gone by")
    *  rather than wall-clock — AI-pace games have finished in as little as
    *  3 minutes, which no fixed deadline survives. */
-  stopWhen?: (snap: NightSnapshot, progress: DriveProgress) => boolean;
+  stopWhen?: (snap: NightSnapshot, progress: DriveProgress) => boolean | Promise<boolean>;
 }
 
 export interface DriveProgress {
@@ -214,7 +214,7 @@ export async function driveGame(page: Page, opts: DriveOpts): Promise<DriveResul
     snap = await snapshotOrWait(page, opts.label);
     if (snap.over) return { over: true, stopped: false, combatDeclarations, reloaded, answered, final: snap };
     const progress: DriveProgress = { reloaded, answered, elapsedMs: Date.now() - startedAt };
-    if (opts.stopWhen?.(snap, progress) === true) {
+    if (await opts.stopWhen?.(snap, progress) === true) {
       return { over: false, stopped: true, combatDeclarations, reloaded, answered, final: snap };
     }
 
@@ -450,3 +450,93 @@ export async function driveGame(page: Page, opts: DriveOpts): Promise<DriveResul
 
   return { over: false, stopped: false, combatDeclarations, reloaded, answered, final: snap };
 }
+
+// ── the mouse on the board ───────────────────────────────────────────────────
+
+/** Resolves once no card and no camera is moving. */
+export async function boardAtRest(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(async () => {
+    const read = () => {
+      const { actors, camera } = window.__night!.scene();
+      return JSON.stringify([camera, actors.map(a => [a.key, a.x, a.y, a.screen])]);
+    };
+    const before = read();
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    return !window.__night!.scene().animating && read() === before;
+  }), { timeout: 20_000, message: 'the board comes to rest' }).toBe(true);
+}
+
+/** The card a press at this point (CSS px) would go to, by Pixi's own hit test: its
+ *  object id, or the actor key of a card with none (an opponent's hand). Null for bare
+ *  felt. It reads the live scene through the dev server's module, so it needs one. */
+export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id | null> =>
+  page.evaluate(async ({ x, y }) => {
+    interface View { parent: View | null }
+    interface Scene {
+      actors: Map<string, { key: string; objectId?: string; view: View }>;
+      app: {
+        canvas: HTMLCanvasElement;
+        renderer: { lastObjectRendered: View; events: { rootBoundary: { rootTarget: View; hitTest(x: number, y: number): View | null } } };
+      };
+    }
+    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
+    // path would then be a second copy of the module, with no scene in it.
+    const module = performance.getEntriesByType('resource').map(e => e.name)
+      .find(url => new URL(url).pathname === '/src/scene/TableScene.ts')!;
+    const scene = (await import(/* @vite-ignore */ module)).getActiveScene() as Scene;
+    const { lastObjectRendered, events: { rootBoundary } } = scene.app.renderer;
+    rootBoundary.rootTarget = lastObjectRendered;   // unset until the first real event
+    const box = scene.app.canvas.getBoundingClientRect();
+    const actors = [...scene.actors.values()];
+    for (let v = rootBoundary.hitTest(x - box.left, y - box.top); v !== null; v = v.parent) {
+      const actor = actors.find(a => a.view === v);
+      if (actor !== undefined) return actor.objectId ?? actor.key;
+    }
+    return null;
+  }, at);
+
+/** Drag a card by its center, `by` CSS px from where it lies, with the real mouse.
+ *  `drop: false` leaves the button down. Each step gets a frame of its own, because
+ *  the table reads the pointer once per frame. Fails if the press would not reach the
+ *  card, so a drag that does nothing was refused, not missed. */
+export async function dragActor(
+  page: Page, objectId: Id, by: { x: number; y: number }, { drop = true, steps = 12 } = {},
+): Promise<void> {
+  await boardAtRest(page);
+  const from = await page.evaluate(id => {
+    const r = window.__night!.scene().actors.find(a => a.objectId === id)!.screen!;
+    const at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    return { ...at, over: document.elementFromPoint(at.x, at.y)?.tagName };
+  }, objectId);
+  expect(from.over, 'the card to drag is on screen, under no panel').toBe('CANVAS');
+  const frame = () => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await page.mouse.move(from.x, from.y);
+  await frame();
+  expect(await cardUnder(page, from), 'the press reaches the card to drag').toBe(objectId);
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(from.x + by.x * i / steps, from.y + by.y * i / steps);
+    await frame();
+  }
+  if (drop) await page.mouse.up();
+}
+
+export interface SentMove { card: Id; u: number; v: number; final: boolean }
+
+/** What this page sends from now on (live arrays): every frame, and each `table.move`
+ *  parsed. Call before goto. */
+export function recordMoves(page: Page): { moves: SentMove[]; frames: string[] } {
+  const moves: SentMove[] = [];
+  const frames: string[] = [];
+  page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+    const text = payload.toString();
+    frames.push(text);
+    if (!text.includes('"table.move"')) return;
+    const { card, u, v, final } = JSON.parse(text);
+    moves.push({ card, u, v, final });
+  }));
+  return { moves, frames };
+}
+
+export const spots = (page: Page): Promise<ReturnType<NightHarness['spots']>> =>
+  page.evaluate(() => window.__night!.spots());

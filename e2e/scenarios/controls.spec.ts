@@ -261,20 +261,26 @@ test('Quick Tap: Q held, two lands clicked, only those two are tapped', async ({
   const picked = [lands[0]!, lands[2]!];
   const settled = () => expect.poll(() => page.evaluate(() => window.__night!.scene().animating),
     { timeout: STEP_MS }).toBe(false);
-  const leftEdges = () => page.evaluate(ids => window.__night!.scene().actors
+  const rects = () => page.evaluate(ids => window.__night!.scene().actors
     .filter(a => a.zone === 'battlefield' && ids.includes(a.objectId ?? ''))
     .map(a => ({ id: a.objectId!, ...a.screen! })), lands);
   await settled();
-  const piled = await leftEdges();
-  const span = (rs: { left: number }[]) => Math.max(...rs.map(r => r.left)) - Math.min(...rs.map(r => r.left));
+  const shown = await rects();
 
+  // Q counts as held only after a moment. From then on a land can be picked, and the
+  // cursor over it says so; the cursor is only read again when the mouse moves.
+  const first = shown.find(a => a.id === picked[0])!;
+  let nudge = 0;
+  const cursor = async () => {
+    nudge = 1 - nudge;
+    await page.mouse.move(first.left + first.width / 2 + nudge, first.top + first.height / 2);
+    return page.evaluate(() => document.querySelector('canvas')!.style.cursor);
+  };
+  expect(await cursor()).not.toBe('pointer');
   await page.keyboard.down('q');
-  // Holding Q fans the pile of Islands out, so each one can be clicked.
-  await expect.poll(async () => span(await leftEdges()), { timeout: STEP_MS }).toBeGreaterThan(span(piled) + 100);
-  await settled();
-  const fanned = await leftEdges();
+  await expect.poll(cursor, { timeout: STEP_MS }).toBe('pointer');
   for (const id of picked) {
-    const r = fanned.find(a => a.id === id)!;
+    const r = shown.find(a => a.id === id)!;
     await page.mouse.click(r.left + r.width / 2, r.top + r.height / 2);
   }
   expect(await tapped(page, 'Island'), 'nothing is tapped before Q is released').toEqual([]);

@@ -2,6 +2,7 @@ package night.bridge.game;
 
 import night.bridge.net.ClientSink;
 import night.bridge.proto.TablePinged;
+import night.bridge.proto.TablePlaced;
 import night.bridge.xmage.SeatSession;
 import night.bridge.xmage.XmageGateway;
 import org.slf4j.Logger;
@@ -22,7 +23,8 @@ import java.util.regex.Pattern;
 /**
  * Thin per-game aggregate (design §6): the seat list, the gameId → registry
  * binding, the first-wins game outcome, and the post-game teardown clock.
- * Everything per-seat lives in the pumps.
+ * Everything per-seat lives in the pumps; the one thing they share is the table of
+ * card positions ({@link TableSpots}).
  */
 public final class GameCoordinator {
 
@@ -61,6 +63,7 @@ public final class GameCoordinator {
     private final long postGameGraceMillis;
     private final LongSupplier nanoClock;
     private final List<Seat> seats = new ArrayList<>();
+    private final TableSpots spots = new TableSpots();
     private final AtomicBoolean registered = new AtomicBoolean();
     private final AtomicReference<Outcome> outcome = new AtomicReference<>();
     private final AtomicBoolean serverError = new AtomicBoolean();
@@ -73,7 +76,7 @@ public final class GameCoordinator {
         this(lobbyCode, games, gateway, postGameGraceMillis, System::nanoTime);
     }
 
-    /** {@code nanoClock} times the seats' ping limit; tests inject their own. */
+    /** {@code nanoClock} times the seats' ping and move limits; tests inject their own. */
     public GameCoordinator(String lobbyCode, Games games, XmageGateway gateway,
                            long postGameGraceMillis, LongSupplier nanoClock) {
         this.lobbyCode = lobbyCode;
@@ -103,6 +106,26 @@ public final class GameCoordinator {
     public void broadcastPing(TablePinged msg) {
         for (Seat seat : seats) {
             seat.pump().deliver(msg);
+        }
+    }
+
+    TableSpots spots() {
+        return spots;
+    }
+
+    /** Relay a player's own move or Tidy to every seat, the mover included (protocol §10.2). */
+    void broadcastMoved(TablePlaced msg) {
+        for (Seat seat : seats) {
+            seat.pump().deliver(msg);
+        }
+    }
+
+    /** Relay the default spots {@code from} assigned; its own seat has them from its own pump. */
+    void broadcastDefaults(TablePlaced msg, SeatPump from) {
+        for (Seat seat : seats) {
+            if (seat.pump() != from) {
+                seat.pump().deliver(msg);
+            }
         }
     }
 

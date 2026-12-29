@@ -14,6 +14,7 @@ import type { createActions } from './net/actions';
 import type { AnswerValue, GameState, Id, Prompt, Zone } from './protocol/protocol';
 import type { SocketStatus } from './stores/connection';
 import type { Ping } from './stores/pings';
+import type { SpotsState } from './stores/spots';
 import type { Stores } from './stores';
 
 type Actions = ReturnType<typeof createActions>;
@@ -147,6 +148,8 @@ export interface NightHarness extends NightHarnessView {
   /** The table pings received this game (protocol §10.1), oldest first: the last
    *  few only, `n` counting them all. */
   pings(): Ping[];
+  /** Where each card lies (protocol §10.2), by card id. */
+  spots(): SpotsState['spots'];
   /** Change a player setting (e2e specs turn `autoPass` off). */
   setSetting: Actions['setSetting'];
   /** Submit an arbitrary answer to the current prompt (multi-target submit,
@@ -231,6 +234,7 @@ export function createCoreHarness(
       id: p.id, name: p.name, life: p.life, handSize: p.handSize, librarySize: p.librarySize,
     })),
     pings: () => [...stores.pings.getState().pings],
+    spots: () => ({ ...stores.spots.getState().spots }),
 
     answer(value: AnswerValue, promptId?: number): void {
       const id = promptId ?? stores.prompt.getState().pending?.promptId;

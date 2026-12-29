@@ -27,10 +27,6 @@ export interface ActorPlacement extends Transform {
    *  "the fan goes on past here, the number is the truth". Multiplies with the
    *  §7.3 camera-focus dimming rather than replacing it. */
   alpha?: number;
-  /** >1 ⇒ this actor is the visible top of a collapsed stack of identical
-   *  permanents (basic lands / tokens); the render layer overlays a "×count"
-   *  tally so eight Forests read as one cell, not eight (design T4). */
-  count?: number;
   /** The effect a stack card actually puts on the stack, overlaid on the card's
    *  text-box region by the render layer (design §9, T4). A stack card renders as
    *  a full card face, but its printed box isn't always what's resolving: an

@@ -19,8 +19,10 @@ import {
 } from 'pixi.js';
 import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
 import type {
-  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver, Step, Verb, Zone,
+  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver, Spot, Step, Verb,
+  Zone,
 } from '@night/core';
+import { moveInOrder, orderHand } from '@night/core/state/hand-order';
 import { quickTapSources } from '@night/core/state/quicktap';
 import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer } from '@night/core/state/selectors';
 import { seatColor } from '@night/core/state/seat-colors';
@@ -30,9 +32,10 @@ import { CardTextures, identityColor, type Tier } from '../render/textures';
 import { loadManaPips } from '../render/manaPips';
 import { Effects } from '../render/Effects';
 import {
-  NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
+  layoutWorld, NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
   opponentHandHalfWidth, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
+import { worldToSpot } from '../layout/board-rect';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
@@ -44,8 +47,9 @@ import { Director, type DirectorSink } from './Director';
 import { FurnitureLabels, labelWidth } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
-import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, PAGE_TURN_MS } from '../tuning';
-import { handFanAlphaAt, layoutHandFan, stackAnchor, type HandFan } from '../layout/screen';
+import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
+import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, PAGE_TURN_MS } from '../tuning';
+import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
 import {
   carouselContent, layoutCarouselStrip, stripAlphaAt,
   type BrowseZone, type CarouselContent, type CarouselEntry, type CarouselStrip,
@@ -53,7 +57,7 @@ import {
 import {
   carouselStore, offsetFor, scrollCarousel, setHandOffset, setOffset,
 } from './carousel-store';
-import { promptObjectIds, spreadBoardIds, stackTargetIds } from './prompt-objects';
+import { promptObjectIds, stackTargetIds } from './prompt-objects';
 import {
   highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
@@ -189,6 +193,14 @@ interface FurnitureShape {
   stroke?: { width: number; color: number; alpha: number };
 }
 
+/** A battlefield card in hand (the 'move' drag). */
+interface CardLift {
+  home: Spot;          // where it lay before the drag
+  grab: Point;         // from the pointer to its center, table units
+  relayed: boolean;    // the other seats have seen it move
+  relay: ReturnType<typeof createMoveThrottle>;
+}
+
 /** The inputs `paint` reads that are cheap to compare, as of its last run. */
 interface PaintedInputs {
   preset: CameraPreset;
@@ -307,16 +319,24 @@ export class TableScene implements DirectorSink {
   private altHeld = false;
   private pointer: Point | undefined;
   private detachPointer?: () => void;
-  /** The armed drag, two modes (prompts-on-the-table §9 / §4.2):
+  /** The armed drag, four modes (prompts-on-the-table §9 / §4.2, protocol §10.2):
    *   • 'cast' — a press on a castable hand card; past DRAG_SLOP_PX the card
    *     lifts and follows the pointer, and the release side of CAST_THRESHOLD
-   *     decides cast vs slide home.
+   *     decides cast vs back to the hand.
+   *   • 'sort' — any other hand card, lifted the same way but never cast.
    *   • 'point' — pointer-to-target: the subject stays put, a chalk line (in
    *     `color`) follows the pointer, and the release resolves a drop target
-   *     for pointTarget / the §4.3 intent buffer. */
+   *     for pointTarget / the §4.3 intent buffer.
+   *   • 'move' — one of my battlefield cards goes to a new spot, relayed as it
+   *     goes. `lift` is set once it moves.
+   *  A hand card held over another slot of the hand ('cast' or 'sort') has the
+   *  order it would make in `handOrder`, and the hand shows it. `fanOffset` is how
+   *  far the hand was scrolled at the press. */
   private drag?: {
-    mode: 'cast' | 'point'; color: number;
-    key: string; objectId: Id; startX: number; startY: number; moved: boolean;
+    mode: 'cast' | 'point' | 'move' | 'sort'; color: number;
+    key: string; objectId: Id; startX: number; startY: number; moved: boolean; fanOffset: number;
+    lift?: CardLift;
+    handOrder?: Id[];
   };
   /** Pixi still fires `pointertap` after a moved drag (the card follows the
    *  pointer, so down and up land on the same object) — the release handler
@@ -338,8 +358,13 @@ export class TableScene implements DirectorSink {
   /** True while the pending prompt targets a stack item (counter/copy/redirect):
    *  the pile un-fans into a clickable row so buried candidates are reachable (§7 T4). */
   private spreadStack = false;
-  // Candidate ids un-folded from board piles while a multi-target ask runs (#24).
-  private spreadBoard: ReadonlySet<Id> = new Set();
+  /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
+  private spots: Readonly<Record<Id, Spot>> = {};
+  /** Where cards I moved lie, ahead of `spots`: the one being dragged, and any
+   *  dropped one until the bridge confirms it. */
+  private readonly held = new Map<Id, Spot>();
+  /** The order I keep my hand in, by id (core state/hand-order.ts). */
+  private handOrder: readonly Id[] = [];
   /** px the open log sidebar steals from the right (§8): the world is framed clear
    *  of it by the camera's own inset, and the hand fan re-centres in the felt that
    *  is left. Kept here so every layout (transition + recentre) uses one value. */
@@ -352,6 +377,11 @@ export class TableScene implements DirectorSink {
    *  this to actions.pointTarget: an immediate target click when the matching
    *  chooseTargets is already pending, else the buffered intent. */
   onPointTarget?: (objectId: Id) => void;
+  /** Relay where I moved a card (protocol §10.2); `final` is the drop. Undefined
+   *  when it could not be sent, and rejects when the bridge refuses it. */
+  onMoveCard?: (objectId: Id, u: number, v: number, final: boolean) => Promise<void> | undefined;
+  /** I dragged a hand card to another slot; `order` is the whole hand as it now lies. */
+  onReorderHand?: (order: Id[]) => void;
   onObjectHover?: (objectId: Id | undefined, anchor?: ScreenAnchor) => void;
   /** Open the inspect sheet on a card (mobile plan §3): a touch tap on a card
    *  whose tap would otherwise do nothing (or deliberately does nothing — a
@@ -464,7 +494,7 @@ export class TableScene implements DirectorSink {
       this.press = undefined;
       if (isTouchPointer(e.pointerType)) this.pointer = undefined;
     };
-    const onCancel = (): void => { this.cancelDrag(); this.press = undefined; };
+    const onCancel = (): void => this.interrupt();
     // The canvas never shows the browser's context menu: right-click inspects a
     // card (rightclick on the actor), and a touch long-press is ours too.
     const onContextMenu = (e: Event): void => e.preventDefault();
@@ -476,10 +506,11 @@ export class TableScene implements DirectorSink {
     // pressing or releasing Alt must open/close the preview for the card already
     // under the pointer — no mouse movement required. `blur` matters: alt-tabbing
     // away never delivers the keyup, which would otherwise leave the scene
-    // believing Alt is still down for as long as the tab stays open.
+    // believing Alt is still down for as long as the tab stays open. A pointerup can
+    // go missing the same way, so blur ends the drag too.
     const onKeyDown = (e: KeyboardEvent): void => { if (e.altKey) this.setAltHeld(true); };
     const onKeyUp = (e: KeyboardEvent): void => { if (!e.altKey) this.setAltHeld(false); };
-    const onBlur = (): void => this.setAltHeld(false);
+    const onBlur = (): void => { this.setAltHeld(false); this.interrupt(); };
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -526,6 +557,38 @@ export class TableScene implements DirectorSink {
     this.director.present(state, events);
   }
 
+  /** Where the battlefield cards lie now. Each card this gives a new resting place
+   *  goes there over `durationMs` (0 = at once), redirected if it was in flight;
+   *  every other card is left alone, and so is one I am dragging. `own` marks a move
+   *  of mine coming back. Only the drop I am waiting on settles a dropped card, not a
+   *  live move or an earlier drop; anyone else's word on it does. */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, own?: 'live' | 'final'): void {
+    const dragged = this.drag?.lift !== undefined ? this.drag.objectId : undefined;
+    for (const [id, { u, v }] of this.held) {
+      const now = spots[id];
+      if (id === dragged || own === 'live' || now === this.spots[id]) continue;
+      if (own === 'final' && (now?.u !== u || now.v !== v)) continue;
+      this.held.delete(id);
+    }
+    this.spots = spots;
+    this.relayBoard(durationMs);
+  }
+
+  /** The spots to lay the table out by. */
+  private tableSpots(): Readonly<Record<Id, Spot>> {
+    return this.held.size === 0 ? this.spots : { ...this.spots, ...Object.fromEntries(this.held) };
+  }
+
+  private relayBoard(durationMs: number): void {
+    if (this.shownState === undefined) return;
+    for (const { key, placement: p } of layoutWorld(this.shownState, this.tableSpots())) {
+      const actor = this.actors.get(key);
+      if (actor === undefined || p.zone !== 'battlefield') continue;
+      if (actor.placement.x === p.x && actor.placement.y === p.y) continue;
+      actor.animateTo(p, this.reducedMotion ? 0 : durationMs);
+    }
+  }
+
   // ── DirectorSink: one timed transition into `to` (§6.3) ──────────────────────
 
   applyTransition(
@@ -538,8 +601,8 @@ export class TableScene implements DirectorSink {
     this.shownState = to;
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
-    const placed = layoutKeyed(to, size, links, this.rightInset, this.spreadStack, this.handFan.offset,
-      this.spreadBoard);
+    const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
+      this.handFan.offset, this.shownHandOrder());
     const preset = this.director.cameraPreset();          // §6.2: camera at start
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
@@ -625,6 +688,9 @@ export class TableScene implements DirectorSink {
       const hv = this.actors.get(this.hoveredKey);
       if (hv !== undefined && hv.space === 'screen') this.screenActors.addChild(hv.view);
     }
+    if (this.drag?.lift !== undefined) this.raiseOnFelt(this.drag.key);   // likewise the card being moved
+    const heldCard = this.drag?.moved === true ? this.actors.get(this.drag.key) : undefined;
+    if (heldCard !== undefined && isHandCard(heldCard)) this.screenActors.addChild(heldCard.view);
 
     this.rebuildFelt();
     this.drawFurniture(to);
@@ -1310,7 +1376,6 @@ export class TableScene implements DirectorSink {
     this.refreshAffordances();
     this.syncCarousel();              // §4.4 prompt mode opens/closes with its ask
     this.updateStackSpread();         // un-fan the pile when a prompt targets a stack item
-    this.updateBoardSpread();         // un-fold candidate piles during a multi-target ask (#24)
     // Nameplates carry prompt state now (§5.2 candidate ring), so the furniture
     // model re-derives on prompt-store changes too. It is cheap: unchanged labels
     // are kept, and the projection was per-frame all along.
@@ -1357,7 +1422,6 @@ export class TableScene implements DirectorSink {
     this.cancelDrag();
     if (this.press !== undefined) { this.press = undefined; this.dragSwallowsTap = true; }
     this.quickTapPicked = new Set();
-    this.updateBoardSpread();
     this.refreshAffordances();
   }
 
@@ -1365,7 +1429,6 @@ export class TableScene implements DirectorSink {
   endQuickTapSelect(): Id[] {
     const picked = [...(this.quickTapPicked ?? [])];
     this.quickTapPicked = undefined;
-    this.updateBoardSpread();
     this.refreshAffordances();
     return picked;
   }
@@ -1617,9 +1680,13 @@ export class TableScene implements DirectorSink {
    *  left `pointer` unset and no drag could ever arm on touch — then tracks the
    *  press for the touch gestures and arms the board drags (felt actors only). */
   private handleActorDown(actor: CardActor, e: FederatedPointerEvent, carousel: boolean): void {
-    this.dragSwallowsTap = false;   // a fresh press always clears a stale swallow
+    // A press while something is still being dragged means its release got lost. That
+    // press only ends the drag.
+    const stale = this.drag?.moved === true;
+    this.interrupt();
+    this.dragSwallowsTap = stale;   // a fresh press always clears a stale swallow
     this.pointer = { x: e.global.x, y: e.global.y };
-    this.press = undefined;
+    if (stale) return;
     if (this.quickTapPicked !== undefined) {
       this.dragSwallowsTap = true;   // Q may be released before the button is
       if (e.button === 0) this.quickTapPick(actor);
@@ -1693,7 +1760,12 @@ export class TableScene implements DirectorSink {
   /** A press arms a drag when the subject supports one. Arming is not dragging:
    *  the press stays an ordinary click until the pointer travels DRAG_SLOP_PX.
    *
-   *  Three subjects, in precedence order:
+   *  Five subjects, in precedence order:
+   *   • one of my permanents while nothing is asked of me but plain priority
+   *     (canMove) — a drag moves it. Mouse only: a finger's tap wanders past the
+   *     slop, and must stay a tap.
+   *   • a hand card the ask gives no meaning to (canSort) — a drag reorders the
+   *     hand. Mouse only too: a finger's sideways drag scrolls it.
    *   • a combat candidate (§5.1) — the toggle-in `{object}` sends on the press
    *     itself (the wire is one toggle per round trip); the same hold becomes
    *     the attack/block pointer, and the release records the §4.3 intent for
@@ -1704,7 +1776,13 @@ export class TableScene implements DirectorSink {
    *     never a click target either), and target/source affordances on hand
    *     cards keep their click-select meaning. */
   private maybeBeginDrag(actor: CardActor): void {
+    if (actor.placement.zone === 'battlefield' && !actor.travelling
+      && this.press?.touch === false && this.canMove(actor.objectId!)) {
+      this.armDrag('move', 0, actor);
+      return;
+    }
     const prompt = this.currentPrompt;
+    if (this.canSort(actor) && !this.canCast(actor)) { this.armDrag('sort', 0, actor); return; }
     if (this.pointer === undefined || prompt === undefined || prompt.inflight) return;
     if (actor.objectId === undefined) return;
     const aff = affordanceFor(prompt, actor.objectId);
@@ -1738,10 +1816,11 @@ export class TableScene implements DirectorSink {
     this.armDrag('cast', 0, actor);   // cast mode draws no line — color unused
   }
 
-  private armDrag(mode: 'cast' | 'point', color: number, actor: CardActor): void {
+  private armDrag(mode: 'cast' | 'point' | 'move' | 'sort', color: number, actor: CardActor): void {
     this.drag = {
       mode, color, key: actor.key, objectId: actor.objectId!,
       startX: this.pointer!.x, startY: this.pointer!.y, moved: false,
+      fanOffset: this.handFan?.offset ?? 0,
     };
   }
 
@@ -1753,31 +1832,198 @@ export class TableScene implements DirectorSink {
     const d = this.drag;
     if (d === undefined) return;
     const actor = this.actors.get(d.key);
+    if (d.mode === 'move' && (actor === undefined || !this.canMove(d.objectId))) { this.cancelDrag(); return; }
     if (actor === undefined) { this.drag = undefined; this.dragLine.clear(); return; }   // re-keyed away mid-drag
+    if (d.mode === 'sort' && !isHandCard(actor)) { this.cancelDrag(); return; }          // discarded mid-drag
     const p = this.pointer;
     if (p === undefined) return;                                  // off-canvas: hold the last pin
     if (!d.moved) {
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
+      if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
       this.hidePreview();
-      if (d.mode === 'cast') {
+      // Pixi's tap comes before our own pointerup. A finger's still counts: it wanders
+      // past the slop, and its tap on a castable card inspects it.
+      if (d.mode !== 'point' && this.press?.touch === false) this.dragSwallowsTap = true;
+      if (d.mode === 'cast' || d.mode === 'sort') {
         if (actor.space === 'screen') {
           this.lowerHand();
           this.screenActors.addChild(actor.view);   // reads above the fan while dragged
         } else {
           this.worldActors.addChild(actor.view);     // a lifted commander reads above the felt
         }
+      } else if (d.mode === 'move') {
+        d.lift = this.liftCard(d.objectId, actor, { x: d.startX, y: d.startY });
+        this.raiseOnFelt(d.key);
       }
     }
-    // Only the cast lift pins the card to the pointer; a point drag leaves the
+    // Only a lifted card is pinned to the pointer; a point drag leaves the
     // subject where it stands and speaks through the chalk line (§4.2). A hand card
     // lives in screen space and pins at the pointer directly; a command-zone
     // commander lives on the felt, so the pointer is unprojected into world space
     // first — it stays glued under the finger while keystoning with the felt.
-    if (d.mode === 'cast') {
+    if (d.mode === 'cast' || d.mode === 'sort') {
+      const order = this.reorderedHand(d, actor, p);
+      if (order?.join() !== d.handOrder?.join()) {
+        d.handOrder = order;
+        this.relayHand(PAGE_TURN_MS);
+      }
       const at = actor.space === 'screen' ? p : screenToWorld(this.director.cameraPreset(), p);
       actor.seedCurrent({ x: at.x, y: at.y, rotation: 0, scale: actor.placement.scale });
+    } else if (d.lift !== undefined) {
+      const spot = this.spotAt(p, d.lift);
+      const was = this.held.get(d.objectId);
+      if (was?.u !== spot.u || was.v !== spot.v) {
+        this.held.set(d.objectId, spot);
+        this.relayBoard(0);
+      }
+      d.lift.relay.update(spot.u, spot.v);
     }
+  }
+
+  // ── reordering my hand ───────────────────────────────────────────────────────
+
+  private canCast(actor: CardActor): boolean {
+    const prompt = this.currentPrompt;
+    return prompt !== undefined && !prompt.inflight && affordanceFor(prompt, actor.objectId!)?.kind === 'action';
+  }
+
+  /** Whether this mouse press on a hand card may reorder the hand: always, unless the
+   *  ask gives a press on the card a meaning of its own (a discard, a payment). */
+  private canSort(actor: CardActor): boolean {
+    if (!isHandCard(actor) || this.press?.touch !== false) return false;
+    const aff = this.currentPrompt !== undefined ? affordanceFor(this.currentPrompt, actor.objectId!) : undefined;
+    return aff === undefined || aff.kind === 'manaOnly' || aff.kind === 'action';
+  }
+
+  private shownHandOrder(): readonly Id[] {
+    return this.drag?.handOrder ?? this.handOrder;
+  }
+
+  /** The hand's order if this card were let go at `p`. Undefined when that would
+   *  leave the hand as it is. Measured by how far the card was dragged, and the hand
+   *  scrolled under it, from its own slot: a card grabbed near its edge and put back
+   *  must stay. */
+  private reorderedHand(d: NonNullable<TableScene['drag']>, actor: CardActor, p: Point): Id[] | undefined {
+    const hand = this.director.presented?.me.hand;
+    const fan = this.handFan;
+    if (hand === undefined || fan === undefined || !this.canSort(actor) || this.overCastLine(p)) return undefined;
+    const ids = orderHand(hand, this.handOrder).map(c => c.id);
+    const from = ids.indexOf(actor.objectId!);
+    const travel = p.x - d.startX + fan.offset - d.fanOffset;
+    const to = handSlotAt(fan, ids.length, handSlotX(fan, ids.length, from) + travel);
+    return from === -1 || to === from ? undefined : moveInOrder(ids, actor.objectId!, to);
+  }
+
+  private overCastLine(p: Point): boolean {
+    return p.y < this.size.h * (1 - CAST_THRESHOLD);
+  }
+
+  setHandOrder(order: readonly Id[]): void {
+    this.handOrder = order;
+    this.relayHand(DRAG_HOME_MS);
+    this.restackHand();
+  }
+
+  /** Slide the hand cards whose slot changed to their new one. */
+  private relayHand(durationMs: number): void {
+    const state = this.director?.presented;
+    if (state === undefined) return;
+    const placed = layoutScreen(state, this.size, this.rightInset, this.spreadStack, this.handOffsetNow(),
+      this.shownHandOrder());
+    for (const { key, placement: p } of placed) {
+      const actor = this.actors.get(key);
+      if (p.zone !== 'hand' || actor === undefined || !isHandCard(actor) || actor.placement.x === p.x) continue;
+      actor.animateTo(p, this.reducedMotion ? 0 : durationMs);
+    }
+  }
+
+  /** Restore the hand's overlap order, keeping a raised card in front. */
+  private restackHand(): void {
+    this.restackScreen();
+    const raised = this.hoveredKey !== undefined ? this.actors.get(this.hoveredKey) : undefined;
+    if (raised?.space === 'screen') this.screenActors.addChild(raised.view);
+  }
+
+  // ── moving my battlefield cards (protocol §10.2) ─────────────────────────────
+  // A held card is laid out at its `held` spot like any other, so its attachments
+  // come along and what is on screen is what is sent.
+
+  /** Whether a drag may move the card now. The table on screen can trail the real
+   *  one, so both have to allow it. */
+  private canMove(id: Id): boolean {
+    const { currentPrompt: prompt, latestState, shownState } = this;
+    return prompt !== undefined && latestState !== undefined && shownState !== undefined
+      && canMoveCards(prompt, latestState)
+      && [latestState, shownState].every(s => isMovable(s, s.me.playerId, id) && !isFighting(s, id));
+  }
+
+  private liftCard(id: Id, actor: CardActor, press: Point): CardLift {
+    const state = this.shownState!;
+    const me = state.me.playerId;
+    const from = screenToWorld(this.director.cameraPreset(), press);
+    const lift: CardLift = {
+      home: this.tableSpots()[id] ?? { seat: me, ...worldToSpot(seatLayouts(state), me, actor.pos) },
+      grab: { x: actor.pos.x - from.x, y: actor.pos.y - from.y },
+      relayed: false,
+      relay: createMoveThrottle((u, v) => {
+        const sent = this.onMoveCard?.(id, u, v, false);
+        if (sent === undefined) return;
+        lift.relayed = true;
+        sent.catch(() => {});   // the drop settles where the card goes
+      }, () => performance.now()),
+    };
+    return lift;
+  }
+
+  /** My spot for a lifted card with the pointer at `p`, kept on my board. */
+  private spotAt(p: Point, { grab }: CardLift): Spot {
+    const state = this.shownState!;
+    const me = state.me.playerId;
+    const at = screenToWorld(this.director.cameraPreset(), p);
+    return { seat: me, ...worldToSpot(seatLayouts(state), me, { x: at.x + grab.x, y: at.y + grab.y }) };
+  }
+
+  /** Put a card down and tell the table. It waits there for the bridge's word, or
+   *  goes back to where the table has it. False if it could not be sent. */
+  private putDown(id: Id, spot: Spot, durationMs: number): boolean {
+    this.held.set(id, spot);
+    this.relayBoard(durationMs);
+    const sent = this.onMoveCard?.(id, spot.u, spot.v, true);
+    if (sent === undefined) return false;
+    const giveUp = (): void => { if (this.held.get(id) === spot) this.letGo(id); };
+    sent.catch(giveUp);
+    this.after(DROP_CONFIRM_MS, giveUp);
+    return true;
+  }
+
+  /** Back to where the table has the card. */
+  private letGo(id: Id): void {
+    if (this.held.delete(id)) this.relayBoard(DRAG_HOME_MS);
+  }
+
+  /** A cancelled move goes back to where it started, for every seat: the others
+   *  have followed the card, so they are told. Offline, the layout that comes with
+   *  the reconnect settles it. */
+  private undoMove(id: Id, lift: CardLift): void {
+    const state = this.latestState;
+    if (lift.relayed && state !== undefined && isMovable(state, state.me.playerId, id)) {
+      this.putDown(id, lift.home, DRAG_HOME_MS);
+    } else {
+      this.letGo(id);
+    }
+  }
+
+  /** Esc: undo the card move in progress. False when there is none. */
+  cancelCardMove(): boolean {
+    if (this.drag?.lift === undefined) return false;
+    this.cancelDrag();
+    return true;
+  }
+
+  private raiseOnFelt(key: string): void {
+    const actor = this.actors.get(key);
+    if (actor !== undefined) this.worldActors.addChild(actor.view);
   }
 
   /** The §4.2 chalk line, redrawn each frame of a moved point drag: subject's
@@ -1792,17 +2038,21 @@ export class TableScene implements DirectorSink {
   }
 
   /** Release. Cast mode: above the cast line → the same {object} answer a click
-   *  sends; at or below it → nothing. Either way the card slides home: on a
+   *  sends; at or below it → the hand slot it was dragged to (reorderedHand).
+   *  Sort mode: the same without the cast. Either way the card slides home: on a
    *  successful cast the next transition retargets the tween mid-flight from
    *  wherever the card is (§6.3), so the slide never fights the fly-to-stack,
    *  and on a rejected answer the card is simply back in the fan.
    *  Point mode: resolve what the release landed on and hand it to
    *  onPointTarget; landing on nothing means the line just evaporates (§4.2).
    *  The felt never sees this release (the press began on a card, so no felt
-   *  tap can fire). */
+   *  tap can fire).
+   *  Move mode: the card stays where it was dropped (putDown). */
   private endDrag(e: PointerEvent): void {
     const d = this.drag;
     if (d === undefined) return;
+    // A prompt can land between the last frame and the release.
+    if (d.lift !== undefined && !this.canMove(d.objectId)) { this.cancelDrag(); return; }
     this.drag = undefined;
     this.dragLine.clear();
     if (!d.moved) return;                        // plain click — pointertap handles it
@@ -1814,14 +2064,30 @@ export class TableScene implements DirectorSink {
       if (target !== undefined) this.onPointTarget?.(target);
       return;
     }
+    if (d.lift !== undefined) {
+      if (!this.putDown(d.objectId, this.spotAt(p, d.lift), 0)) this.letGo(d.objectId);
+      return;
+    }
     const actor = this.actors.get(d.key);
     if (actor === undefined) return;
-    if (p.y < this.size.h * (1 - CAST_THRESHOLD)) this.onObjectClick?.(d.objectId);
-    actor.animateTo(actor.placement, DRAG_HOME_MS);
+    if (this.overCastLine(p)) {
+      // Only under the ask it was picked up for: a discard asked since would take the click.
+      if (d.mode === 'cast' && this.canCast(actor)) this.onObjectClick?.(d.objectId);
+    } else {
+      const order = this.reorderedHand(d, actor, p);
+      if (order !== undefined) this.onReorderHand?.(order);
+    }
+    this.sendHome(actor);
+  }
+
+  /** The press in progress is over, with no release to act on. */
+  private interrupt(): void {
+    this.cancelDrag();
+    this.press = undefined;
   }
 
   /** pointercancel (tab switch, pen lift-off): never cast, never target — the
-   *  card just comes home / the line evaporates. */
+   *  card just comes home / the line evaporates. Also how a card move is undone. */
   private cancelDrag(): void {
     const d = this.drag;
     if (d === undefined) return;
@@ -1829,9 +2095,18 @@ export class TableScene implements DirectorSink {
     this.dragLine.clear();
     if (!d.moved) return;
     this.dragSwallowsTap = true;
-    if (d.mode === 'cast') {
-      this.actors.get(d.key)?.animateTo(this.actors.get(d.key)!.placement, DRAG_HOME_MS);
+    const actor = this.actors.get(d.key);
+    if ((d.mode === 'cast' || d.mode === 'sort') && actor !== undefined) this.sendHome(actor);
+    if (d.lift !== undefined) this.undoMove(d.objectId, d.lift);
+  }
+
+  /** A lifted card back to where it belongs, and the hand with it. */
+  private sendHome(actor: CardActor): void {
+    if (isHandCard(actor)) {
+      this.relayHand(DRAG_HOME_MS);
+      this.restackHand();
     }
+    actor.animateTo(actor.placement, DRAG_HOME_MS);
   }
 
   /** What a point-drag release landed on, as an id the shared affordance/intent
@@ -1963,8 +2238,8 @@ export class TableScene implements DirectorSink {
   private restackScreen(): void {
     const state = this.director.presented;
     if (state === undefined) return;
-    const placed = layoutKeyed(state, this.size, this.stackLinks, this.rightInset, this.spreadStack,
-      this.handOffsetNow(), this.spreadBoard);
+    const placed = layoutKeyed(state, this.spots, this.size, this.stackLinks, this.rightInset, this.spreadStack,
+      this.handOffsetNow(), this.shownHandOrder());
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
       const actor = this.actors.get(key);
@@ -2078,8 +2353,7 @@ export class TableScene implements DirectorSink {
     for (const a of this.actors.values()) {
       // A hand card scrolled out of the fan's window is not there to point at.
       if (a.placement.zone !== 'hand' || (a.space === 'screen' && a.view.eventMode === 'none')) continue;
-      // `hitBounds` reads a hand card's position as screen px: your own hand only.
-      if (anchorContains(a.space === 'screen' ? a.hitBounds() : a.bounds(), pointer)) return undefined;
+      if (anchorContains(a.hitBounds(), pointer)) return undefined;
     }
     return worldToSeatPoint(seatLayouts(state), screenToWorld(this.director.cameraPreset(), pointer));
   }
@@ -2175,8 +2449,8 @@ export class TableScene implements DirectorSink {
     if (state === undefined) return;
     // Refresh the cached fan so the per-frame end-fade tracks the new offset/inset.
     this.handFan = layoutHandFan(state.me.hand.length, this.handOffsetNow(), this.size, this.rightInset);
-    const placed = layoutKeyed(state, this.size, this.stackLinks, this.rightInset, this.spreadStack,
-      this.handFan.offset, this.spreadBoard);
+    const placed = layoutKeyed(state, this.spots, this.size, this.stackLinks, this.rightInset, this.spreadStack,
+      this.handFan.offset, this.shownHandOrder());
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
       const actor = this.actors.get(key);
@@ -2202,32 +2476,6 @@ export class TableScene implements DirectorSink {
       }
     }
     return false;
-  }
-
-  /** Un-fold the board piles a pending ask has to reach into (`spreadBoardIds`,
-   *  #24/#25): the members tween apart into their own grid cells and fold back the
-   *  moment the ask clears (or, for the sources Quick Tap offers, when Q is
-   *  released), which for a combat declaration means the rank closes up
-   *  again on its way out to the battle lane (`laneCells`). */
-  private updateBoardSpread(): void {
-    const prompt = this.currentPrompt;
-    const want: ReadonlySet<Id> =
-      prompt === undefined ? new Set<Id>() : new Set([...spreadBoardIds(prompt), ...this.quickTapOffer()]);
-    if (want.size === this.spreadBoard.size && [...want].every(id => this.spreadBoard.has(id))) return;
-    this.spreadBoard = want;
-    // Re-lay against AUTHORITATIVE state, not `presented`: a combat re-ask lands the
-    // just-declared attacker in `state.combat` (with its defender) and the director
-    // is still animating it out to its battle lane, so `presented` still shows it in
-    // the grid. Re-laying from `presented` here snapped the attacker back into its
-    // board slot until the next transition settled — visible in 4-player combat,
-    // where picking a defender empties `spreadBoard` and the re-ask re-fills it, so
-    // this runs mid-flight (heads-up auto-assigns the defender and never toggles the
-    // set, which is why it hid). Same rule the carousel learned: prompt surfaces read
-    // authoritative state, never `presented` (§6.4, Issues.txt #1).
-    const state = this.latestState ?? this.director?.presented;
-    if (state !== undefined) {
-      this.applyTransition(state, state, [], HAND_RECENTRE_MS, this.stackLinks);
-    }
   }
 
   /** Re-lay at the live viewport (window resize): world layout is viewport-free,
@@ -2581,7 +2829,8 @@ export class TableScene implements DirectorSink {
   }
 
   /** §12 scene accessor — real actor positions + the live camera for the harness.
-   *  `animating` is the director's "board caught up" signal (§6.4). */
+   *  `animating` is the director's "board caught up" signal (§6.4), or a card
+   *  sliding to a new spot, which the director knows nothing about. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
     for (const a of this.actors.values()) {
@@ -2597,7 +2846,8 @@ export class TableScene implements DirectorSink {
     const preset = this.director?.cameraPreset() ?? camera({ kind: 'table' }, this.size);
     return {
       actors,
-      animating: this.director !== undefined && !this.director.settled,
+      animating: (this.director !== undefined && !this.director.settled)
+        || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
         x: preset.x, y: preset.y, scale: preset.scale,
@@ -2658,6 +2908,11 @@ export class TableScene implements DirectorSink {
     this.textures?.destroy();
     this.app?.destroy(true, { children: true });
   }
+}
+
+/** One of my own hand cards; an opponent's lie on the felt. */
+function isHandCard(a: CardActor): boolean {
+  return a.space === 'screen' && a.placement.zone === 'hand';
 }
 
 /** The centre of an on-screen bounding box (a projected actor face). */

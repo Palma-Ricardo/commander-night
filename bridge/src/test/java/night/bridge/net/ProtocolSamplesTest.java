@@ -21,14 +21,19 @@ import night.bridge.proto.LobbyReady;
 import night.bridge.proto.LobbyStart;
 import night.bridge.proto.LobbyState;
 import night.bridge.proto.LogEntry;
+import night.bridge.proto.CardSpot;
 import night.bridge.proto.PingTarget;
 import night.bridge.proto.PromptDone;
 import night.bridge.proto.Role;
 import night.bridge.proto.ServerMsg;
 import night.bridge.proto.StateKeyframe;
 import night.bridge.proto.StatePatch;
+import night.bridge.proto.TableLayoutMsg;
+import night.bridge.proto.TableMove;
 import night.bridge.proto.TablePing;
 import night.bridge.proto.TablePinged;
+import night.bridge.proto.TablePlaced;
+import night.bridge.proto.TableTidy;
 import night.bridge.proto.Welcome;
 import night.bridge.proto.event.AttackEvent;
 import night.bridge.proto.event.BlockEvent;
@@ -68,6 +73,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -417,6 +423,40 @@ class ProtocolSamplesTest {
                 new TablePinged("g1", "p1", new PingTarget.Card("sig-1")));
         assertProduces("table.pinged.point.json",
                 new TablePinged("g1", "p1", new PingTarget.Point("p2", 0.25, 0.5)));
+    }
+
+    // ---- table relay: positions (§10.2) ----
+
+    @Test
+    void tableMoveSampleDecodes() throws Exception {
+        assertEquals(new TableMove("c43", "g1", "sig-1", 0.25, 0.5, true),
+                decoded("table.move.json").msg());
+    }
+
+    @Test
+    void tableTidySampleDecodes() throws Exception {
+        assertEquals(new TableTidy("c44", "g1"), decoded("table.tidy.json").msg());
+    }
+
+    @Test
+    void tableLayoutSampleIsReproducible() throws Exception {
+        assertProduces("table.layout.json", new TableLayoutMsg("g1", List.of(
+                new CardSpot("sig-1", "p1", 0.25, 0.5),
+                new CardSpot("land-1", "p2", 0.75, 0.9))));
+    }
+
+    @Test
+    void tablePlacedSampleIsReproducible() throws Exception {
+        assertProduces("table.placed.json", new TablePlaced("g1",
+                List.of(new CardSpot("sig-1", "p1", 0.25, 0.5)), "p1", true));
+    }
+
+    @Test
+    void tablePlacedOmitsAbsentByAndLive() throws Exception {
+        JsonNode n = json.readTree(codec.encode(new TablePlaced("g1",
+                List.of(new CardSpot("sig-1", "p1", 0.25, 0.5)), null, null)));
+        assertFalse(n.has("by"));
+        assertFalse(n.has("live"));
     }
 
     @Test

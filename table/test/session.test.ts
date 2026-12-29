@@ -46,9 +46,9 @@ describe('recorded session — continuity (§13: zero teleports)', () => {
     let prev = initial;
 
     for (const step of steps) {
-      const before = layoutKeyed(prev, VP, new Map(links));
+      const before = layoutKeyed(prev, {}, VP, new Map(links));
       accumulateStackLinks(links, step.events);
-      const after = layoutKeyed(step.state, VP, links);
+      const after = layoutKeyed(step.state, {}, VP, links);
 
       for (const e of step.events) {
         if (e.k !== 'move') continue;

@@ -229,6 +229,12 @@ the remaining taps stop and the presentation corrects itself from the next state
 
 ### 6.3 E3 — Arrangement
 
+E3 is built in two parts: **E3a** (arrangement and hand reorder) and **E3b** (seat-colored placemats,
+commander damage colors, life placards, hover details, stack hide).
+
+**Every card is separate** (Ricardo, 2026-12-29): piles are removed, so basics and tokens no longer
+fold together.
+
 **Moving cards — fully manual, with Tidy** (Ricardo, 2026-12-28; this replaces the earlier "auto layout,
 pin on drag" choice of the same day). Every card on the battlefield has a position that only a
 player changes:
@@ -253,9 +259,8 @@ player changes:
 - Positions are stored relative to the placemat, so they survive a layout or renderer change.
 - **Every seat must see the same table, including after a reconnect and for AI seats.** Since
   positions are no longer derivable from game state, the bridge owns them: it assigns the default
-  spot when a card enters, applies moves and Tidy, and sends the full position map with the
-  keyframe **(call — this puts a small placement rule in the bridge; the E3 plan may instead
-  keep placement in the client if it can meet the same three guarantees)**.
+  spot when a card enters and applies moves and Tidy. Positions travel on their own relay messages
+  (§7) rather than in the keyframe.
 - Nothing prevents a player from overlapping their own cards; Tidy is the remedy **(call)**.
 
 **Hand reorder:** drag cards within your hand to reorder. The order is local to your client (only
@@ -307,13 +312,14 @@ Written into `docs/protocol/v1.md` before any code.
   - `table.ping` client → server, rebroadcast to all seats as `table.pinged`: a card id or a table
     point. A point is seat-relative, `{seat, u, v}`, because each client lays the table out with
     itself bottom-left.
-  - `table.move` client → server, rebroadcast: card id + placemat-relative position; throttled
-    while dragging, one final message on drop. `table.tidy` re-lays out a seat's cards.
-  - The position of every battlefield card rides on the keyframe, and a card entering the
-    battlefield arrives with its default spot, so every client and every reconnect sees the same
-    table.
-  - The bridge checks that the mover controls the card and that the spot is on their placemat
-    **(call)**; it forgets cards that have left the battlefield.
+  - `table.move` client → server: card id + `{u, v}`; throttled while dragging, one final message on
+    drop. `table.tidy` re-lays out a seat's cards. Both are rebroadcast as `table.placed`.
+  - `table.layout` (the whole table) follows every keyframe, and `table.placed` carries a new card's
+    default spot, so every client and every reconnect sees the same table.
+  - A spot is `{seat, u, v}` over the seat's board rectangle (the battlefield area inside its
+    quadrant, without nameplate and zone furniture).
+  - The bridge checks that the mover controls the card and that `u`, `v` are in `[0,1]`; it keeps a
+    card's spot for the whole game.
 
 ## 8. Order and gates
 

@@ -2,7 +2,8 @@
 // adjusting one is a rebuild, not a settings surface (decided 2026-07-25).
 
 /** Drag-to-cast: the bottom fraction of the viewport that still means "hand".
- *  A card released above this line casts; at or below it, it slides home.
+ *  A card released above this line casts; at or below it, it goes back to the hand,
+ *  in the slot it is over.
  *  0.33 is the accepted starting point; Ricardo expects to tune toward 0.25. */
 export const CAST_THRESHOLD = 0.33;
 
@@ -13,8 +14,21 @@ export const DRAG_SLOP_PX = 6;
 /** How long a not-cast card takes to slide back into the fan (ms). */
 export const DRAG_HOME_MS = 180;
 
-/** How long a carousel scroll or a hand-fan scroll settles (ms). */
+/** How long a carousel scroll, a hand-fan scroll, or the hand making room for a
+ *  dragged card settles (ms). */
 export const PAGE_TURN_MS = 160;
+
+/** How long a battlefield card takes to slide to a new spot (ms). Short: another
+ *  player's drag arrives as a stream of these. */
+export const SPOT_MOVE_MS = 120;
+
+/** The least time between two relayed positions of a card being dragged (ms). The
+ *  protocol's limit (§10.2). */
+export const LIVE_MOVE_GAP_MS = 50;
+
+/** How long a dropped card waits where it was dropped for the bridge to confirm the
+ *  move (ms), before it goes back to where the table has it. */
+export const DROP_CONFIRM_MS = 2000;
 
 /** A ping's ripple: how long it runs (ms), and the radius it starts and ends at
  *  and the ring's width (table units; a permanent is about 124 wide). */

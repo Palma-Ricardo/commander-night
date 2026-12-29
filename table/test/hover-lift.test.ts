@@ -4,8 +4,11 @@
 // out from under the pointer that triggered the hover — dropping :hover, lowering
 // the card, re-entering, and oscillating. Asserted here without Pixi.
 
+import { Texture } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import { handHoverLift } from '../src/render/CardActor';
+import type { ActorSpace } from '../src/layout/types';
+import { CardActor, handHoverLift } from '../src/render/CardActor';
+import type { Projector } from '../src/scene/interaction';
 
 const TEX_H = 300;   // a card texture's native height (portrait tier)
 const SCALE = 0.8;
@@ -56,5 +59,38 @@ describe('handHoverLift', () => {
       expect(lift).toBeGreaterThanOrEqual(prev);
       prev = lift;
     }
+  });
+});
+
+describe('hand card hit footprint', () => {
+  // Nothing like the identity, so own-space numbers can't pass for screen px.
+  const FELT: Projector = { toScreen: p => ({ x: 500 + p.x / 4, y: 300 + p.y / 8 }), scaleAt: () => 0.25 };
+  const SCREEN: Projector = { toScreen: p => p, scaleAt: () => 1 };
+
+  function handActor(space: ActorSpace, proj: Projector): CardActor {
+    const actor = new CardActor('a', 'a', Texture.WHITE);
+    actor.space = space;
+    actor.snapTo({ x: 800, y: 1200, rotation: 0.3, scale: 90, zone: 'hand', faceUp: space === 'screen' });
+    actor.render(proj);
+    return actor;
+  }
+
+  it('a face-down hand on the felt is hit where it is drawn, not at its world numbers', () => {
+    const actor = handActor('world', FELT);
+    expect(actor.hitBounds()).toEqual(actor.bounds());
+    // Like any other felt card: the mesh's own hit test, no override rectangle.
+    expect(actor.view.hitArea).toBeNull();
+  });
+
+  it('your own hand keeps its resting footprint while the hover enlarges it', () => {
+    const actor = handActor('screen', SCREEN);
+    const rest = actor.hitBounds();
+    const drawn = actor.bounds();
+    actor.setHover(true);
+    for (let i = 0; i < 60; i++) actor.update(16);
+    actor.render(SCREEN);
+    expect(actor.bounds().height).toBeGreaterThan(drawn.height);
+    expect(actor.hitBounds()).toEqual(rest);
+    expect(actor.view.hitArea).toMatchObject({ x: rest.left, y: rest.top, width: rest.width, height: rest.height });
   });
 });

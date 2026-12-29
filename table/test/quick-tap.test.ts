@@ -63,6 +63,16 @@ function setup(prompt = priority) {
 }
 
 describe('Quick Tap selection', () => {
+  it('finds each basic in a place of its own, and moves none of them', () => {
+    const t = setup();
+    const places = () => lands.map(id => t.actor(id).pos.x);
+    const before = places();
+    expect(new Set(before).size).toBe(lands.length);
+    t.scene.beginQuickTapSelect();
+    t.settle();
+    expect(places()).toEqual(before);
+  });
+
   it('collects clicked and swept permanents of mine, once each', () => {
     const t = setup();
     t.scene.beginQuickTapSelect();
@@ -110,16 +120,6 @@ describe('Quick Tap selection', () => {
     t.scene.endQuickTapSelect();
     t.felt();
     expect(t.onFocusSeat).toHaveBeenCalledTimes(1);
-  });
-
-  it('spreads a pile of basics while selecting, and folds it after', () => {
-    const t = setup();
-    const gap = () => { t.settle(); return Math.abs(t.actor('i1').pos.x - t.actor('i3').pos.x); };
-    const folded = gap();
-    t.scene.beginQuickTapSelect();
-    expect(gap()).toBeGreaterThan(folded + 50);
-    t.scene.endQuickTapSelect();
-    expect(gap()).toBeCloseTo(folded);
   });
 });
 

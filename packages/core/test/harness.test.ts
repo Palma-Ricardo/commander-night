@@ -87,6 +87,16 @@ describe('pings', () => {
   });
 });
 
+describe('spots', () => {
+  it('lists where the battlefield cards lie', () => {
+    expect(night.spots()).toEqual({});
+    const { state } = keyframe;
+    const spot = { seat: state.me.playerId, u: 0.25, v: 0.5 };
+    route({ t: 'table.layout', gameId: state.gameId, spots: [{ card: 'sig-1', ...spot }] }, ctx);
+    expect(night.spots()).toEqual({ 'sig-1': spot });
+  });
+});
+
 describe('snapshot', () => {
   it('reports the sync health, the seat count and the pending prompt', () => {
     const before = night.snapshot();

@@ -6,7 +6,7 @@
 import { parseDeckIdentities } from '../images/deck';
 import type { ScryfallResolver } from '../images/scryfall';
 import {
-  chatSend, defaultContext, gameAction, gameAnswer, gameResync, tablePing,
+  chatSend, defaultContext, gameAction, gameAnswer, gameResync, tablePing, tableMove, tableTidy,
   lobbyCreate, lobbyDeck, lobbyJoin, lobbyReady, lobbyStart,
 } from '../protocol/commands';
 import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type PingTarget, type Prompt, type StopStep } from '../protocol/protocol';
@@ -239,6 +239,8 @@ export function createActions(
     stores.game.setState(freshGame());
     stores.log.setState({ entries: [], unreadChat: 0 });
     stores.pings.setState({ pings: [], count: 0 });
+    stores.spots.setState({ spots: {}, gameId: undefined, lastPlaced: undefined });
+    stores.handOrder.setState({ order: [] });
     stores.controls.setState(freshControls());
     stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined, skippedAsk: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
@@ -253,6 +255,11 @@ export function createActions(
     sendGameAction,
     startScenario: startScenarioFlow,
     openScenarioOnConnect,
+
+    /** Keep my hand in this order for the rest of the game. Local: nothing is sent. */
+    reorderHand(order: Id[]): void {
+      stores.handOrder.setState({ order });
+    },
 
     /** Skip menu (§7): the active toggle renders from me.skip — the server
      *  clears skips on its own, and skip:'stack' on an empty stack is a
@@ -407,6 +414,22 @@ export function createActions(
       const gameId = stores.game.getState().state?.gameId;
       if (gameId === undefined) return;
       unwrap(await manager.send(tablePing(ctx, { gameId, target })));
+    },
+
+    /** Move one of my battlefield cards (protocol §10.2): posts table.move; the
+     *  card's spot changes only through the table.placed echo. `final` is false
+     *  while the drag is still going. */
+    async moveCard(card: Id, u: number, v: number, final: boolean): Promise<void> {
+      const gameId = stores.game.getState().state?.gameId;
+      if (gameId === undefined) return;
+      unwrap(await manager.send(tableMove(ctx, { gameId, card, u, v, final })));
+    },
+
+    /** Lay my cards out on the default grid again (§10.2); echo-only too. */
+    async tidy(): Promise<void> {
+      const gameId = stores.game.getState().state?.gameId;
+      if (gameId === undefined) return;
+      unwrap(await manager.send(tableTidy(ctx, { gameId })));
     },
 
     /** The chat tab is watching — clear the unread badge (§8). */

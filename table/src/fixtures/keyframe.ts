@@ -42,8 +42,7 @@ function perm(controllerId: string, c: Card, opts: { tapped?: boolean } = {}): P
 // the whole point of the T4 review loop, so these are pinned to printings whose
 // cards/{set}/{number} was verified to return the right card.
 
-// The basic lands — flagged Basic on the wire (mage's SuperType.BASIC), which is
-// what lets the table collapse a fistful of Forests into one ×N cell (T4).
+// The basic lands — flagged Basic on the wire (mage's SuperType.BASIC).
 const BASIC_PRINTING: Record<string, [string, string]> = {
   Plains: ['msc', '866'], Island: ['msh', '289'], Swamp: ['msh', '291'],
   Mountain: ['msc', '858'], Forest: ['msh', '295'],
@@ -151,7 +150,7 @@ const you = seat('p1', 'You', true, 34, {
   battlefield: [
     perm('p1', land('Forest', ['G'])),
     perm('p1', land('Forest', ['G'])),
-    perm('p1', land('Forest', ['G']), { tapped: true }),   // tapped ⇒ splits from the untapped pair
+    perm('p1', land('Forest', ['G']), { tapped: true }),
     perm('p1', land('Island', ['U'])),
     perm('p1', land('Island', ['U'])),
     perm('p1', land('Swamp', ['B'])),
@@ -183,10 +182,9 @@ const ana = seat('p2', 'Ana', false, 22, {
     perm('p2', land('Mountain', ['R'])),
     // Krenko's swarm: identical tokens as the wire sends them (scryfall.ts): token=true,
     // empty collector number, a " Token" name suffix — so the resolver takes its
-    // token-search ladder (degrading to colour-only), and the table folds them into
-    // one ×N cell instead of seven. One is tapped, so it splits off (attacked?).
+    // token-search ladder (degrading to colour-only).
     // Six untapped is enough for the reel to march a *rank* down one battle lane
-    // and still man the other two (#25 — the lane folds like the board does).
+    // and still man the other two.
     goblin(), goblin(), goblin(), goblin(), goblin(), goblin(),
     { ...goblin(), tapped: true },
   ],

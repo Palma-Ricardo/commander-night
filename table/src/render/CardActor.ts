@@ -13,7 +13,7 @@
 // scene's projector, maps the card's four space-corners to the screen, and sets
 // them on the mesh, so a world card keystones with the tilted felt while the hand
 // (an identity projector) stays an upright rectangle. The affordance ring
-// keystones with the face; the P/T / tap / count chrome billboards upright at the
+// keystones with the face; the P/T / tap / counter chrome billboards upright at the
 // projected centre so it stays legible on a leaned card.
 
 import { Container, Graphics, GraphicsPath, PerspectiveMesh, Rectangle, Text, TextStyle, type Texture } from 'pixi.js';
@@ -203,14 +203,13 @@ export class CardActor {
       && card.power !== undefined && card.toughness !== undefined
       ? `${card.power}/${card.toughness}` : '';
     const counters = artbox ? countersLabel(card.counters) : '';
-    const count = artbox ? Math.max(1, Math.round(p.count ?? 1)) : 1;
     // A stack card's printed text box isn't always what's resolving (an ability's
     // source lists all its abilities; a modal spell lists all its modes), so we lay
     // the actual effect over the box — the ability's rules, or the chosen mode(s)
     // (§9 T4). Undefined for plain spells: the printed box already is what resolves.
     const effect = p.zone === 'stack' && p.faceUp ? p.stackEffect : undefined;
     const effectSig = effect ? `${effect.label}~${effect.lines.join('¦')}` : '';
-    const sig = `${artbox}|${tapped}|${w}x${h}|${pt}|${counters}|${count}|${effectSig}`;
+    const sig = `${artbox}|${tapped}|${w}x${h}|${pt}|${counters}|${effectSig}`;
     if (sig === this.chromeSig) return;
     this.chromeSig = sig;
 
@@ -222,7 +221,6 @@ export class CardActor {
     if (pt !== '') this.chrome.addChild(ptBadge(pt, w, h, identityColor(card)));
     if (counters !== '') this.chrome.addChild(counterBadge(counters, w, h));
     if (tapped) this.chrome.addChild(tapGlyph(w, h));
-    if (count > 1) this.chrome.addChild(countBadge(count, w, h));
   }
 
   /** Store (or clear) the affordance ring spec (§7). The ring geometry keystones
@@ -577,10 +575,11 @@ export class CardActor {
     // Hit-test the *resting* footprint, not the lifted/enlarged visual: a hovered
     // hand card grows 1.6× for legibility, but if its hit area grew too it would
     // blanket its neighbours — they'd stop receiving pointerover, so the hover could
-    // never move on and the card would sit stuck on top. Hand cards live in screen
-    // space with an identity projector, so their resting rect is just texW·scale
-    // about the settled centre. Other zones keep the mesh's own (projected) hit test.
-    if (this.placement.zone === 'hand') {
+    // never move on and the card would sit stuck on top. Your own hand lives in
+    // screen space with an identity projector, so its resting rect is just
+    // texW·scale about the settled centre. Every other card, opponents' face-down
+    // hands on the felt included, keeps the mesh's own (projected) hit test.
+    if (this.inScreenHand) {
       const b = this.hitBounds();
       this.view.hitArea = new Rectangle(b.left, b.top, b.width, b.height);
     } else if (this.view.hitArea !== null) {
@@ -588,11 +587,18 @@ export class CardActor {
     }
   }
 
-  /** The resting (un-lifted) footprint used to hit-test a hand card, so the visual
-   *  hover-enlarge never grows the clickable area over its neighbours. Other cards
-   *  don't lift, so their hit area is simply their projected face bounds. */
+  /** A card in your own hand. Opponents' hands are zone 'hand' too, but lie on
+   *  the felt in world coordinates. */
+  private get inScreenHand(): boolean {
+    return this.placement.zone === 'hand' && this.space === 'screen';
+  }
+
+  /** The resting (un-lifted) footprint used to hit-test a card in the screen-space
+   *  hand, so the visual hover-enlarge never grows the clickable area over its
+   *  neighbours. Other cards, opponents' hand cards among them, don't lift, so
+   *  their hit area is simply their projected face bounds. */
   hitBounds(): ScreenAnchor {
-    if (this.placement.zone === 'hand') {
+    if (this.inScreenHand) {
       const hw = (this.texW * this.current.scale) / 2;
       const hh = (this.texH * this.current.scale) / 2;
       return { left: this.current.x - hw, top: this.current.y - hh, width: hw * 2, height: hh * 2 };
@@ -617,6 +623,12 @@ export class CardActor {
     return this.duration > 0;
   }
 
+  /** On its way to another place. `animating` is also true of a card a transition
+   *  leaves where it is. */
+  get travelling(): boolean {
+    return this.animating && Math.hypot(this.current.x - this.target.x, this.current.y - this.target.y) > 0.01;
+  }
+
   destroy(): void {
     this.view.destroy(FREE_TREE);
   }
@@ -639,7 +651,7 @@ const PENDING_TAP_FADE = 0.5;  // how see-through a queued tap is
 const DEATH_TINT = 0x4a4640;   // grave-grey the face desaturates toward as it dies (§9)
 const DEATH_TIP = 0.42;        // radians a dying card tips over as it falls to the pile
 const CHILL_TINT = 0x7d9db8;   // exile's cold blue-grey (§8: "gone", never "dead")
-// Corner radius of the embossed metal chrome (P/T / counter / count plates). A
+// Corner radius of the embossed metal chrome (P/T / counter plates). A
 // small radius reads as bevelled brass, not a soft stadium pill (reviewed 2026-07-23).
 const PLATE_RADIUS = 4;
 // The stack-effect panel's text is built at the card's *logical* size (~200×280)
@@ -758,9 +770,8 @@ function countersLabel(counters: Card['counters']): string {
     .join('  ');
 }
 
-/** A counter plate pinned to the card's top-right — cream-on-ink like the count
- *  tally, tinted green for growth (+1/+1) and red for shrink (−1/−1) so the sign
- *  reads at a glance. Top-left holds the ×N collapse tally, so these never clash. */
+/** A counter plate pinned to the card's top-right — cream-on-ink, tinted green for growth (+1/+1) and red for shrink (−1/−1) so the sign
+ *  reads at a glance. */
 function counterBadge(label: string, w: number, h: number): Container {
   const c = new Container();
   const grow = label.startsWith('+');
@@ -779,27 +790,6 @@ function counterBadge(label: string, w: number, h: number): Container {
   text.position.set(0, -1);
   c.addChild(g, text);
   c.position.set(w / 2 - bw / 2 - 6, -h / 2 + bh / 2 + 6);                           // top-right inset
-  return c;
-}
-
-/** A "×N" tally for a collapsed stack of identical permanents (basics/tokens),
- *  pinned to the card's top-left — the corner the P/T badge (bottom-right) and the
- *  tap glyph (centre) never reach. Cream-on-ink so it reads over any art. */
-function countBadge(n: number, w: number, h: number): Container {
-  const c = new Container();
-  const label = new Text({
-    text: `×${n}`,
-    style: new TextStyle({ fontFamily: 'Georgia, serif', fontSize: 19, fill: 0xe1d9c0, fontWeight: '700' }),
-  });
-  label.anchor.set(0.5, 0.5);
-  const bw = Math.max(label.width + 14, 30), bh = label.height + 5, r = PLATE_RADIUS;
-  const g = new Graphics();
-  g.roundRect(-bw / 2, -bh / 2, bw, bh, r).fill({ color: 0x24252c, alpha: 0.92 });   // ink face
-  g.roundRect(-bw / 2 + 0.9, -bh / 2 + 0.9, bw - 1.8, bh - 1.8, r)
-    .stroke({ width: 1.5, color: 0xe1d9c0, alpha: 0.5 });                            // cream edge
-  label.position.set(0, -1);
-  c.addChild(g, label);
-  c.position.set(-w / 2 + bw / 2 + 6, -h / 2 + bh / 2 + 6);                          // top-left inset
   return c;
 }
 
