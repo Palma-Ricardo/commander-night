@@ -28,6 +28,7 @@ import { DistributePanel } from './DistributePanel';
 import { PayPanel } from './PayPanel';
 import { RequestPanel } from './RequestPanel';
 import { CarouselBar } from './CarouselBar';
+import { StackTab } from './StackTab';
 import { TurnControls } from './TurnControls';
 import { PhaseStrip } from './PhaseStrip';
 import { FullControlBadge } from './FullControlBadge';
@@ -83,6 +84,7 @@ export function GameOverlay() {
       <ChatPanel state={state} />
 
       <ManaPool />
+      <StackTab />
 
       {/* Screen-space prompt surfaces (prompts-on-the-table §5) — each gates on
           its own kind, so at most one is up. The carousel's cards are canvas
@@ -170,7 +172,7 @@ function Ribbon({ state }: { state: GameState }) {
 const POOL_ORDER = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
 
 /** Your floating mana pool (§9): a screen-space window pinned bottom-left, out of
- *  the old prompt bar. The board nameplates show only name + life, so without this
+ *  the old prompt bar. The table shows no mana on a player's plates, so without this
  *  the pool was invisible — you could not watch mana accumulate while paying a
  *  cost. Reads my own player's `manaPool`; a pip per non-zero colour, a muted
  *  placeholder when empty, so its home on the HUD is always known. */

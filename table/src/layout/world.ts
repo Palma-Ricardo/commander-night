@@ -62,7 +62,7 @@ export const OPP_HAND_SCALE = 0.225;             // an opponent's held fan (back
 export const TAP_ANGLE = 28 * Math.PI / 180;
 
 const CARD_W = ARTBOX_TEX.w * BOARD_SCALE;       // 124 — battlefield cell width
-const CARD_H = ARTBOX_TEX.h * BOARD_SCALE;       // ~114 — battlefield cell height
+export const CARD_H = ARTBOX_TEX.h * BOARD_SCALE; // ~114 — battlefield cell height
 const LAND_W = ARTBOX_TEX.w * LAND_SCALE;        // 92 — land cell width
 const LAND_H = ARTBOX_TEX.h * LAND_SCALE;        // ~85 — land cell height
 const PILE_H = CARD_TEX.h * PILE_SCALE;          // ~118
@@ -90,19 +90,23 @@ const SEAM_MARGIN = 46;          // felt centre → first (spells) row
 const SIDE_MARGIN = 42;          // quadrant edge → row (non-pile side)
 const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate band
 const INNER_GAP = 20;            // pile column → board rows
-const HAND_GAP = 20;             // nameplate → opponent hand fan
+export const HAND_GAP = 20;      // nameplate → opponent hand fan
 const LAND_GAP = 10;             // clear gap between the (tapped-aware) land row and the nameplate
-// The seat-chip strip (commander damage, counters) hangs on the rail side of the
+// The seat-chip strip (energy and other counters) hangs on the rail side of the
 // plate — TableScene draws it 18 tall, 2 clear — so the band reserves it whether
-// or not a seat has chips today: a plate that moved when someone's commander
-// connected would be worse than a plate one row further in.
+// or not a seat has chips today: a plate that moved when someone got
+// a counter would be worse than a plate one row further in.
 const CHIP_ROOM = 22;
 
-// h matches the held-fan (see OPP_HAND_SCALE). The width carries the mockup's
-// three-part plate — turn mark, the life total at glance size, and the player
-// over their commander — so it is set by the longest thing on it, a commander
-// name, not by the shortest.
-export const NAMEPLATE = { w: 250, h: 63 } as const;
+// h matches the held-fan (see OPP_HAND_SCALE). The width carries the turn mark and
+// the player over their commander; life is on the placard. A long commander name is
+// cut to fit (`maxWidth`).
+export const NAMEPLATE = { w: 200, h: 63 } as const;
+/** A seat's life placard, in its quadrant's corner at the table center. It fits
+ *  the two zones already kept clear there: SEAM_MARGIN and CORNER_CLEAR. */
+export const PLACARD = { w: 172, h: 38 } as const;
+export const PLACARD_GAP = 4;    // placard → each of the two seams
+export const MAT_INSET = 8;      // quadrant edge → the mat's outline
 const PILE_W = CARD_TEX.w * PILE_SCALE;          // 84
 const PILE_GAP = 16;             // vertical gap between piles in the column
 const PILE_LABEL_GAP = 24;       // pile bottom → its count label baseline
@@ -183,6 +187,8 @@ export interface SeatLayout {
   player: Player;
   corner: Corner;
   quadrant: Rect;
+  mat: Rect;                       // the quadrant inset by MAT_INSET on every side
+  placard: Rect;                   // the life placard, in the center corner
   out: 1 | -1;                     // sign from the seam toward the outer edge (y)
   boardTopY: number;               // centre-y of the seam-nearest permanent row
   landRowY: number;                // centre-y of the rail-most land row (lands sit here)
@@ -244,6 +250,16 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   const seamEdge = corner.bottom ? q.y : q.y + q.h;        // felt-centre side
   const outerEdge = corner.bottom ? q.y + q.h : q.y;       // rail side
 
+  const mat: Rect = {
+    x: q.x + MAT_INSET, y: q.y + MAT_INSET, w: q.w - 2 * MAT_INSET, h: q.h - 2 * MAT_INSET,
+  };
+  // The vertical seam is a left quadrant's right edge and a right one's left edge.
+  const placard: Rect = {
+    x: corner.left ? q.x + q.w - PLACARD_GAP - PLACARD.w : q.x + PLACARD_GAP,
+    y: corner.bottom ? q.y + PLACARD_GAP : q.y + q.h - PLACARD_GAP - PLACARD.h,
+    w: PLACARD.w, h: PLACARD.h,
+  };
+
   // Piles are a vertical column at the outer horizontal elbow (§7.2 ".zones"); the
   // board rows inset past it so cards never collide with the stacks.
   const boardInset = EDGE_MARGIN + PILE_W + INNER_GAP;
@@ -283,7 +299,7 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   // Nameplate + the opponent's held fan share the band at the outer vertical edge,
   // inboard of the pile column (§7.2 ".plate"). It hugs the rail — a nameplate is
   // short, so inset it by its *own* half-height, not a pile's, or the rail carries
-  // a dead band (reviewed 2026-07-23) — plus room for the commander-damage chip
+  // a dead band (reviewed 2026-07-23) — plus room for the counter chip
   // strip, which hangs off its rail side and is what actually reaches furthest
   // out. The fan sits beside the nameplate.
   const bandY = outerEdge - out * (EDGE_MARGIN + CHIP_ROOM + NAMEPLATE.h / 2);
@@ -300,7 +316,7 @@ function seatGeometry(display: number, player: Player): SeatLayout {
     : { x: nameX - HAND_GAP - handHalf, y: bandY };
 
   return {
-    display, player, corner, quadrant: q, out,
+    display, player, corner, quadrant: q, mat, placard, out,
     boardTopY, landRowY, columns, bandY, nameplate,
     piles, handFan,
   };

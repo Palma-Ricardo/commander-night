@@ -53,7 +53,11 @@ export { applyKeyframe, applyStatePatch } from './state/apply';
 export { moveInOrder, orderHand } from './state/hand-order';
 
 // Seat colors (§6.3)
-export { SEAT_COLORS, seatColor } from './state/seat-colors';
+export { SEAT_COLORS, seatColor, seatColorNumber } from './state/seat-colors';
+
+// What the card details panel says about an object
+export { cardDetails } from './state/card-details';
+export type { DetailLine } from './state/card-details';
 
 // Sound cues for a batch of game events
 export { soundCues } from './state/sound-cues';
@@ -77,4 +81,4 @@ export { parseJoinHash, inviteUrl } from './deeplink';
 
 // Semantic test harness (§12) — the shared `window.__night` contract
 export { createCoreHarness, installHarness, sceneFromState } from './harness';
-export type { NightHarness, NightSnapshot, NightScene, SceneActor } from './harness';
+export type { NightHarness, NightSnapshot, NightScene, SceneActor, ScenePlacard } from './harness';

@@ -77,11 +77,12 @@ export class Director {
   private viewport: Size;
   private reducedMotion: boolean;
   private rightInset = 0;                  // width the open log steals from the right (§8)
-  // Width the stack pile steals from the right *while it is occupied* (#9). Held
-  // apart from `rightInset` because only the camera reserves it: the pile lays
-  // itself out against the log gutter alone, or reserving its own width would
+  // The stack pile steals width from the right *while it is occupied and shown*
+  // (#9). Held apart from `rightInset` because only the camera reserves it: the pile
+  // lays itself out against the log gutter alone, or reserving its own width would
   // walk it further left every time it changed.
-  private stackGutter = 0;
+  private stackSize = 0;
+  private stackShown = true;
 
   // ── the two clocks ──
   private presentedState?: GameState;     // last *settled* real state
@@ -185,9 +186,9 @@ export class Director {
     const after = this.controller.view();
     // The pile filling or emptying re-frames the same view (#9): the table slides
     // clear of the stack while a spell is on it, and spreads back when it resolves.
-    const gutter = stackGutterWidth(this.viewport, state.stack.length);
-    const gutterMoved = gutter !== this.stackGutter;
-    this.stackGutter = gutter;
+    const inset = this.cameraInset();
+    this.stackSize = state.stack.length;
+    const gutterMoved = this.cameraInset() !== inset;
     if (sameView(before, after) && !gutterMoved) return;
     // The camera glides on its own clock (§7.3, CAMERA_FOLLOW_MS), decoupled from the
     // step animation: a turn change eases in even when the state step itself is a cut
@@ -201,8 +202,10 @@ export class Director {
   }
 
   /** Everything the camera must frame *beside* rather than under: the open log's
-   *  gutter and, while it is occupied, the stack pile (§8, screen.ts). */
-  private cameraInset(): number { return this.rightInset + this.stackGutter; }
+   *  gutter and, while it is occupied and shown, the stack pile (§8, screen.ts). */
+  private cameraInset(): number {
+    return this.rightInset + (this.stackShown ? stackGutterWidth(this.viewport, this.stackSize) : 0);
+  }
 
   /** Retarget the camera, tweening from its current interpolated preset. A 0
    *  duration (or reduced motion, or a game/first change) cuts. */
@@ -270,6 +273,14 @@ export class Director {
     if (next === this.rightInset) return;
     this.rightInset = next;
     this.moveCameraTo(this.controller.view(), 0);
+  }
+
+  /** The stack pile was hidden or shown: glide into the room it gives back, or make
+   *  room for it. */
+  setStackShown(shown: boolean): void {
+    if (shown === this.stackShown) return;
+    this.stackShown = shown;
+    if (this.stackSize > 0) this.moveCameraTo(this.controller.view(), CAMERA_FOLLOW_MS);
   }
 
   setReducedMotion(on: boolean): void { this.reducedMotion = on; }

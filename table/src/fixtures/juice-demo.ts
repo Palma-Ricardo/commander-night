@@ -73,7 +73,7 @@ const BEATS: Beat[] = [
   },
   {
     // Every lunge kind at once: the blocked pair trade (head-on clash), while the
-    // two unblocked goblins punch their defenders' nameplates.
+    // two unblocked goblins punch their defenders' placards.
     label: 'combat damage (lunges)',
     mutate: s => {
       s.turn.phase = 'COMBAT'; s.turn.step = 'COMBAT_DAMAGE';

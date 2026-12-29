@@ -10,14 +10,20 @@ import { BASE_STEP_MS, Director } from '../src/scene/Director';
 import type { FurnitureLabels } from '../src/scene/FurnitureLabels';
 import { TableScene } from '../src/scene/TableScene';
 
-/** Call at the top of a test file that mounts a scene. */
-export function standInCanvas(): void {
+/** Call at the top of a test file that mounts a scene. Every glyph is 8 px wide, or
+ *  `em` of its font size when given. */
+export function standInCanvas(em?: number): void {
   beforeAll(() => {
     const ctx = {
-      measureText: (t: string) => ({
-        width: t.length * 8, actualBoundingBoxLeft: 0, actualBoundingBoxRight: t.length * 8,
-        actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
-      }),
+      font: '',
+      measureText(t: string) {
+        const px = Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10);
+        const width = t.length * (em === undefined ? 8 : em * px);
+        return {
+          width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+          actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
+        };
+      },
     };
     DOMAdapter.set({
       ...BrowserAdapter,
@@ -34,6 +40,7 @@ interface Internals {
   feltMesh: PerspectiveMesh;
   director: Director;
   furnitureLabels: FurnitureLabels;
+  stackWorldLayer(): void;
   actors: Map<string, CardActor>;
 }
 
@@ -47,6 +54,7 @@ export function mountScene() {
   inner.textures = { face: () => Texture.WHITE, faceDown: () => Texture.WHITE };
   inner.feltTex = Texture.WHITE;   // already baked
   inner.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 2, verticesY: 2 });
+  inner.stackWorldLayer();
   inner.director = new Director(scene);
   return {
     scene,

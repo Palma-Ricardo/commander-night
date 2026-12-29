@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worldToScreen } from '../src/camera/camera';
 import { followPings } from '../src/chrome/pings';
 import { seatPointToWorld } from '../src/layout/seat-point';
-import { NAMEPLATE, seatLayouts, WORLD } from '../src/layout/world';
+import { seatLayouts, WORLD } from '../src/layout/world';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { Effects } from '../src/render/Effects';
@@ -102,11 +102,11 @@ describe('showPing', () => {
     expect(calls).toEqual([[seatPointToWorld(seatLayouts(state), SEAT_POINT as never), seatColor(state, 'p3')]]);
   });
 
-  it('ripples on the plate of the pinger for a card with no place on the felt', () => {
+  it('ripples on the placard of the pinger for a card with no place on the felt', () => {
     const { calls, state } = shown(() => ({ card: 'gone' }));
-    const plate = seatLayouts(state).find(s => s.player.id === 'p3')!.nameplate;
+    const { placard } = seatLayouts(state).find(s => s.player.id === 'p3')!;
     expect(calls).toEqual([[
-      { x: plate.x + NAMEPLATE.w / 2, y: plate.y + NAMEPLATE.h / 2 }, seatColor(state, 'p3'),
+      { x: placard.x + placard.w / 2, y: placard.y + placard.h / 2 }, seatColor(state, 'p3'),
     ]]);
   });
 

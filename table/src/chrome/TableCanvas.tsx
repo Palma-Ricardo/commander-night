@@ -4,6 +4,7 @@
 // interaction callbacks into the shared @night/core logic:
 //
 //  • game + spots stores → the scene (table-feed.ts, which holds the first paint)
+//  • settings store → scene.setStackHidden(...)
 //  • sound board ← patch events and pings (audio/)
 //  • prompt store → scene.setPrompt(...)             (T3 board affordances + §6.4/§14)
 //  • scene click  → interact.objectClick(prompt, id) (the same router the DOM uses)
@@ -77,7 +78,7 @@ export function TableCanvas(): React.JSX.Element {
       scene.onObjectHover = (id, anchor) => {
         if (id === undefined) { hideHover('scene'); return; }
         const card = findObject(appStores.game.getState().state!, id);
-        if (card !== undefined) hoverCard(card, anchor, 'scene');
+        if (card !== undefined) hoverCard(card, anchor, 'scene', id);
       };
       // The scene reads the preview's laid-out rect to hold it open while the
       // pointer is over the panel itself (published by HoverPreview).
@@ -96,6 +97,10 @@ export function TableCanvas(): React.JSX.Element {
       };
       syncSounds();
       unsubs.push(appStores.settings.subscribe(syncSounds));
+
+      const syncStackHidden = (): void => scene.setStackHidden(appStores.settings.getState().stackHidden);
+      syncStackHidden();
+      unsubs.push(appStores.settings.subscribe(syncStackHidden));
 
       unsubs.push(followTable(appStores, scene, (game, first) => {
         // Not the director's juice: reduced motion skips that, not sound.

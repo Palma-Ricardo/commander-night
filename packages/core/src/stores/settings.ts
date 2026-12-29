@@ -16,6 +16,7 @@ export interface SettingsState {
   phaseStrip: boolean;
   volume: number;              // sound cue loudness, 0..1
   muted: boolean;
+  stackHidden: boolean;        // the stack is tucked away off the table
 }
 
 export const DEFAULT_SETTINGS: SettingsState = {
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   phaseStrip: false,
   volume: 0.6,
   muted: false,
+  stackHidden: false,
 };
 
 /** Persisted-shape version, 5 since the sound settings. It is written but not

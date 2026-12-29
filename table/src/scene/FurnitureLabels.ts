@@ -24,6 +24,8 @@ export interface LabelSpec {
 }
 
 export interface FurnitureLabel {
+  /** Its `visible` may be cleared for this refresh, to measure a label without
+   *  showing it; the next `put` shows it again. */
   readonly node: Text;
   anchor: Point;
 }
@@ -80,6 +82,7 @@ export class FurnitureLabels {
       e.pass = this.pass;
     }
     e.node.anchor.set(spec.ax, spec.ay);
+    e.node.visible = true;
     this.order.push(e);
     return e;
   }

@@ -11,6 +11,10 @@ export const CAST_THRESHOLD = 0.33;
  *  than a click. Below this, the press stays an ordinary click-to-cast. */
 export const DRAG_SLOP_PX = 6;
 
+/** How long the pointer rests on a card before its preview opens (ms). Long enough
+ *  that crossing the board to click something opens nothing. */
+export const HOVER_DWELL_MS = 350;
+
 /** How long a not-cast card takes to slide back into the fan (ms). */
 export const DRAG_HOME_MS = 180;
 

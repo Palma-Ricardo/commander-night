@@ -10,7 +10,7 @@ describe('settings store', () => {
     expect(DEFAULT_SETTINGS).toEqual({
       keyframesMode: false, autoTap: true, autoOrderTriggers: true, autoReplacement: false,
       autoPass: true, stops: { mine: ['PRE_MAIN', 'POST_MAIN'], theirs: [] }, phaseStrip: false,
-      volume: 0.6, muted: false,
+      volume: 0.6, muted: false, stackHidden: false,
     });
   });
 
@@ -25,7 +25,7 @@ describe('settings store', () => {
       keyframesMode: false, autoTap: false, autoOrderTriggers: false, autoReplacement: true,
       autoPass: false, stops: { mine: ['UPKEEP'], theirs: ['END_TURN'] }, phaseStrip: true,
     };
-    expect(load({ v: 4, ...v4 })).toEqual({ ...v4, volume: 0.6, muted: false });
+    expect(load({ v: 4, ...v4 })).toEqual({ ...v4, volume: 0.6, muted: false, stackHidden: false });
   });
 
   it('fills the fields a partial persist lacks, whatever its version', () => {
@@ -38,6 +38,11 @@ describe('settings store', () => {
       expect(load({ v: 5, stops, autoTap: 'no', muted: 1, autoPass: false }))
         .toEqual({ ...DEFAULT_SETTINGS, autoPass: false });
     }
+  });
+
+  it('loads a hidden stack, and defaults a non-boolean to shown', () => {
+    expect(load({ stackHidden: true }).stackHidden).toBe(true);
+    expect(load({ stackHidden: 'yes' }).stackHidden).toBe(false);
   });
 
   it('clamps volume to [0, 1] and defaults a non-number', () => {

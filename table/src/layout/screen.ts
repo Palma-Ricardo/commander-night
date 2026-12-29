@@ -47,7 +47,8 @@ export function isCompactViewport(viewport: Size): boolean {
 
 /** Height of the bottom band reserved for the hand. The camera fits the world
  *  into the viewport *above* this band, so every seat stays clear of the hand
- *  (design §13 exit criterion). Shared with the camera's safe area. */
+ *  (design §13 exit criterion). Shared with the camera's safe area. `.stack-tab` in
+ *  styles.css restates this formula: change both. */
 export function handBandHeight(viewport: Size): number {
   // The 150px floor is a desktop floor: on a 390px-tall landscape phone it ate
   // 40% of the screen. Below ~600px tall it relaxes to a quarter of the height
@@ -62,14 +63,16 @@ export function handBandHeight(viewport: Size): number {
  *  in the felt *left* of it and the stack pins to that inset right edge, so nothing
  *  ever tucks under the panel. 0 ⇒ the whole viewport. `handOffset` is the hand
  *  fan's horizontal scroll in px (clamped here; ignored once the hand fits), and
- *  `handOrder` the order you keep your hand in. */
+ *  `handOrder` the order you keep your hand in. With `stackShown` false the pile
+ *  waits off screen instead (`stackAnchor`). */
 export function layoutScreen(
   state: GameState, viewport: Size, rightInset = 0, spreadStack = false, handOffset = 0,
-  handOrder: readonly Id[] = [],
+  handOrder: readonly Id[] = [], stackShown = true,
 ): PlacedActor[] {
   const out: PlacedActor[] = [];
   layoutHand(state, viewport, rightInset, handOffset, handOrder, out);
-  if (spreadStack) layoutStackSpread(state, viewport, rightInset, out);
+  if (!stackShown) layoutStackHidden(state, viewport, rightInset, out);
+  else if (spreadStack) layoutStackSpread(state, viewport, rightInset, out);
   else layoutStack(state, viewport, rightInset, out);
   return out;
 }
@@ -261,7 +264,8 @@ const STACK_DEPTH_CAP = 8;           // buried-item falloff saturates here (deep
  *  the top of the stack reads at the same commanding size on every display —
  *  bounded by a quarter of the *width* too, which only bites on a tall-narrow
  *  screen (w < 1.32·h, i.e. a portrait phone), where a third of the height was a
- *  card so wide its gutter left the felt ~70px (mobile §M2). */
+ *  card so wide its gutter left the felt ~70px (mobile §M2). `.stack-tab` in
+ *  styles.css restates this formula: change both. */
 function stackFrontHeight(viewport: Size): number {
   return Math.round(Math.min(viewport.h * 0.33, viewport.w * 0.25));
 }
@@ -315,10 +319,28 @@ export function stackGutterWidth(viewport: Size, stackSize: number): number {
 }
 
 /** The screen point of the top-of-stack card's centre — where a trigger ghost
- *  should fly and where a source/target tether meets the pile (design §9, T4). */
-export function stackAnchor(viewport: Size, rightInset = 0): Point {
+ *  should fly and where a source/target tether meets the pile (design §9, T4).
+ *  Hidden, it is a card's width past the viewport's right edge at the same height,
+ *  so whatever flies there leaves the screen level with the pile. */
+export function stackAnchor(viewport: Size, rightInset = 0, stackShown = true): Point {
   const g = stackGeometry(viewport, rightInset, 1);
-  return { x: g.frontX, y: g.frontY };
+  return { x: stackShown ? g.frontX : viewport.w + g.cardW, y: g.frontY };
+}
+
+/** Every item of a hidden pile, stacked on the one off-screen point. */
+function layoutStackHidden(state: GameState, viewport: Size, rightInset: number, out: PlacedActor[]): void {
+  const { scale } = stackGeometry(viewport, rightInset, 1);
+  const at = stackAnchor(viewport, rightInset, false);
+  for (const item of state.stack) {
+    const effect = stackEffectText(item);
+    out.push({
+      key: item.id, card: item.card, objectId: item.card?.id, space: 'screen',
+      placement: {
+        ...at, rotation: 0, scale, zone: 'stack', ownerId: item.controllerId, faceUp: true,
+        ...(effect ? { stackEffect: effect } : {}),
+      },
+    });
+  }
 }
 
 function layoutStack(state: GameState, viewport: Size, rightInset: number, out: PlacedActor[]): void {

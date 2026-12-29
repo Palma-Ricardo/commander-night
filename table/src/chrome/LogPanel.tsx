@@ -34,12 +34,13 @@ export function LogPanel({ state }: { state: GameState }) {
     try { localStorage.setItem(COLLAPSE_KEY, v ? '1' : '0'); } catch { /* private mode */ }
   };
 
-  // Two right-edge reservations, kept in step with the sidebar's open/collapsed
+  // The right-edge reservations, kept in step with the sidebar's open/collapsed
   // state (§8). --rail-w is a *screen-space* gutter: the compass and prompt dock
   // read it so they sit left of the sidebar (open → its width; collapsed → the
   // slim reopen tab). setLogInset is the *camera* gutter, framing the felt clear
   // of the open panel — 0 when collapsed, so the felt spreads back under the thin
-  // tab. Re-measured on resize; retries for the async scene mount.
+  // tab; --log-inset is the same number for CSS. Re-measured on resize; retries for
+  // the async scene mount.
   //
   // Compact (phone): the open log is an *overlay drawer*, not a rail — it reserves
   // nothing, so the felt and the chrome stay where they are underneath it and
@@ -51,7 +52,9 @@ export function LogPanel({ state }: { state: GameState }) {
       const el = collapsed || compact ? null : asideRef.current;
       const width = el === null ? 0 : el.getBoundingClientRect().width;
       root.style.setProperty('--rail-w', collapsed || compact ? '2.1rem' : `${Math.round(width)}px`);
-      getActiveScene()?.setLogInset(el === null ? 0 : Math.max(0, window.innerWidth - el.getBoundingClientRect().left));
+      const inset = el === null ? 0 : Math.max(0, window.innerWidth - el.getBoundingClientRect().left);
+      root.style.setProperty('--log-inset', `${inset}px`);
+      getActiveScene()?.setLogInset(inset);
     };
     let raf = 0;
     const tick = (): void => {
@@ -64,6 +67,7 @@ export function LogPanel({ state }: { state: GameState }) {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', apply);
       root.style.setProperty('--rail-w', '0px');
+      root.style.setProperty('--log-inset', '0px');
       getActiveScene()?.setLogInset(0);
     };
   }, [collapsed, compact]);

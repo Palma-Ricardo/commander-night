@@ -118,8 +118,21 @@ export interface SceneActor {
   animating: boolean;
 }
 
+/** What a player's life placard shows (table client only). */
+export interface ScenePlacard {
+  playerId: Id;
+  /** world coordinates, like an actor's `x`/`y`. */
+  rect: { x: number; y: number; w: number; h: number };
+  life: number;
+  /** the chip labels, from life outward. */
+  chips: string[];
+}
+
 export interface NightScene {
   actors: SceneActor[];
+  placards: ScenePlacard[];
+  /** the stack pile is on screen: not hidden by the player, or a prompt needs it. */
+  stackShown: boolean;
   camera?: { view: string; x: number; y: number; scale: number };
   /** any actor is mid-flight — the auto-player's "board caught up" signal. */
   animating: boolean;
@@ -295,7 +308,7 @@ function cardsFromState(state: GameState | undefined): NightCard[] {
  *  as face-down actors (the count is public — §7.2). */
 export function sceneFromState(state: GameState | undefined): NightScene {
   const actors: SceneActor[] = [];
-  if (state === undefined) return { actors, animating: false };
+  if (state === undefined) return { actors, placards: [], stackShown: true, animating: false };
 
   const push = (key: string, zone: Zone, faceUp: boolean, objectId?: Id, ownerId?: Id): void => {
     actors.push({ key, objectId, zone, ownerId, x: 0, y: 0, faceUp, animating: false });
@@ -316,7 +329,7 @@ export function sceneFromState(state: GameState | undefined): NightScene {
 
   for (const s of state.stack) push(s.id, 'stack', true, s.card?.id, s.controllerId);
 
-  return { actors, animating: false };
+  return { actors, placards: [], stackShown: true, animating: false };
 }
 
 /** Assemble `window.__night` from the shared core + the client-supplied view

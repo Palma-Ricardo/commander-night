@@ -212,6 +212,30 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     expect(dir.cameraPreset()).toEqual(open);
   });
 
+  it('keeps no room for a hidden stack pile', () => {
+    const { dir } = spy();
+    const settle = (): void => { drain(dir); for (let i = 0; i < 40; i++) dir.tick(16); };
+    const stack = [
+      { id: 'stk', kind: 'spell' as const, controllerId: 'p1', text: [], card: mkCard('Bolt', ['INSTANT']) },
+    ];
+    dir.setStackShown(false);
+    dir.present(game('a'), []);
+    dir.showTable();
+    dir.present({ ...game('a'), stack }, STEP);
+    settle();
+    expect(dir.cameraPreset()).toEqual(camera(TABLE_VIEW, VP));
+
+    dir.setStackShown(true);
+    dir.tick(16);
+    expect(dir.cameraPreset()).not.toEqual(camera(TABLE_VIEW, VP, stackGutterWidth(VP, 1)));   // it glides
+    settle();
+    expect(dir.cameraPreset()).toEqual(camera(TABLE_VIEW, VP, stackGutterWidth(VP, 1)));
+
+    dir.setStackShown(false);
+    settle();
+    expect(dir.cameraPreset()).toEqual(camera(TABLE_VIEW, VP));
+  });
+
   it('a manual override is sticky against follow', () => {
     const { dir } = spy();
     dir.present(game('a', 'p1'), []);

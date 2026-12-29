@@ -17,7 +17,9 @@
 // when a pull-back earns its keep.
 
 import type { Id, StackItem } from '@night/core/protocol/protocol';
+import { affordanceFor } from '@night/core/state/selectors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
+import { isClickable } from './interaction';
 
 export function promptObjectIds(prompt: PromptStoreState): Id[] {
   const p = prompt.pending;
@@ -50,4 +52,29 @@ export function stackTargetIds(stack: readonly StackItem[]): Id[] {
   const out: Id[] = [];
   for (const item of stack) if (item.targets !== undefined) out.push(...item.targets);
   return out;
+}
+
+/** Whether the pending prompt offers something on the stack to click: a pile on screen
+ *  then spreads into a row, so buried cards can be reached. */
+export function promptSpreadsStack(prompt: PromptStoreState | undefined, stack: readonly StackItem[]): boolean {
+  return prompt !== undefined
+    && stack.some(({ card }) => card !== undefined && isClickable(affordanceFor(prompt, card.id)));
+}
+
+/** Whether the pending prompt asks to choose something on the stack: a hidden pile then
+ *  shows itself, and the stack tab cannot hide it. Of the prompt kinds, only
+ *  chooseTargets has candidates to pick. An ability may be named by its own id, which
+ *  is not its card's: the card is its source.
+ *
+ *  Narrower than `promptSpreadsStack` because an ability on the stack has its source
+ *  permanent's id. A mana rock with its trigger on the stack is playable at every
+ *  priority and a source for every payMana, which would keep reopening the pile just
+ *  when the stack is busy. Accepted leftover: a chooseTargets that means such a
+ *  permanent, not its ability, still opens the pile, though the permanent on the felt
+ *  is what gets clicked. */
+export function promptWantsStack(prompt: PromptStoreState | undefined, stack: readonly StackItem[]): boolean {
+  const pending = prompt?.pending;
+  return pending?.kind === 'chooseTargets'
+    && stack.some(({ id, card }) => pending.candidates.includes(id)
+      || (card !== undefined && pending.candidates.includes(card.id)));
 }

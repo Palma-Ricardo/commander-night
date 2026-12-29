@@ -1,0 +1,15 @@
+name: dressing
+description: >
+  The hero's second turn with a Hill Giant to attack with, a Clockwork Beetle that entered with two
+  +1/+1 counters, and four Islands for two Opts and a Counterspell. Two, because XMage picks a
+  spell's only possible target by itself and never asks. For the table dressing: life placards, the
+  hover details and the stack tab.
+startAt: { turn: 2 }
+opponents: passive
+seats:
+  hero:
+    battlefield: [Island x4, Hill Giant, Clockwork Beetle]
+    hand: [Opt x2, Counterspell]
+  ai1: {}
+  ai2: {}
+  ai3: {}

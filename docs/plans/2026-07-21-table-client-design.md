@@ -526,9 +526,10 @@ All of these live in world space, at their owner's outer elbow (§7.2).
   projected into world space on the first frame (§6.2).
 - **Two ways to read a card, and they are not interchangeable.** The hand reads by **lift** — the
   card grows and rises in place, on plain hover, no modifier. Everywhere else reads by the **preview
-  panel**, which since 2026-07-30 is held behind **Alt**. The asymmetry is the point: the lift is
+  panel**, which opens after the pointer has rested on the card for a moment, or at once with **Alt**
+  (2026-12-28-expanded-client-design.md §6.3). The asymmetry is the point: the lift is
   small, local, and covers nothing, so it is free to fire whenever the pointer lands; the panel is a
-  big opaque rectangle beside the pointer, and on bare hover it fired constantly while the player was
+  big opaque rectangle beside the pointer, and without the wait it fired constantly while the player was
   merely crossing the board to click something. Alt+wheel magnifies whichever is up, each with its
   own ceiling (hand ~4× at the card, panel 2.2×).
 
@@ -544,9 +545,9 @@ Driven entirely by §4 events. First pass, in the order they earn their keep:
 | `hidden` library→hand (an opponent's draw) | a back flies off their deck into their fan. It is the *only* signal — the card has no id on our side, so nothing else about the table changes but a count. Two paths, because the fan is capped at ten (§7.2): under the cap the new back **is** an actor and takes its origin + arc from the `hidden` event exactly as an identified card takes them from a `move`; at or past the cap no actor is created at all, so an ephemeral back is flown instead and dissolves into the fan (Issues.txt #16) |
 | `move` hand→battlefield (`play`, land) | short direct arc, softer landing |
 | `tap` / `untap` | 90° rotation with overshoot ease; `forMana` adds a brief mana-coloured pip toward the pool |
-| `attack` | attacker marches to the border its quadrant shares with its defender's — a row along the horizontal seam, a column along the vertical seam, or the table's centre corner (tilted 45° toward the diagonal) — crossing the line slightly; chalk arrow drawn on the felt under the cards; defender's nameplate turns to danger with incoming damage |
+| `attack` | attacker marches to the border its quadrant shares with its defender's — a row along the horizontal seam, a column along the vertical seam, or the table's centre corner (tilted 45° toward the diagonal) — crossing the line slightly; chalk arrow drawn on the felt under the cards; defender's nameplate and life placard turn to danger, and the placard carries the incoming amount |
 | `block` | blocker stands directly across the border from its attacker, in line with it and matching its rotation; the blocked attacker backs onto its own side; the pair rims to a common colour |
-| `damage` (combat) | whoever is punching lunges there-and-back: an attacker at the defender's nameplate, or falling just short into the blocker that stopped it, and a blocker back at its attacker; the impact flash, damage number and screen-shake land at the moment of the hit, not at takeoff |
+| `damage` (combat) | whoever is punching lunges there-and-back: an attacker at the defender's life placard, or falling just short into the blocker that stopped it, and a blocker back at its attacker; the impact flash, damage number and screen-shake land at the moment of the hit, not at takeoff |
 | `life` | number tumbles up/down at the seat; red vignette pulse on large losses |
 | `move` battlefield→graveyard (`destroy`) | card desaturates, tips over, falls onto the graveyard pile |
 | `move` …→graveyard (`sacrifice`) | different read from destroy: brief self-consuming flash, no attacker arrow |

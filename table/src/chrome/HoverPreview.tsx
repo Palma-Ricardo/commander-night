@@ -14,7 +14,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useStore } from 'zustand';
-import { appScryfall } from '../app';
+import { cardDetails } from '@night/core/state/card-details';
+import { appScryfall, appStores } from '../app';
 import { hoverCard, hoverStore, setPreviewRect } from './hover';
 import { previewPosition } from './preview-position';
 import { TextFrame } from './CardView';
@@ -81,6 +82,21 @@ export function HoverPreview() {
           {card.text.map((l, i) => <p key={i}><ManaText text={l} /></p>)}
         </div>
       )}
+      <HoverDetails />
+    </div>
+  );
+}
+
+/** What the hovered object is and what has happened to it, from the live state: it
+ *  can change under a resting pointer. */
+function HoverDetails() {
+  const objectId = useStore(hoverStore, s => s.objectId);
+  const state = useStore(appStores.game, s => s.state);
+  const lines = objectId !== undefined && state !== undefined ? cardDetails(state, objectId) : [];
+  if (lines.length === 0) return null;
+  return (
+    <div className="hover-details">
+      {lines.map((l, i) => <p key={i} className={`detail-${l.kind}`}>{l.text}</p>)}
     </div>
   );
 }
