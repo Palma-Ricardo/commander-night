@@ -67,7 +67,7 @@ describe('the incoming damage chip', () => {
     state.turn = { ...state.turn, phase: 'COMBAT', step };
     t.scene.present(state);
     t.settle();
-    const { placardSpecs } = t.inner as unknown as { placardSpecs: { rect: Rect; stroke?: { color: number } }[] };
+    const { placardSpecs } = t.inner.world as unknown as { placardSpecs: { rect: Rect; stroke?: { color: number } }[] };
     const { x, y } = seatLayouts(state).find(s => s.player.id === 'p2')!.placard;
     const edge = placardSpecs.find(s => s.rect.x === x && s.rect.y === y)!.stroke!.color;
     return { chips: incomingOn(t), danger: edge !== seatColorNumber(state, 'p2') };

@@ -79,7 +79,7 @@ describe('CardActor.pose', () => {
 
   it('a dimmed seat dims the whole card; the exile fade is the face alone', () => {
     const actor = actorAt(at());
-    actor.view.alpha = 0.4;            // how the scene dims a seat
+    actor.alpha = 0.4;                 // how the scene dims a seat
     expect(actor.pose()).toMatchObject({ alpha: 0.4, fade: 1 });
     actor.chill(200);
     expect(actor.pose()).toMatchObject({ alpha: 0.4, fade: 0.55 });

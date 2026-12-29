@@ -3,11 +3,11 @@
 // (node has no canvas). `mount` never runs, so its DOM listeners are not attached.
 
 import { beforeAll } from 'vitest';
-import { BrowserAdapter, DOMAdapter, PerspectiveMesh, Texture } from 'pixi.js';
+import { BrowserAdapter, DOMAdapter, Texture } from 'pixi.js';
 import type { ICanvas } from 'pixi.js';
 import type { CardActor } from '../src/render/CardActor';
+import { World2D } from '../src/render/world/World2D';
 import { BASE_STEP_MS, Director } from '../src/scene/Director';
-import type { FurnitureLabels } from '../src/scene/FurnitureLabels';
 import { TableScene } from '../src/scene/TableScene';
 
 /** Call at the top of a test file that mounts a scene. Every glyph is 8 px wide, or
@@ -36,11 +36,8 @@ export function standInCanvas(em?: number): void {
 interface Internals {
   app: unknown;
   textures: unknown;
-  feltTex: Texture;
-  feltMesh: PerspectiveMesh;
+  world: World2D;
   director: Director;
-  furnitureLabels: FurnitureLabels;
-  stackWorldLayer(): void;
   actors: Map<string, CardActor>;
 }
 
@@ -52,9 +49,7 @@ export function mountScene() {
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
   };
   inner.textures = { face: () => Texture.WHITE, faceDown: () => Texture.WHITE };
-  inner.feltTex = Texture.WHITE;   // already baked
-  inner.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 2, verticesY: 2 });
-  inner.stackWorldLayer();
+  inner.world = new World2D(() => Texture.WHITE);
   inner.director = new Director(scene);
   return {
     scene,

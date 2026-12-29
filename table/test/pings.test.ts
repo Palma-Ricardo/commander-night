@@ -27,7 +27,7 @@ function table() {
   scene.present(state, []);
   m.settle();
   const inner = m.inner as unknown as {
-    pointer?: Point; effects: Effects; actors: Map<string, CardActor>;
+    pointer?: Point; world: { effects: Effects }; actors: Map<string, CardActor>;
     director: typeof m.inner.director;
     handleActorOver(a: CardActor, e: unknown): void;
   };
@@ -86,7 +86,7 @@ describe('showPing', () => {
 
   const shown = (target: (t: ReturnType<typeof table>) => PingTarget, playerId = 'p3') => {
     const t = table();
-    const ripple = vi.spyOn(t.inner.effects, 'pingRipple');
+    const ripple = vi.spyOn(t.inner.world.effects, 'pingRipple');
     t.scene.showPing({ n: 1, playerId, target: target(t) }, t.state);
     return { ...t, calls: ripple.mock.calls };
   };
@@ -121,9 +121,9 @@ describe('showPing', () => {
 
   it('leaves no effect behind once the ripple has run', () => {
     const { inner } = shown(() => SEAT_POINT);
-    expect(inner.effects.active).toBe(true);
+    expect(inner.world.effects.active).toBe(true);
     for (let i = 0; i < 100; i++) inner.director.tick(16);
-    expect(inner.effects.active).toBe(false);
+    expect(inner.world.effects.active).toBe(false);
   });
 });
 

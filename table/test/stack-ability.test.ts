@@ -44,7 +44,7 @@ function setup(state = table()) {
     pointer?: { x: number; y: number };
     handleActorOver(a: unknown, e: unknown): void;
     actorByObject(id: Id): unknown;
-    effects: { pingRipple: (...a: unknown[]) => void };
+    world: { effects: { pingRipple: (...a: unknown[]) => void } };
     tether: (...a: unknown[]) => void;
   };
   const actor = (key: string) => t.inner.actors.get(key)!;
