@@ -52,13 +52,18 @@ final class Placement {
         return row.spot(index, row.columns);
     }
 
+    /** Whether a card at {@code spot} would cover, or be covered by, one of {@code occupied}. */
+    static boolean taken(Spot spot, Collection<Spot> occupied) {
+        return occupied.stream().anyMatch(s -> Math.abs(s.u() - spot.u()) < TAKEN_U
+                && Math.abs(s.v() - spot.v()) < TAKEN_V);
+    }
+
     /** The first free slot; on a full grid, a cascade over it. */
     static Spot defaultSpot(Row row, Collection<Spot> occupied) {
         int capacity = row.capacity();
         for (int i = 0; i < capacity; i++) {
             Spot slot = slot(row, i);
-            if (occupied.stream().noneMatch(s -> Math.abs(s.u() - slot.u()) < TAKEN_U
-                    && Math.abs(s.v() - slot.v()) < TAKEN_V)) {
+            if (!taken(slot, occupied)) {
                 return slot;
             }
         }

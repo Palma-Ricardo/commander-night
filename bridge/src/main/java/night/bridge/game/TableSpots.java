@@ -7,16 +7,19 @@ import night.bridge.proto.CardSpot;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Where every battlefield card of one game lies (protocol §10.2). Every seat's pump reads and
  * writes this table, so it is guarded by its own lock, and nothing here calls out while holding
  * it. A card keeps its entry for the whole game, so one that leaves and comes back under the
- * same seat finds its old spot.
+ * same seat finds its old spot, unless another card has taken it meanwhile.
  */
 final class TableSpots {
 
@@ -26,29 +29,44 @@ final class TableSpots {
 
     private final Object lock = new Object();
     private final Map<String, CardSpot> spots = new LinkedHashMap<>();
+    /** By seat, the unattached permanents of its battlefield as {@link #ensure} last saw it. */
+    private final Map<String, Set<String>> lastSeen = new HashMap<>();
 
     /**
-     * Gives a default spot to each of {@code seat}'s unattached permanents that has none, or whose
-     * spot is on another seat. {@code battlefield} is all of that seat's permanents.
+     * Gives a default spot to each of {@code seat}'s unattached permanents that has none, whose
+     * spot is on another seat, or that is back on the battlefield to find its spot taken. A card
+     * that never left stays where it is: players may overlap cards on purpose. {@code battlefield}
+     * is all of that seat's permanents.
      *
      * @return the newly assigned spots
      */
     List<CardSpot> ensure(String seat, List<Perm> battlefield) {
         synchronized (lock) {
+            List<Perm> cards = battlefield.stream().filter(p -> !p.attached()).toList();
+            Set<String> before = lastSeen.getOrDefault(seat, Set.of());
+            lastSeen.put(seat, cards.stream().map(Perm::id).collect(Collectors.toSet()));
+
             Map<Row, List<Spot>> occupied = new EnumMap<>(Row.class);
             for (Row row : Row.values()) {
                 occupied.put(row, new ArrayList<>());
             }
-            List<Perm> homeless = new ArrayList<>();
-            for (Perm perm : battlefield) {
-                if (perm.attached()) {
-                    continue;
-                }
-                CardSpot spot = spots.get(perm.id());
-                if (spot == null || !spot.seat().equals(seat)) {
-                    homeless.add(perm);
+            List<Perm> arrived = new ArrayList<>();
+            for (Perm perm : cards) {
+                Optional<Spot> kept = keptSpot(seat, perm);
+                if (kept.isPresent() && before.contains(perm.id())) {
+                    occupied.get(Placement.rowOf(perm.types())).add(kept.get());
                 } else {
-                    occupied.get(Placement.rowOf(perm.types())).add(new Spot(spot.u(), spot.v()));
+                    arrived.add(perm);
+                }
+            }
+            List<Perm> homeless = new ArrayList<>();
+            for (Perm perm : arrived) {
+                List<Spot> row = occupied.get(Placement.rowOf(perm.types()));
+                Optional<Spot> kept = keptSpot(seat, perm).filter(spot -> !Placement.taken(spot, row));
+                if (kept.isPresent()) {
+                    row.add(kept.get());
+                } else {
+                    homeless.add(perm);
                 }
             }
             List<CardSpot> assigned = new ArrayList<>();
@@ -97,6 +115,12 @@ final class TableSpots {
         synchronized (lock) {
             return List.copyOf(spots.values());
         }
+    }
+
+    /** The spot {@code perm} already has on {@code seat}. Callers hold the lock. */
+    private Optional<Spot> keptSpot(String seat, Perm perm) {
+        return Optional.ofNullable(spots.get(perm.id())).filter(spot -> spot.seat().equals(seat))
+                .map(spot -> new Spot(spot.u(), spot.v()));
     }
 
     /** Callers hold the lock. */

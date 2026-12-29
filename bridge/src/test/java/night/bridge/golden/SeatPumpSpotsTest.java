@@ -206,6 +206,37 @@ class SeatPumpSpotsTest {
         assertEquals(List.of("TablePlaced", "StatePatch", "StateKeyframe", "TableLayoutMsg"), kinds(toA));
     }
 
+    /** Every seat was told the old spot, so the fresh one has to go out again, before the state. */
+    @Test
+    void aCardThatComesBackToATakenSpotIsToldItsNewOneEverywhere() throws Exception {
+        bothSee(without(paladin));
+        CardSpot old = spotOf(squire);
+        show(a, without(squire));
+        show(b, without(squire));
+        settle();
+        CardSpot taker = spotOf(paladin);
+        assertEquals(List.of(old.u(), old.v()), List.of(taker.u(), taker.v()), "the slot was reused");
+        toA.clear();
+        toB.clear();
+
+        show(a, board());
+        settle();
+        assertEquals(List.of("TablePlaced", "StatePatch"), kinds(toA));
+        TablePlaced placed = last(toA, TablePlaced.class);
+        CardSpot fresh = placed.spots().getFirst();
+        assertEquals(squire, fresh.card());
+        assertNotEquals(old, fresh);
+        assertEquals(new TablePlaced(GAME.toString(), List.of(fresh), null, null), placed);
+        assertEquals(List.of(placed), toB);
+
+        show(b, board());
+        settle();
+        assertEquals(List.of("TablePlaced", "StatePatch"), kinds(toB), "B agrees, so nothing is reassigned");
+        assertEquals(2, toA.size());
+        assertEquals(fresh, spotOf(squire));
+        assertEquals(taker, spotOf(paladin));
+    }
+
     @Test
     void aCardThatChangesControllerIsPlacedOnItsNewSeat() throws Exception {
         bothSee(board());
@@ -462,6 +493,10 @@ class SeatPumpSpotsTest {
         b(new GameResync("r" + commands++, GAME.toString()));
         settle();
         return last(toB, TableLayoutMsg.class).spots().stream().filter(s -> s.seat().equals(seat)).toList();
+    }
+
+    private CardSpot spotOf(String card) throws Exception {
+        return spotsOf(A).stream().filter(s -> s.card().equals(card)).findFirst().orElseThrow();
     }
 
     private static Set<String> cards(List<CardSpot> spots) {
