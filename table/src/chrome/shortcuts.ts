@@ -81,9 +81,10 @@ export function createKeyHandlers() {
 
     // Camera keys first — never game shortcuts, so they cannot steal a prompt.
     // By physical key: Shift, down while Full Control is held, changes `e.key`.
-    const seat = /^Digit([1-4])$/.exec(e.code)?.[1];
-    if (seat !== undefined) { e.preventDefault(); scene?.focusSeat(Number(seat) - 1); return; }
-    if (e.code === 'Backquote' || e.code === 'Digit0') { e.preventDefault(); scene?.showTable(); return; }
+    // With NumLock off, numpad 4 is an arrow and falls through to seeking.
+    const digit = e.key.startsWith('Arrow') ? undefined : /^(?:Digit|Numpad)([0-4])$/.exec(e.code)?.[1];
+    if (digit !== undefined && digit !== '0') { e.preventDefault(); scene?.focusSeat(Number(digit) - 1); return; }
+    if (e.code === 'Backquote' || digit === '0') { e.preventDefault(); scene?.showTable(); return; }
 
     // Seeking (§4.4): arrows push the open carousel's strip by one card, else the
     // hand fan (#8 — both scroll now; the scene owns the clamp, since only it

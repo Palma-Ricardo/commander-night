@@ -118,7 +118,7 @@ describe('key handlers', () => {
 
   const stubScene = (picked: string[] = []) => {
     const scene = {
-      focusSeat: vi.fn(), showTable: vi.fn(),
+      focusSeat: vi.fn(), showTable: vi.fn(), scrollHandBy: vi.fn(),
       beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
     };
     setActiveScene(scene as unknown as TableScene);
@@ -136,6 +136,17 @@ describe('key handlers', () => {
     keys.keydown(ev(')', BODY, { ...ctrlShift, code: 'Digit0' }));
     expect(scene.focusSeat.mock.calls).toEqual([[1], [3]]);
     expect(scene.showTable).toHaveBeenCalledTimes(3);
+  });
+
+  it('play the camera keys from the numpad, but not its arrows', () => {
+    const scene = stubScene();
+    const keys = createKeyHandlers();
+    keys.keydown(ev('3', BODY, { code: 'Numpad3' }));
+    keys.keydown(ev('0', BODY, { code: 'Numpad0' }));
+    keys.keydown(ev('ArrowLeft', BODY, { code: 'Numpad4' }));   // NumLock off: seeks the hand
+    expect(scene.focusSeat.mock.calls).toEqual([[2]]);
+    expect(scene.showTable).toHaveBeenCalledTimes(1);
+    expect(scene.scrollHandBy.mock.calls).toEqual([[-1]]);
   });
 
   it.each([['on its own', 'q', {}, false], ['while Full Control is held', 'Q', ctrlShift, true]] as const)(

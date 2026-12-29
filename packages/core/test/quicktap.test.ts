@@ -109,6 +109,10 @@ let sent: { promptId: number; answer: AnswerValue }[];
 let reply: () => Promise<CommandReply>;
 
 const present = (pending: Prompt): void => stores.prompt.setState({ pending, ...emptyScratch() });
+/** The board once these sources are tapped. */
+const showTapped = (...ids: string[]): void => stores.game.setState({
+  state: board([forest, island, swamp].map(p => ({ ...p, tapped: ids.includes(p.id) }))),
+});
 const promptDone = (): void => stores.prompt.setState({ pending: undefined, ...emptyScratch() });
 const tap = (promptId: number, objectId: string) => ({ promptId, answer: { type: 'object', objectId } });
 const queue = () => stores.controls.getState().tapQueue;
@@ -145,9 +149,11 @@ describe('wireTapQueue', () => {
     stores.prompt.setState({ selected: ['x'] });           // scratch churn on the same ask
     expect(sent).toEqual([tap(1, 'forest')]);
     promptDone();
+    showTapped('forest');
     expect(sent).toHaveLength(1);
     present(priority(mana('island', 'swamp'), { promptId: 2 }));
     expect(sent).toEqual([tap(1, 'forest'), tap(2, 'island')]);
+    showTapped('forest', 'island');
     present(priority(mana('swamp'), { promptId: 3 }));
     present(priority({}, { promptId: 4 }));
     expect(sent).toEqual([tap(1, 'forest'), tap(2, 'island'), tap(3, 'swamp')]);
@@ -167,6 +173,7 @@ describe('wireTapQueue', () => {
     expect(pending()).toEqual(['swamp', 'forest']);
     promptDone();
     expect(pending()).toEqual(['swamp', 'forest']);
+    showTapped('swamp');
     present(priority(mana('forest'), { promptId: 2 }));
     expect(pending()).toEqual(['forest']);
     present(priority({}, { promptId: 3 }));
@@ -176,10 +183,47 @@ describe('wireTapQueue', () => {
   it('stops the queue when a queued source is no longer tappable', () => {
     present(priority(all));
     actions.floatAllMana();
+    showTapped('forest');
     present(priority(mana('swamp'), { promptId: 2 }));     // island is next, but gone
     present(priority(all, { promptId: 3 }));
     expect(sent).toEqual([tap(1, 'forest')]);
     expect(pending()).toEqual([]);
+  });
+
+  it('stops the queue when the engine ignored the last tap', () => {
+    present(priority(all));
+    actions.floatAllMana();
+    promptDone();
+    present(priority(all, { promptId: 2 }));               // forest still untapped, still listed
+    expect(sent).toEqual([tap(1, 'forest')]);
+    expect(pending()).toEqual([]);
+    present(priority(all, { promptId: 3 }));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('counts a source that left the battlefield as tapped', () => {
+    present(priority(all));
+    actions.floatAllMana();
+    stores.game.setState({ state: board([island, swamp]) });
+    present(priority(mana('island', 'swamp'), { promptId: 2 }));
+    expect(sent).toEqual([tap(1, 'forest'), tap(2, 'island')]);
+  });
+
+  it.each([
+    ['tapped: goes on', ['forest'], [tap(1, 'forest'), tap(2, 'island')]],
+    ['untapped: stops', [], [tap(1, 'forest')]],
+  ])('waits for a current state before judging the last tap (%s)', (_, tapped, expected) => {
+    present(priority(all));
+    actions.floatAllMana();
+    stores.game.setState({ syncMode: 'awaitingKeyframe' });
+    present(priority(mana('island', 'swamp'), { promptId: 2 }));
+    expect(sent).toEqual([tap(1, 'forest')]);
+    expect(queue()).toEqual(['island', 'swamp']);
+    stores.game.setState({
+      state: board([{ ...forest, tapped: tapped.length > 0 }, island, swamp]), syncMode: 'live',
+    });
+    expect(sent).toEqual(expected);
+    expect(queue()).toEqual(tapped.length > 0 ? ['swamp'] : []);
   });
 
   it.each([
@@ -225,6 +269,7 @@ describe('wireTapQueue', () => {
     expect(sent).toEqual([tap(1, 'forest')]);
     actions.setFullControl({ fullControlLatched: false });
     actions.setFullControl({ fullControlLatched: true });
+    showTapped('forest');
     present(priority(mana('island', 'swamp'), { promptId: 2 }));
     expect(sent).toHaveLength(1);
   });

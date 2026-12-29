@@ -41,7 +41,7 @@ export function pendingTaps({ tapping, tapQueue }: ControlsState): Id[] {
  *
  *  As in wireAutoPass, an ask that has had any answer submitted is never
  *  answered from here again: a refused tap leaves its ask to the player and
- *  drops the queue. */
+ *  drops the queue. So does a tap whose source is still untapped at the next ask. */
 export function wireTapQueue(
   stores: Stores, answer: (promptId: number, a: AnswerValue) => void): () => void {
   let submitted: string | undefined;   // the last ask seen with an answer on its way
@@ -60,8 +60,14 @@ export function wireTapQueue(
     const key = `${p.gameId}#${p.promptId}`;
     if (inflight) { submitted = key; return; }
 
-    const [head, ...rest] = stores.controls.getState().tapQueue;
-    if (head === undefined || submitted === key || !canTapForMana(p, head)) { stop(); return; }
+    if (submitted === key) { stop(); return; }
+
+    const { state, syncMode } = stores.game.getState();
+    if (state === undefined || syncMode !== 'live') return;   // the keyframe re-runs this
+    const { tapQueue: [head, ...rest], tapping } = stores.controls.getState();
+    // XMage ignores a tap it does not accept and just asks again.
+    const ignored = me(state)?.battlefield.some(card => card.id === tapping && !card.tapped) === true;
+    if (head === undefined || ignored || !canTapForMana(p, head)) { stop(); return; }
     submitted = key;
     // Answer before popping: popping the last tap with the ask still open would
     // let Auto Pass answer it.
@@ -69,6 +75,10 @@ export function wireTapQueue(
     stores.controls.setState({ tapQueue: rest, tapping: head });
   };
 
-  const unsubs = [stores.prompt.subscribe(evaluate), stores.controls.subscribe(evaluate)];
+  const unsubs = [
+    stores.prompt.subscribe(evaluate),
+    stores.controls.subscribe(evaluate),
+    stores.game.subscribe(evaluate),
+  ];
   return () => unsubs.forEach(unsubscribe => unsubscribe());
 }
