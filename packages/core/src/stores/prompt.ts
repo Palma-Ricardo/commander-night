@@ -43,7 +43,21 @@ export interface PromptStoreState {
    *  the scratch reset like `intent`; read by the §5.6 rescind detector to
    *  tell a server-side rescind from the player's own Cancel. */
   lastAnswer?: AnswerValue;
+  /** promptKey of the ask a §9 skip was sent against. XMage drops the ask it is
+   *  waiting on when a skip lands, but nothing retires the prompt here until the
+   *  next ask; an answer sent meanwhile parks and lands on that next one. So
+   *  nothing automatic answers a skipped ask (isSkippedAsk). The player still
+   *  can: `stack` on an empty stack leaves the ask standing. Outside emptyScratch,
+   *  because a reconnect re-presents the same ask; route clears it. */
+  skippedAsk?: string;
 }
+
+/** One ask, across games: promptIds restart with each game. */
+export const promptKey = (p: Prompt): string => `${p.gameId}#${p.promptId}`;
+
+/** A skip was sent against the pending ask (see `skippedAsk`). */
+export const isSkippedAsk = ({ pending, skippedAsk }: PromptStoreState): boolean =>
+  pending !== undefined && skippedAsk === promptKey(pending);
 
 export const emptyScratch = (): Omit<PromptStoreState, 'pending'> =>
   ({ selected: [], inflight: false, manaProbe: undefined, cantPay: [], actedOn: undefined,

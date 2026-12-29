@@ -9,6 +9,7 @@ import type { Prompt, ServerMsg, StateKeyframe } from '../src/protocol/protocol'
 import { PendingCommands } from '../src/net/pending';
 import { route, type RouteCtx } from '../src/net/route';
 import { SessionWriter } from '../src/net/session';
+import { isSkippedAsk } from '../src/stores/prompt';
 import { createStores, type Stores } from '../src/stores';
 import { KEYS, memoryKV, type KV } from '../src/stores/storage';
 
@@ -93,6 +94,24 @@ describe('route', () => {
     const next = { ...prompt, promptId: prompt.promptId + 1, seq: prompt.seq + 1 };
     route(next, ctx);
     expect(stores.prompt.getState().pending?.promptId).toBe(next.promptId);
+  });
+
+  it('the skipped-ask mark lives as long as its ask, across a re-presented one', () => {
+    const mark = () => stores.prompt.getState().skippedAsk;
+    const skip = () => {
+      const { gameId, promptId } = stores.prompt.getState().pending!;
+      stores.prompt.setState({ skippedAsk: `${gameId}#${promptId}` });
+    };
+    route(prompt, ctx);
+    skip();
+    route({ ...prompt, seq: prompt.seq + 1 }, ctx);          // a reconnect sends it again
+    expect(isSkippedAsk(stores.prompt.getState())).toBe(true);
+    const next = { ...prompt, promptId: prompt.promptId + 1, seq: prompt.seq + 2 };
+    route(next, ctx);
+    expect(mark()).toBeUndefined();
+    skip();
+    route({ t: 'game.promptDone', seq: 901, gameId: prompt.gameId, promptId: next.promptId, reason: 'answered' }, ctx);
+    expect(mark()).toBeUndefined();
   });
 
   describe('causeId — the follow-up ask knows what raised it', () => {

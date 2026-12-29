@@ -366,6 +366,17 @@ describe('wireAutoManaSolver', () => {
     expect(sent).toEqual([{ kind: 'tap', promptId: 70, what: 'forest' }]);
   });
 
+  it('toggling on does not solve an ask a skip was sent against', () => {
+    stores.game.setState({ autoMana: false });
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    stores.prompt.setState({ skippedAsk: 'g1#70' });
+    stores.game.setState({ autoMana: true });
+    expect(sent).toEqual([]);
+    route(ask(71, '{G}', ['forest'], 3), ctx);
+    expect(sent).toEqual([{ kind: 'tap', promptId: 71, what: 'forest' }]);
+  });
+
   it('toggling off mid-payment clears the paying badge immediately', () => {
     route(keyframe(1, [forest]), ctx);
     route(ask(70, '{G}', ['forest'], 2), ctx);

@@ -103,8 +103,11 @@ describe('leaveGame (play again, protocol §5)', () => {
     stores.session.setState({ resume: { gameId: 'g1', lastSeq: 42 } });
     kv.set(KEYS.resume, JSON.stringify({ gameId: 'g1', lastSeq: 42 }));
 
+    stores.prompt.setState({ skippedAsk: 'g1#7' });
+
     actions.leaveGame();
 
+    expect(stores.prompt.getState().skippedAsk).toBeUndefined();
     expect(stores.game.getState()).toMatchObject({ state: undefined, over: undefined, lastAppliedSeq: -1 });
     expect(stores.log.getState().entries).toEqual([]);
     expect(stores.prompt.getState().pending).toBeUndefined();

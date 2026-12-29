@@ -418,3 +418,80 @@ describe('Pass Until Response', () => {
     warn.mockRestore();
   });
 });
+
+// A skip makes XMage drop the ask it is waiting on, but that ask stays pending here
+// until the next one. An answer to it would park and land on the seat's next ask.
+describe('an ask a skip was sent against', () => {
+  const skip = (): void => void actions.setSkip('endOfTurn');
+
+  it('is not passed when Full Control is unlatched after Pass Turn', () => {
+    actions.setFullControl({ fullControlLatched: true });
+    present(priority());
+    skip();
+    actions.setFullControl({ fullControlLatched: false });
+    expect(sent).toEqual([]);
+  });
+
+  it('is not passed when a stop is cleared, or the strip toggled, after Pass Turn', () => {
+    show(board({ step: 'PRE_MAIN', active: 'me' }));
+    present(priority());                                     // held by the stop
+    skip();
+    show(board({ step: 'END_TURN', active: 'me' }));
+    actions.toggleStop('mine', 'UPKEEP');
+    actions.setSetting('phaseStrip', true);
+    show(board({ step: 'PRE_MAIN', active: 'me' }));
+    actions.toggleStop('mine', 'PRE_MAIN');
+    expect(sent).toEqual([]);
+  });
+
+  it('is not judged late, when the state it was waiting for arrives', () => {
+    stores.game.setState({ syncMode: 'awaitingKeyframe' });
+    present(priority());
+    skip();
+    stores.game.setState({ state: board(), syncMode: 'live' });
+    expect(sent).toEqual([]);
+  });
+
+  it('is not answered by Enter, which does not arm either', () => {
+    present(priority(INSTANT));
+    skip();
+    actions.passUntilResponse();
+    expect(sent).toEqual([]);
+    expect(passUntil()).toBeUndefined();
+  });
+
+  it('ends a Pass Until Response that was still waiting to answer it', () => {
+    stores.game.setState({ syncMode: 'awaitingKeyframe' });
+    stores.controls.setState(armed());
+    present(priority());
+    skip();
+    stores.game.setState({ state: board(), syncMode: 'live' });
+    expect(sent).toEqual([]);
+    expect(passUntil()).toBeUndefined();
+  });
+
+  it('can still be passed by hand: "resolve stack" on an empty stack drops nothing', () => {
+    show(board({ step: 'PRE_MAIN', active: 'me' }));
+    present(priority());
+    void actions.setSkip('stack');
+    void actions.answerPrompt(1, PASS);
+    expect(sentIds()).toEqual([1]);
+  });
+
+  it('does not stop the next ask from being passed', () => {
+    actions.setFullControl({ fullControlLatched: true });
+    present(priority());
+    skip();
+    actions.setFullControl({ fullControlLatched: false });
+    present(priority({}, { promptId: 2 }));
+    expect(sentIds()).toEqual([2]);
+  });
+
+  it('is unaffected by canceling a skip', () => {
+    actions.setFullControl({ fullControlLatched: true });
+    present(priority());
+    void actions.setSkip('cancel');
+    actions.setFullControl({ fullControlLatched: false });
+    expect(sentIds()).toEqual([1]);
+  });
+});

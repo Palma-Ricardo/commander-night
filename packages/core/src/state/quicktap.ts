@@ -5,6 +5,7 @@
 import type { AnswerValue, GameState, Id, Prompt } from '../protocol/protocol';
 import type { Stores } from '../stores';
 import type { ControlsState } from '../stores/controls';
+import { isSkippedAsk, promptKey } from '../stores/prompt';
 import { commanderColorsOf, sourceProduction } from './automana';
 import { isPlainPriority } from './autopass';
 import { me } from './selectors';
@@ -41,7 +42,8 @@ export function pendingTaps({ tapping, tapQueue }: ControlsState): Id[] {
  *
  *  As in wireAutoPass, an ask that has had any answer submitted is never
  *  answered from here again: a refused tap leaves its ask to the player and
- *  drops the queue. So does a tap whose source is still untapped at the next ask. */
+ *  drops the queue. So does a tap whose source is still untapped at the next ask,
+ *  and a skip sent against the pending one. */
 export function wireTapQueue(
   stores: Stores, answer: (promptId: number, a: AnswerValue) => void): () => void {
   let submitted: string | undefined;   // the last ask seen with an answer on its way
@@ -54,13 +56,14 @@ export function wireTapQueue(
   };
 
   const evaluate = (): void => {
-    const { pending: p, inflight } = stores.prompt.getState();
+    const prompt = stores.prompt.getState();
+    const { pending: p, inflight } = prompt;
     if (p === undefined) return;
     if (!isPlainPriority(p)) { stop(); return; }
-    const key = `${p.gameId}#${p.promptId}`;
+    const key = promptKey(p);
     if (inflight) { submitted = key; return; }
 
-    if (submitted === key) { stop(); return; }
+    if (submitted === key || isSkippedAsk(prompt)) { stop(); return; }
 
     const { state, syncMode } = stores.game.getState();
     if (state === undefined || syncMode !== 'live') return;   // the keyframe re-runs this

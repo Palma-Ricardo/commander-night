@@ -32,6 +32,7 @@
 import type { Card, GameState, Id, Player, Prompt } from '../protocol/protocol';
 import type { Stores } from '../stores';
 import { isFullControl } from '../stores/controls';
+import { isSkippedAsk } from '../stores/prompt';
 import { findObject, me } from './selectors';
 import { parseManaCost } from './mana';
 
@@ -461,7 +462,7 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
     // Between re-asks the bridge emits promptDone(answered) then the next ask,
     // so pending clears for one tick. Keep the chain across that bare gap; only
     // a real non-payMana prompt ends it.
-    if (p === undefined) return;
+    if (p === undefined || isSkippedAsk(s)) return;
     if (p.kind === 'chooseAbility' && answerPicker(p)) return;
     if (p.kind !== 'payMana') { chain = undefined; return; }
     if (!enabled()) return;   // manual flow; chain survives a quick off/on

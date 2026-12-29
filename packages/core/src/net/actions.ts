@@ -18,7 +18,7 @@ import { freshControls, isFullControl, type ControlsState } from '../stores/cont
 import { freshGame } from '../stores/game';
 import { dismissNotice as dismissNoticeIn, pushNotice } from '../stores/notices';
 import { persistSettings, type SettingsState } from '../stores/settings';
-import { emptyScratch } from '../stores/prompt';
+import { emptyScratch, isSkippedAsk, promptKey } from '../stores/prompt';
 import { noScenario } from '../stores/scenario';
 import { KEYS, type KV } from '../stores/storage';
 import type { CommandReply } from './pending';
@@ -111,10 +111,15 @@ export function createActions(
   }
 
   /** §9 game.action sender (no prompt required). State-reflected effects
-   *  (me.skip) render from the server echo, never from the call. */
+   *  (me.skip) render from the server echo, never from the call. A skip marks
+   *  the pending ask, before it goes out, as one XMage is about to drop. */
   async function sendGameAction(action: GameActionValue): Promise<void> {
     const gameId = stores.game.getState().state?.gameId;
     if (gameId === undefined) return;
+    const { pending } = stores.prompt.getState();
+    if (action.kind === 'skip' && action.mode !== 'cancel' && pending !== undefined) {
+      stores.prompt.setState({ skippedAsk: promptKey(pending) });
+    }
     unwrap(await manager.send(gameAction(ctx, { gameId, action })));
   }
 
@@ -136,8 +141,9 @@ export function createActions(
 
   /** Queue mana taps against the pending priority ask, if there is one to answer. */
   function queueTaps(sources: (p: Prompt) => Id[]): void {
-    const { pending, inflight } = stores.prompt.getState();
-    if (pending === undefined || !isPlainPriority(pending) || inflight) return;
+    const prompt = stores.prompt.getState();
+    const { pending, inflight } = prompt;
+    if (pending === undefined || !isPlainPriority(pending) || inflight || isSkippedAsk(prompt)) return;
     stores.controls.setState({ tapQueue: sources(pending) });
   }
 
@@ -233,7 +239,7 @@ export function createActions(
     stores.game.setState(freshGame());
     stores.log.setState({ entries: [], unreadChat: 0 });
     stores.controls.setState(freshControls());
-    stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined });
+    stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined, skippedAsk: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
     if (!opts.keepLobby) stores.scenario.setState(noScenario());
     // walking away deliberately — a later hello must not resume this game
@@ -291,7 +297,7 @@ export function createActions(
       const { pass } = promptControls(prompt);
       const { state } = stores.game.getState();
       if (prompt.pending === undefined || pass?.enabled !== true || state === undefined) return;
-      if (isFullControl(stores.controls.getState())) return;
+      if (isFullControl(stores.controls.getState()) || isSkippedAsk(prompt)) return;
       // Answer first: armed with the ask still open, the wiring would judge it
       // too, and a stop here would disarm what the player just asked for.
       void answerPrompt(prompt.pending.promptId, pass.answer);

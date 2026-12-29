@@ -9,6 +9,7 @@
 import type { AnswerValue, GameState, Prompt, Step } from '../protocol/protocol';
 import type { Stores } from '../stores';
 import { isFullControl, type ControlsState } from '../stores/controls';
+import { isSkippedAsk, promptKey } from '../stores/prompt';
 import type { SettingsState } from '../stores/settings';
 import { me, type PlayableAction } from './selectors';
 
@@ -81,25 +82,25 @@ export function passUntilVerdict(p: Prompt, ctx: PassContext): 'pass' | 'stop' {
  *  XMage takes exactly one answer per ask, so an ask that has had any answer
  *  submitted, ours or the player's, is never answered from here again. That
  *  also keeps a refused answer, which clears `inflight` with the same ask still
- *  pending, from being resent in a loop: the ask goes back to the player. */
+ *  pending, from being resent in a loop: the ask goes back to the player. The
+ *  same goes for an ask a skip was sent against, which XMage has dropped. */
 export function wireAutoPass(
   stores: Stores, answer: (promptId: number, a: AnswerValue) => void): () => void {
   let submitted: string | undefined;   // the last ask seen with an answer on its way
   let judged: string | undefined;      // the last ask weighed against a current state
-
-  const keyOf = (p: Prompt): string => `${p.gameId}#${p.promptId}`;
 
   const disarm = (): void => {
     if (stores.controls.getState().passUntil !== undefined) stores.controls.setState({ passUntil: undefined });
   };
 
   const evaluate = (): void => {
-    const { pending: p, inflight } = stores.prompt.getState();
+    const prompt = stores.prompt.getState();
+    const { pending: p, inflight } = prompt;
     if (p === undefined) return;
     if (!isPlainPriority(p)) { disarm(); return; }
-    const key = keyOf(p);
+    const key = promptKey(p);
     if (inflight) { submitted = key; return; }
-    if (submitted === key) { disarm(); return; }
+    if (submitted === key || isSkippedAsk(prompt)) { disarm(); return; }
 
     const { state, syncMode } = stores.game.getState();
     if (state === undefined || syncMode !== 'live') return;   // the keyframe re-runs this
@@ -124,7 +125,7 @@ export function wireAutoPass(
   // rollback the state changes first, while XMage has already dropped the ask.
   const onGame = (): void => {
     const p = stores.prompt.getState().pending;
-    if (p !== undefined && keyOf(p) !== judged) evaluate();
+    if (p !== undefined && promptKey(p) !== judged) evaluate();
   };
 
   const unsubs = [

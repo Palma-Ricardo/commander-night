@@ -289,6 +289,32 @@ describe('floatAllMana and quickTap', () => {
   });
 });
 
+describe('an ask a skip was sent against', () => {
+  beforeEach(() => { wireTapQueue(stores, answer); });
+
+  it('gets no tap from Float All Mana or Quick Tap, now or at the next ask', () => {
+    present(priority(all));
+    void actions.setSkip('endOfTurn');
+    actions.floatAllMana();
+    actions.quickTap(['forest']);
+    expect(queue()).toEqual([]);
+    present(priority(all, { promptId: 2 }));
+    expect(sent).toEqual([]);
+  });
+
+  it('drops a queue that was still waiting to answer it', () => {
+    present(priority(all));
+    actions.floatAllMana();
+    showTapped('forest');
+    stores.game.setState({ syncMode: 'awaitingKeyframe' });
+    present(priority(mana('island', 'swamp'), { promptId: 2 }));
+    void actions.setSkip('endOfTurn');
+    stores.game.setState({ syncMode: 'live' });
+    expect(sent).toEqual([tap(1, 'forest')]);
+    expect(pending()).toEqual([]);
+  });
+});
+
 describe('the tap queue next to Auto Pass', () => {
   // With the queue emptied by its last tap, and no mana in the pool yet, Auto Pass
   // would pass the very ask the tap is answering.

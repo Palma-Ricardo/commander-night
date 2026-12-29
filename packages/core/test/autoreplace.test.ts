@@ -103,6 +103,14 @@ describe('wireAutoReplacement', () => {
     expect(sent).toEqual([]);
   });
 
+  it('does not answer an ask a skip was sent against', () => {
+    stores.settings.setState({ autoReplacement: false });
+    present(ask());
+    void actions.setSkip('endOfTurn');
+    stores.settings.setState({ autoReplacement: true });
+    expect(sent).toEqual([]);
+  });
+
   it('waits for a live state', () => {
     stores.game.setState({ state: undefined });
     present(ask());
