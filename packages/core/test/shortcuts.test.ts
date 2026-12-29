@@ -87,4 +87,41 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut('F4', withPrompt(undefined), true)).toBeUndefined();
     expect(resolveShortcut(' ', withPrompt(priority), true)).toBeUndefined();
   });
+
+  it('Enter on a plain priority ask is Pass Until Response', () => {
+    expect(resolveShortcut('Enter', withPrompt(priority), false)).toEqual(
+      { do: 'control', control: 'passUntilResponse' });
+    expect(resolveShortcut('Enter', withPrompt(priority), false, { shift: false })).toEqual(
+      { do: 'control', control: 'passUntilResponse' });
+  });
+
+  it('Enter with a confirm pending fires the primary, not Pass Until Response', () => {
+    expect(resolveShortcut('Enter', withPrompt({ ...base, kind: 'confirm' }), false)).toEqual(
+      { do: 'answer', promptId: 7, answer: { type: 'confirm', value: true } });
+  });
+
+  it('Enter with no prompt does nothing', () => {
+    expect(resolveShortcut('Enter', withPrompt(undefined), false)).toBeUndefined();
+  });
+
+  it('Shift+Enter skips to end of turn, even over a primary', () => {
+    const skip = { do: 'action', action: { kind: 'skip', mode: 'endOfTurn' } };
+    expect(resolveShortcut('Enter', withPrompt(undefined), false, { shift: true })).toEqual(skip);
+    expect(resolveShortcut('Enter', withPrompt({ ...base, kind: 'confirm' }), false, { shift: true })).toEqual(skip);
+    expect(resolveShortcut('Enter', withPrompt(undefined), true, { shift: true })).toBeUndefined();
+  });
+
+  it('Z undoes', () => {
+    for (const key of ['z', 'Z']) {
+      expect(resolveShortcut(key, withPrompt(undefined), false)).toEqual(
+        { do: 'action', action: { kind: 'undo' } });
+    }
+  });
+
+  it('L toggles the phase strip', () => {
+    for (const key of ['l', 'L']) {
+      expect(resolveShortcut(key, withPrompt(undefined), false)).toEqual(
+        { do: 'control', control: 'togglePhaseStrip' });
+    }
+  });
 });
