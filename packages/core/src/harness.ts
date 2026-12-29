@@ -150,6 +150,9 @@ export interface NightScene {
 export interface NightHarnessView {
   scene(): NightScene;
   highlights(): Id[];
+  /** What draws the table: `'3d'` only where the 3D world really runs, not where it was
+   *  asked for and fell back. `'2d'` until there is a table. */
+  readonly renderer: '2d' | '3d';
 }
 
 /** What `window.__night` exposes. The client implements it; the driver types
@@ -346,5 +349,6 @@ export function installHarness(
   core: Omit<NightHarness, keyof NightHarnessView>,
   view: NightHarnessView,
 ): void {
-  win.__night = { ...core, ...view };
+  // The descriptors, not a spread: `renderer` is a getter, to be read when asked.
+  win.__night = Object.defineProperties({ ...core }, Object.getOwnPropertyDescriptors(view)) as NightHarness;
 }

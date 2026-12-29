@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { appActions, appRenderer, appScryfall, appStores } from '../app';
 import { pendingTaps } from '@night/core/state/quicktap';
 import { findObject } from '@night/core/state/selectors';
-import { startProbe } from '../render/world3d/load';
+import { startProbe, type RendererKind } from '../render/world3d/load';
 import { TableScene } from '../scene/TableScene';
 import { toggleBrowse } from '../scene/carousel-store';
 import { objectClick } from './interact';
@@ -41,7 +41,7 @@ export function TableCanvas(): React.JSX.Element {
   }, []);
 
   if (renderer === undefined) return <div className="table-canvas" />;
-  return renderer === '3d' && PROBE ? <ProbeCanvas onFail={() => setRenderer('2d')} /> : <SceneCanvas />;
+  return renderer === '3d' && PROBE ? <ProbeCanvas onFail={() => setRenderer('2d')} /> : <SceneCanvas renderer={renderer} />;
 }
 
 function ProbeCanvas({ onFail }: { onFail: () => void }): React.JSX.Element {
@@ -63,7 +63,7 @@ function ProbeCanvas({ onFail }: { onFail: () => void }): React.JSX.Element {
   return <div className="table-canvas" ref={hostRef} />;
 }
 
-function SceneCanvas(): React.JSX.Element {
+function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -75,7 +75,7 @@ function SceneCanvas(): React.JSX.Element {
     const unsubs: (() => void)[] = [];
     let observer: ResizeObserver | undefined;
 
-    void scene.mount(host, appScryfall).then(() => {
+    void scene.mount(host, appScryfall, renderer).then(() => {
       if (disposed) return;   // the cleanup below already destroyed the scene
 
       // Clicks route through the pending prompt's affordance, exactly as a DOM

@@ -5,6 +5,11 @@
 // Only types may be imported from `@pixi/3d` here. This module is in the main
 // bundle; the library must stay in its own chunk.
 
+import type { View3D } from '@pixi/3d';
+import { Application, RendererType, type ApplicationOptions, type Renderer, type WebGLRenderer } from 'pixi.js';
+import { bakeFelt } from '../world/felt';
+import type { WorldRenderer } from '../world/WorldRenderer';
+
 export type RendererKind = '2d' | '3d';
 
 /** Which renderer the page's query string asks for. Anything but an exact
@@ -28,6 +33,48 @@ export async function loadPixi3d(): Promise<typeof import('@pixi/3d') | undefine
 export function resolveRenderer(search: string): RendererKind | Promise<RendererKind> {
   if (rendererFromUrl(search) === '2d') return '2d';
   return loadPixi3d().then(lib => (lib === undefined ? '2d' : '3d'));
+}
+
+/** A running Pixi app for the asked renderer, and the renderer it can still be. The 3D
+ *  library registers a loader for its backend, a chunk of its own, and `init` fails with
+ *  it: so then (with a warning) the app starts over without loaders. Pixi has none itself,
+ *  and what else that option skips was loaded by the first try. `makeApp` is for tests. */
+export async function startApp(
+  options: Partial<ApplicationOptions>, renderer: RendererKind, makeApp = (): Application => new Application(),
+): Promise<{ app: Application; renderer: RendererKind }> {
+  const app = makeApp();
+  try {
+    await app.init(options);
+    return { app, renderer };
+  } catch (err) {
+    if (renderer === '2d') throw err;
+    console.warn('[3d] could not start the 3D renderer, using the 2D table', err);
+  }
+  const plain = makeApp();
+  await plain.init({ ...options, skipExtensionImports: true });
+  return { app: plain, renderer: '2d' };
+}
+
+/** The 3D table on an initialized renderer, or undefined (with a warning) when it can't
+ *  start there. `makeView` is for tests. */
+export async function startWorld3D(renderer: Renderer, makeView?: () => View3D): Promise<WorldRenderer | undefined> {
+  try {
+    if (!canDraw3d(renderer)) throw new Error('it needs WebGL 2 or WebGPU');
+    const [{ World3D }, { rasterLabel }] = await Promise.all([import('./World3D'), import('./surfaces')]);
+    return new World3D({
+      bakeFelt: () => bakeFelt(renderer),
+      labelTexture: text => rasterLabel(text, renderer.resolution),
+    }, makeView);
+  } catch (err) {
+    console.warn('[3d] could not start the 3D table, using the 2D one', err);
+    return undefined;
+  }
+}
+
+/** Pixi itself makes do with WebGL 1 or a plain canvas; the 3D library does not. */
+function canDraw3d(renderer: Renderer): boolean {
+  if (renderer.type === RendererType.WEBGL) return (renderer as WebGLRenderer).context.webGLVersion === 2;
+  return renderer.type === RendererType.WEBGPU;
 }
 
 /** TEMPORARY (E4a task 1): loads and mounts the 3D probe, and returns its teardown.

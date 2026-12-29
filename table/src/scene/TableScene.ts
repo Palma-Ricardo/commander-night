@@ -35,6 +35,7 @@ import { bakeFelt } from '../render/world/felt';
 import { quadBounds } from '../render/world/geometry';
 import { World2D } from '../render/world/World2D';
 import type { WorldHit, WorldRenderer } from '../render/world/WorldRenderer';
+import { startApp, startWorld3D, type RendererKind } from '../render/world3d/load';
 import {
   layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, WORLD, type PileZone,
 } from '../layout/world';
@@ -144,6 +145,8 @@ export class TableScene implements DirectorSink {
   private unsubResolver?: () => void;
   /** Draws the table and what lies on it, the cards among them. */
   private world!: WorldRenderer;
+  /** Which kind `world` is, after any fallback. */
+  renderer: RendererKind = '2d';
   /** The keys of the cards on the table, as they lie, bottom to top. */
   private feltOrder: readonly string[] = [];
   /** The card on the table the pointer was last reported over. */
@@ -339,20 +342,28 @@ export class TableScene implements DirectorSink {
   onCameraView?: (view: CameraView, following: boolean) => void;
   private lastCamSig = '';
 
-  async mount(parent: HTMLElement, resolver: ScryfallResolver): Promise<void> {
-    const app = new Application();
-    await app.init({
+  /** With `'3d'`, the table is still drawn in 2D if the 3D one can't start. */
+  async mount(parent: HTMLElement, resolver: ScryfallResolver, wanted: RendererKind = '2d'): Promise<void> {
+    const { app, renderer } = await startApp({
       background: ROOM, antialias: true, resizeTo: parent,
       // Capped at 2×: phones report 3×, which nearly doubles the fill cost of an
       // already-heavy perspective scene for a difference no one sees at arm's length.
       resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
-    });
+    }, wanted);
     // Closed while the renderer was starting: destroy() had no app to release yet.
     if (this.destroyed) { app.destroy(true, { children: true }); return; }
     this.app = app;
     parent.appendChild(this.app.canvas);
     this.textures = new CardTextures(this.app.renderer, resolver);
-    this.world = new World2D(() => bakeFelt(this.app.renderer));
+    if (renderer === '3d') {
+      const world = await startWorld3D(app.renderer);
+      if (this.destroyed) { world?.destroy(); return; }
+      if (world !== undefined) {
+        this.world = world;
+        this.renderer = '3d';
+      }
+    }
+    this.world ??= new World2D(() => bakeFelt(this.app.renderer));
     // A card's art resolves (store) then decodes (onArtReady), both after first
     // paint — swap it onto the live actors when either fires (§10 image fallback).
     this.textures.onArtReady = () => this.refreshAllTextures();

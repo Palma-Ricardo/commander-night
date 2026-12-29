@@ -122,6 +122,7 @@ if (HARNESS && typeof window !== 'undefined') {
       // §13's no-dead-end invariant over a canvas board: the ringed actors, read
       // from the live scene. Before the first layout there are no rings yet.
       highlights: () => getActiveScene()?.highlights() ?? [],
+      get renderer() { return getActiveScene()?.renderer ?? '2d'; },
     },
   );
 }

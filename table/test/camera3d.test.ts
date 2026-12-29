@@ -50,22 +50,34 @@ describe('camera3d', () => {
     expect(Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z)).toBeCloseTo(1500, 6);
   });
 
+  it('gives the vertical field of view in radians and the slide in fractions of the viewport', () => {
+    const vp = { w: 1600, h: 900 };
+    const { fovY, viewOffset } = camera3d({ x: 100, y: 50, scale: 0.3, tilt: 0.2 }, vp);
+    expect(fovY).toBeCloseTo(2 * Math.atan(900 / (2 * 1500 * 0.3)), 10);
+    expect(viewOffset.x).toBeCloseTo((WORLD.w / 2 * 0.3 + 100) / 1600 - 0.5, 10);
+    expect(viewOffset.y).toBeCloseTo((WORLD.h / 2 * 0.3 + 50) / 900 - 0.5, 10);
+  });
+
   // 2D lifts a card by sliding it toward the far edge *on the table plane*, so
   // parity means the same slide in 3D, not a height above the felt.
-  it('a lifted card matches 2D when the lift is a slide on the table, not a height', () => {
+  it.each([['upright', 0], ['tapped', Math.PI / 2]])('a lifted %s card matches 2D when the lift is a slide on the table, not a height', (_, rotation) => {
     const LIFT = 90;
     const vp = VIEWPORTS[0]!;
     const preset = camera(TABLE_VIEW, vp);
     const texture = new Texture({ source: new TextureSource({ width: 200, height: 280 }) });
     const actor = new CardActor('k', 'id', texture);
-    actor.snapTo({ x: 600, y: 700, rotation: 0, scale: 0.5, zone: 'battlefield', faceUp: true });
+    actor.snapTo({ x: 600, y: 700, rotation, scale: 0.5, zone: 'battlefield', faceUp: true });
     const view = new CardView2D(texture);
     view.apply({ ...actor.pose(), lift: LIFT },
       { toScreen: p => worldToScreen(preset, p), scaleAt: () => preset.scale });
 
     const center = { x: 600, y: 700 - LIFT };
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
-      .map(([sx, sy]) => ({ x: center.x + sx! * 50, y: center.y + sy! * 70 }));
+      .map(([sx, sy]) => [sx! * 50, sy! * 70] as const)
+      .map(([x, y]) => ({
+        x: center.x + x * Math.cos(rotation) - y * Math.sin(rotation),
+        y: center.y + x * Math.sin(rotation) + y * Math.cos(rotation),
+      }));
     corners.forEach((c, i) => expect(gap(through3d(preset, vp, c), view.corners[i]!)).toBeLessThan(1));
 
     // A physical height of the same size reads far lower on screen.

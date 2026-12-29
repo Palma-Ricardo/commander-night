@@ -18,11 +18,14 @@
 //
 // Feeding @pixi/3d's Camera3D:
 //   - `fov` is vertical, in DEGREES: camera.fov = fovY · 180 / π.
+//   - Set `camera.position` first: `lookAt` turns the camera from where it is then.
 //   - `lookAt(target, { x: 0, y: 0, z: -1 })`: there is no yaw or roll. This up
 //     vector also holds at tilt 0, where the default (0, 1, 0) is degenerate.
 //   - `viewOffset.set(viewOffset.x, viewOffset.y)` as is: the same convention.
 //   - `near`/`far` are not part of these params. The camera sits 1500 units out,
-//     so the default `far` of 1000 would clip the whole table: raise it.
+//     so the default `far` of 1000 would clip the whole table: raise it. Raise
+//     `near` from 0.1 along with it: depth precision hangs on `near`, and nothing
+//     comes within hundreds of units of the eye.
 //   - `viewport`, `zoom` and `mode` stay at their defaults, with the View3D
 //     covering the same rect as the 2D viewport.
 
