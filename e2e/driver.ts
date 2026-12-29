@@ -466,9 +466,39 @@ export async function boardAtRest(page: Page): Promise<void> {
   }), { timeout: 20_000, message: 'the board comes to rest' }).toBe(true);
 }
 
+/** The card a press at this point (CSS px) would go to, by Pixi's own hit test: its
+ *  object id, or the actor key of a card with none (an opponent's hand). Null for bare
+ *  felt. It reads the live scene through the dev server's module, so it needs one. */
+export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id | null> =>
+  page.evaluate(async ({ x, y }) => {
+    interface View { parent: View | null }
+    interface Scene {
+      actors: Map<string, { key: string; objectId?: string; view: View }>;
+      app: {
+        canvas: HTMLCanvasElement;
+        renderer: { lastObjectRendered: View; events: { rootBoundary: { rootTarget: View; hitTest(x: number, y: number): View | null } } };
+      };
+    }
+    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
+    // path would then be a second copy of the module, with no scene in it.
+    const module = performance.getEntriesByType('resource').map(e => e.name)
+      .find(url => new URL(url).pathname === '/src/scene/TableScene.ts')!;
+    const scene = (await import(/* @vite-ignore */ module)).getActiveScene() as Scene;
+    const { lastObjectRendered, events: { rootBoundary } } = scene.app.renderer;
+    rootBoundary.rootTarget = lastObjectRendered;   // unset until the first real event
+    const box = scene.app.canvas.getBoundingClientRect();
+    const actors = [...scene.actors.values()];
+    for (let v = rootBoundary.hitTest(x - box.left, y - box.top); v !== null; v = v.parent) {
+      const actor = actors.find(a => a.view === v);
+      if (actor !== undefined) return actor.objectId ?? actor.key;
+    }
+    return null;
+  }, at);
+
 /** Drag a card by its center, `by` CSS px from where it lies, with the real mouse.
  *  `drop: false` leaves the button down. Each step gets a frame of its own, because
- *  the table reads the pointer once per frame. */
+ *  the table reads the pointer once per frame. Fails if the press would not reach the
+ *  card, so a drag that does nothing was refused, not missed. */
 export async function dragActor(
   page: Page, objectId: Id, by: { x: number; y: number }, { drop = true, steps = 12 } = {},
 ): Promise<void> {
@@ -482,6 +512,7 @@ export async function dragActor(
   const frame = () => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   await page.mouse.move(from.x, from.y);
   await frame();
+  expect(await cardUnder(page, from), 'the press reaches the card to drag').toBe(objectId);
   await page.mouse.down();
   for (let i = 1; i <= steps; i++) {
     await page.mouse.move(from.x + by.x * i / steps, from.y + by.y * i / steps);
@@ -492,16 +523,19 @@ export async function dragActor(
 
 export interface SentMove { card: Id; u: number; v: number; final: boolean }
 
-/** Every `table.move` this page sends from now on (a live array). Call before goto. */
-export function recordMoves(page: Page): SentMove[] {
+/** What this page sends from now on (live arrays): every frame, and each `table.move`
+ *  parsed. Call before goto. */
+export function recordMoves(page: Page): { moves: SentMove[]; frames: string[] } {
   const moves: SentMove[] = [];
+  const frames: string[] = [];
   page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
     const text = payload.toString();
+    frames.push(text);
     if (!text.includes('"table.move"')) return;
     const { card, u, v, final } = JSON.parse(text);
     moves.push({ card, u, v, final });
   }));
-  return moves;
+  return { moves, frames };
 }
 
 export const spots = (page: Page): Promise<ReturnType<NightHarness['spots']>> =>

@@ -1,6 +1,7 @@
 // Card arrangement (docs/plans/2026-12-28-expanded-client-design.md §6.3, protocol
 // §10.2) against the real bridge: scenarios/arrangement.yaml. The hero has three
-// Forests, two Grizzly Bears, Rancor and Giant Growth, on their second turn.
+// Forests, two Grizzly Bears, Rancor and Giant Growth, on their second turn, and three
+// more permanents that put Sol Ring in the fifth spell slot.
 //
 // Cards are dragged with the real mouse; the lines around the drags use the scenario
 // helpers.
@@ -49,7 +50,7 @@ const battlefield = async (page: Page) =>
     .map(a => [a.objectId!, { x: a.x, y: a.y, screen: a.screen }]));
 
 test('a card goes where it is dragged, its Aura with it; a reload keeps the table; Tidy resets it', async ({ page }) => {
-  const moves = recordMoves(page);
+  const { moves } = recordMoves(page);
   await openScenario(page, 'arrangement');
   const bears = await ids(page, 'Grizzly Bears');
   const forests = await ids(page, 'Forest');
@@ -118,7 +119,7 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
 });
 
 test('no card moves while a target is asked for; the hand can be put in order', async ({ page }) => {
-  const moves = recordMoves(page);
+  const { moves, frames } = recordMoves(page);
   await openScenario(page, 'arrangement');
   const [bear] = await ids(page, 'Grizzly Bears');
   const start = await spots(page);
@@ -131,17 +132,24 @@ test('no card moves while a target is asked for; the hand can be put in order', 
   expect(before.length).toBeGreaterThanOrEqual(4);
   const left = await actorOf(page, before[1]!);
   const right = await actorOf(page, before[3]!);
+  const { promptId } = (await snapshot(page))!;
+  const answers = () => frames.filter(f => f.includes('"game.answer"')).length;
+  const answered = answers();
   await dragActor(page, before[1]!, { x: right.x - left.x, y: 0 });
   await expect.poll(hand, { timeout: STEP_MS })
     .toEqual([before[0], before[2], before[3], before[1], ...before.slice(4)]);
-  expect((await snapshot(page))!.promptKind, 'nothing was cast').toBe('priority');
+  // nothing was cast
+  expect(answers()).toBe(answered);
+  expect(await snapshot(page)).toMatchObject({ promptId, promptKind: 'priority', inflight: false });
+  for (const name of ['Rancor', 'Giant Growth']) expect(await cards(page, name, { zone: 'hand' })).toHaveLength(1);
 
   // ── the target prompt ──────────────────────────────────────────────────────
   await castFromHand(page, 'Giant Growth');
   const ask = await waitForPrompt(page, 'chooseTargets');
   await boardAtRest(page);
   const lies = await actorOf(page, bear!);
-  await dragActor(page, bear!, { x: 260, y: 40 });
+  const by = { x: 260, y: 40 };
+  await dragActor(page, bear!, by);
   await boardAtRest(page);
   expect(await actorOf(page, bear!)).toMatchObject({ x: lies.x, y: lies.y });
   expect((await promptView(page))!.pending.promptId, 'the drag answered nothing').toBe(ask.pending.promptId);
@@ -151,10 +159,15 @@ test('no card moves while a target is asked for; the hand can be put in order', 
   await passUntil(page, async () => (await cards(page, 'Giant Growth', { zone: 'graveyard' })).length === 1);
   expect(moves).toEqual([]);
   expect(await spots(page)).toEqual(start);
+
+  // The very same drag moves the Bear now: the prompt was all that stood in its way.
+  await waitForPrompt(page, 'priority');
+  await dragActor(page, bear!, by);
+  await expect.poll(() => moves.filter(m => m.final).map(m => m.card), { timeout: STEP_MS }).toEqual([bear]);
 });
 
 test('a card that was moved comes back to its spot after combat', async ({ page }) => {
-  const moves = recordMoves(page);
+  const { moves } = recordMoves(page);
   await openScenario(page, 'arrangement');
   const [bear] = await ids(page, 'Grizzly Bears');
   await waitForPrompt(page, 'priority');
@@ -187,4 +200,22 @@ test('a card that was moved comes back to its spot after combat', async ({ page 
     return { x, y };
   }, { timeout: STEP_MS }).toEqual({ x: home.x, y: home.y });
   expect(await spots(page)).toEqual(table);
+});
+
+// Opponents' face-down hands once had hit areas far from where they are drawn: at this
+// size, one lay over the middle of the fifth spell slot and took the press.
+test.describe('at 1600x900', () => {
+  test.use({ viewport: { width: 1600, height: 900 } });
+
+  test('a card in the fifth spell slot can be dragged by its center', async ({ page }) => {
+    const { moves } = recordMoves(page);
+    await openScenario(page, 'arrangement');
+    const [ring] = await ids(page, 'Sol Ring');
+    expect((await spots(page))[ring!]).toMatchObject(spellSlot(4));
+    await waitForPrompt(page, 'priority');
+    await dragActor(page, ring!, { x: 60, y: 170 });
+    await expect.poll(() => moves.filter(m => m.final).map(m => m.card), { timeout: STEP_MS }).toEqual([ring]);
+    const { u, v } = moves.at(-1)!;
+    await expect.poll(async () => (await spots(page))[ring!], { timeout: STEP_MS }).toMatchObject({ u, v });
+  });
 });

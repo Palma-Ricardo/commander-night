@@ -25,16 +25,18 @@ const forestsOf = (page: Page, name: string): Promise<string[]> => page.evaluate
   (window.__night?.cards() ?? []).filter(c => c.name === 'Forest' && c.zone === 'battlefield' && c.seat === seat)
     .map(c => c.id), name);
 
-/** Which corner of the table a seat's commander (`null`) or one of its cards is in. */
-const corner = (page: Page, seat: string, cardId: string | null): Promise<{ left: boolean; top: boolean }> =>
-  page.evaluate(([name, id]) => {
-    const { actors } = window.__night!.scene();
-    const player = window.__night!.seats().find(s => s.name === name)!.id;
-    const commanders = actors.filter(a => a.zone === 'command');
-    if (commanders.length !== 4) throw new Error(`${commanders.length} commanders on the table`);
-    const mid = (of: 'x' | 'y') => commanders.reduce((sum, a) => sum + a[of], 0) / 4;
-    const it = id === null ? commanders.find(a => a.ownerId === player)! : actors.find(a => a.objectId === id)!;
-    return { left: it.x < mid('x'), top: it.y < mid('y') };
+/** Whether a card lies in a seat's quarter of the felt, as this page lays the table out.
+ *  By the table's own geometry, which no play can change. */
+const onMatOf = (page: Page, seat: string, cardId: string): Promise<boolean> =>
+  page.evaluate(async ([name, id]) => {
+    interface Seat { player: { name: string }; quadrant: { x: number; y: number; w: number; h: number } }
+    const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
+      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+    const { latestState } = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
+    const seats = (await import(/* @vite-ignore */ loaded('/src/layout/world.ts'))).seatLayouts(latestState) as Seat[];
+    const q = seats.find(s => s.player.name === name)!.quadrant;
+    const { x, y } = window.__night!.scene().actors.find(a => a.objectId === id)!;
+    return x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h;
   }, [seat, cardId] as const);
 
 const whereIs = (page: Page, id: string): Promise<{ x: number; y: number }> => page.evaluate(i => {
@@ -50,8 +52,8 @@ test('two browsers: a dragged card lies in the same place for both, and only its
   const pageB = await ctxB.newPage();
   attachConsole(pageA, 'arrange/A');
   attachConsole(pageB, 'arrange/B');
-  const movesA = recordMoves(pageA);
-  const movesB = recordMoves(pageB);
+  const { moves: movesA } = recordMoves(pageA);
+  const { moves: movesB, frames: framesB } = recordMoves(pageB);
 
   await openHome(pageA, 'Ricardo');
   const code = await createLobby(pageA);
@@ -94,10 +96,12 @@ test('two browsers: a dragged card lies in the same place for both, and only its
   await expect.poll(async () => (await spots(pageA))[card!], { timeout: STEP_MS }).toEqual(there);
   await expect.poll(async () => (await spots(pageB))[card!], { timeout: STEP_MS }).toEqual(there);
   await boardAtRest(pageB);
-  expect(await corner(pageB, 'Ricardo', card!), "on A's mat").toEqual(await corner(pageB, 'Ricardo', null));
+  expect(await onMatOf(pageB, 'Ricardo', card!)).toBe(true);
+  expect(await onMatOf(pageB, 'Marta', card!)).toBe(false);
 
   // ── B cannot ───────────────────────────────────────────────────────────────
-  // B is asked nothing, so only the card being A's stands in the way.
+  // B is asked nothing, and dragActor checks that the press reaches the card, so only its
+  // being A's stands in the way.
   expect((await snapshot(pageB))!.promptId).toBeNull();
   const seenByB = await whereIs(pageB, card!);
   await dragActor(pageB, card!, { x: 60, y: 20 });
@@ -106,6 +110,7 @@ test('two browsers: a dragged card lies in the same place for both, and only its
   // A move would have gone out ahead of this line, so the count is final once it is back.
   await sendChat(pageB, 'hands off');
   await expect(pageB.locator('.log-chat', { hasText: 'hands off' })).toBeVisible({ timeout: 15_000 });
+  expect(framesB.some(f => f.includes('hands off')), 'the recorder sees what B sends').toBe(true);
   expect(movesB).toEqual([]);
   expect((await spots(pageA))[card!]).toEqual(there);
   expect((await spots(pageB))[card!]).toEqual(there);
