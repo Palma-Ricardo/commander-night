@@ -575,10 +575,11 @@ export class CardActor {
     // Hit-test the *resting* footprint, not the lifted/enlarged visual: a hovered
     // hand card grows 1.6× for legibility, but if its hit area grew too it would
     // blanket its neighbours — they'd stop receiving pointerover, so the hover could
-    // never move on and the card would sit stuck on top. Hand cards live in screen
-    // space with an identity projector, so their resting rect is just texW·scale
-    // about the settled centre. Other zones keep the mesh's own (projected) hit test.
-    if (this.placement.zone === 'hand') {
+    // never move on and the card would sit stuck on top. Your own hand lives in
+    // screen space with an identity projector, so its resting rect is just
+    // texW·scale about the settled centre. Every other card, opponents' face-down
+    // hands on the felt included, keeps the mesh's own (projected) hit test.
+    if (this.inScreenHand) {
       const b = this.hitBounds();
       this.view.hitArea = new Rectangle(b.left, b.top, b.width, b.height);
     } else if (this.view.hitArea !== null) {
@@ -586,11 +587,18 @@ export class CardActor {
     }
   }
 
-  /** The resting (un-lifted) footprint used to hit-test a hand card, so the visual
-   *  hover-enlarge never grows the clickable area over its neighbours. Other cards
-   *  don't lift, so their hit area is simply their projected face bounds. */
+  /** A card in your own hand. Opponents' hands are zone 'hand' too, but lie on
+   *  the felt in world coordinates. */
+  private get inScreenHand(): boolean {
+    return this.placement.zone === 'hand' && this.space === 'screen';
+  }
+
+  /** The resting (un-lifted) footprint used to hit-test a card in the screen-space
+   *  hand, so the visual hover-enlarge never grows the clickable area over its
+   *  neighbours. Other cards, opponents' hand cards among them, don't lift, so
+   *  their hit area is simply their projected face bounds. */
   hitBounds(): ScreenAnchor {
-    if (this.placement.zone === 'hand') {
+    if (this.inScreenHand) {
       const hw = (this.texW * this.current.scale) / 2;
       const hh = (this.texH * this.current.scale) / 2;
       return { left: this.current.x - hw, top: this.current.y - hh, width: hw * 2, height: hh * 2 };
