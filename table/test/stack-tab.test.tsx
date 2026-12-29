@@ -70,6 +70,18 @@ describe('the stack tab', () => {
   });
 });
 
+it.each([
+  ['priority', { kind: 'priority', canPass: true, playable: { shock: [{ kind: 'ability', text: 'Zap' }] } }],
+  ['payMana', { kind: 'payMana', remaining: '{1}', sources: ['shock'], canCancel: true }],
+])('the tab still works on %s, though a usable permanent has an ability on the stack', (_name, pending) => {
+  appStores.prompt.setState({ pending: { promptId: 1, message: '', ...pending } as unknown as Prompt });
+  for (const word of ['Hide', 'Show']) {
+    expect(props().disabled).toBe(false);
+    expect(text()).toBe(`Stack · 2 ${word}`);
+    props().onClick();
+  }
+});
+
 describe('the pulse', () => {
   it('beats once each time the stack grows while hidden', () => {
     let p = countPulses({ n: 0, beats: 0 }, 1, true);

@@ -57,7 +57,7 @@ import {
 import {
   carouselStore, offsetFor, scrollCarousel, setHandOffset, setOffset,
 } from './carousel-store';
-import { promptObjectIds, promptWantsStack, stackTargetIds } from './prompt-objects';
+import { promptObjectIds, promptSpreadsStack, promptWantsStack, stackTargetIds } from './prompt-objects';
 import {
   highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
@@ -398,8 +398,8 @@ export class TableScene implements DirectorSink {
   private spreadStack = false;
   /** The player tucked the pile away (settings.stackHidden). */
   private stackHidden = false;
-  /** Whether the pile is on screen: not hidden, or a prompt needs it. Hidden, its
-   *  cards still exist, laid out past the right edge. */
+  /** Whether the pile is on screen: not hidden, or a prompt asks for a choice on
+   *  it. Hidden, its cards still exist, laid out past the right edge. */
   private stackShown = true;
   /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
   private spots: Readonly<Record<Id, Spot>> = {};
@@ -2607,8 +2607,9 @@ export class TableScene implements DirectorSink {
   /** Recompute whether the pile is shown, and whether it spreads so buried candidates
    *  become clickable (§7 T4). Returns true if the pile has to be laid out again. */
   private updateStackPile(): boolean {
-    const spread = promptWantsStack(this.currentPrompt, this.shownState?.stack ?? []);
-    const shown = !this.stackHidden || spread;
+    const stack = this.shownState?.stack ?? [];
+    const spread = promptSpreadsStack(this.currentPrompt, stack);
+    const shown = !this.stackHidden || promptWantsStack(this.currentPrompt, stack);
     if (spread === this.spreadStack && shown === this.stackShown) return false;
     this.spreadStack = spread;
     this.stackShown = shown;

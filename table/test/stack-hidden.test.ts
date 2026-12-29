@@ -123,6 +123,18 @@ describe('a prompt with a candidate on the hidden stack', () => {
     expect(t.pile()).toEqual([HIDDEN.x]);
   });
 
+  it.each([
+    ['priority', { kind: 'priority', canPass: true, playable: { wolf: [{ kind: 'ability', text: 'Howl' }] } }],
+    ['priority with only mana to tap for', { kind: 'priority', canPass: true, playable: { wolf: [{ kind: 'mana', text: 'Add {G}' }] } }],
+    ['payMana', { kind: 'payMana', remaining: '{1}', sources: ['wolf'], canCancel: true }],
+  ])('stays hidden on %s, though a usable permanent has an ability on the stack', (_name, pending) => {
+    const t = setup(table([wolf]));   // an ability's stack card has its source's id
+    t.scene.setPrompt({ ...asking(), pending: { promptId: 1, message: '', ...pending } } as unknown as PromptStoreState);
+    t.settle();
+    expect(t.shown()).toBe(false);
+    expect(t.pile()).toEqual([HIDDEN.x]);
+  });
+
   it('shows the pile when the prompt is there before the card is', () => {
     const t = setup(table([]));
     t.scene.setPrompt(asking(['shock']));
