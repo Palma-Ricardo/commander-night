@@ -1,0 +1,13 @@
+name: controls-targets
+description: >
+  A Lightning Bolt with one Mountain to pay for it. Casting it asks for a target before the cost.
+  For taking a cast back while it is waiting on targets.
+opponents: passive
+seats:
+  hero:
+    battlefield: [Mountain]
+    hand: [Lightning Bolt]
+  ai1:
+    battlefield: [Grizzly Bears]
+  ai2: {}
+  ai3: {}

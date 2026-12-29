@@ -1,5 +1,6 @@
 // The turn controls (docs/plans/2026-12-28-expanded-client-design.md §6.1) against
-// the real rules server: scenarios/controls-instant.yaml and controls-pass-until.yaml.
+// the real rules server: scenarios/controls-instant.yaml, controls-targets.yaml and
+// controls-pass-until.yaml.
 //
 // Keys and clicks on the controls go through the real keyboard and mouse, because
 // the input path is part of what is under test. Setting up a line (casting the
@@ -43,12 +44,7 @@ async function expectHeld(page: Page, promptId: number): Promise<void> {
     .toEqual({ id: promptId, kind: 'priority', inflight: false });
 }
 
-// KNOWN BUG: XMage rolls its state back on UNDO, but the game thread stays in the
-// payment, so the ask remains open for a cast that no longer exists (it can even
-// still be paid). The update sent after the rollback is XMage's cached view from
-// before it, so the board does not change either. Answering the ask with `cancel`
-// does what this test expects.
-test.fixme('undo takes back a cast mid-payment and untaps the land', async ({ page }) => {
+test('undo takes back a cast mid-payment and untaps the land', async ({ page }) => {
   await openScenario(page, 'controls-instant');
   // pay by hand, or the client would finish the payment by itself
   await page.evaluate(() => { window.__night!.setSetting('autoTap', false); });
@@ -72,6 +68,19 @@ test.fixme('undo takes back a cast mid-payment and untaps the land', async ({ pa
   expect(await stackSize(page, 'Divination')).toBe(0);
   await expect.poll(() => tapped(page, 'Island'), { timeout: STEP_MS }).toEqual([]);
   expect((await promptView(page))!.pool!.U).toBe(0);
+});
+
+test('undo takes back a cast that is waiting on targets', async ({ page }) => {
+  await openScenario(page, 'controls-targets');
+  await castFromHand(page, 'Lightning Bolt');
+  await waitForPrompt(page, 'chooseTargets');
+
+  await page.keyboard.press('z');
+
+  await expect.poll(async () => (await snapshot(page))!.promptKind, { timeout: STEP_MS }).toBe('priority');
+  await expectCards(page, 'Lightning Bolt', { zone: 'hand', seat: 'Hero' }, 1);
+  expect(await stackSize(page, 'Lightning Bolt')).toBe(0);
+  expect(await tapped(page, 'Mountain')).toEqual([]);
 });
 
 test('Auto Pass holds while there is a play; Q,Q floats all mana and it still holds', async ({ page }) => {
