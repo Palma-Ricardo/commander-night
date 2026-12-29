@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   boardRect, clampToQuadrant, defaultSlot, LANDS, slot, SPELLS, spotToWorld, worldToSpot,
 } from '../src/layout/board-rect';
-import { seatLayouts, type SeatLayout } from '../src/layout/world';
+import { seatLayouts, WORLD, type SeatLayout } from '../src/layout/world';
 import { fourSeats } from './helpers';
 
 const viewedBy = (playerId: string): SeatLayout[] => {
@@ -34,10 +34,18 @@ describe('spotToWorld / worldToSpot', () => {
       const r = boardRect(mat);
       const p = spotToWorld(view, spot)!;
       const seamY = mat.corner.bottom ? r.y : r.y + r.h;
-      return { along: p.x - r.x, fromSeam: Math.abs(p.y - seamY) };
+      return {
+        left: mat.corner.left,
+        toCenterSeam: Math.abs(p.x - WORLD.w / 2),
+        toZones: Math.abs(p.x - mat.piles.library.x),
+        fromSeam: Math.abs(p.y - seamY),
+      };
     });
+    expect(new Set(offsets.map(o => o.left)).size).toBe(2);   // shown in a left slot and in a right one
     for (const o of offsets) {
-      expect(o.along).toBeCloseTo(offsets[0]!.along, 6);
+      expect(o.toCenterSeam).toBeCloseTo(offsets[0]!.toCenterSeam, 6);
+      expect(o.toZones).toBeCloseTo(offsets[0]!.toZones, 6);
+      expect(o.toZones).toBeLessThan(o.toCenterSeam);         // u = 0.2 is near the zones
       expect(o.fromSeam).toBeCloseTo(offsets[0]!.fromSeam, 6);
       expect(o.fromSeam).toBeGreaterThan(0);
     }

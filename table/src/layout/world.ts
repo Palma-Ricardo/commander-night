@@ -251,8 +251,12 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   const boardRightX = q.x + q.w - (corner.left ? SIDE_MARGIN : boardInset);
 
   const boardTopY = seamEdge + out * (SEAM_MARGIN + CARD_H / 2);
-  // Half a gap of margin on the first column, so its cards start at the inset.
-  const columns = { x: boardLeftX - GAP / 2, w: SPELLS.columns * (CARD_W + GAP) };
+  // Columns fill from the zones' side. Half a gap of margin on the first, so its
+  // cards start at the inset; right slots mirror left ones.
+  const columnsW = SPELLS.columns * (CARD_W + GAP);
+  const columns = {
+    x: corner.left ? boardLeftX - GAP / 2 : boardRightX + GAP / 2 - columnsW, w: columnsW,
+  };
 
   // The pile column, anchored at the player's outer corner. Far seats mirror the
   // near order so a zone lands at the same spot relative to whoever sits there.

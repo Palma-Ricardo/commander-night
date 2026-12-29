@@ -1,7 +1,9 @@
 // Where a card spot (protocol §10.2) lies on the felt. A spot is a card's center,
-// normalized over its seat's *board rectangle*: `u` along the rows, left to right as
-// their columns fill, `v` from the seam side (spell rows, 0) to the rail side (land
-// rows, 1). The rectangle is hung on the seat's row anchors, so the bridge's default
+// normalized over its seat's *board rectangle*. `u` runs along the rows from the side
+// of the seat's zones (library, graveyard…: 0) to the table's vertical center seam
+// (1), so it mirrors with the mat: left to right in a left slot, your own included,
+// and right to left in a right slot. `v` runs from the seam side (spell rows, 0) to
+// the rail side (land rows, 1). The rectangle is hung on the seat's row anchors, so the bridge's default
 // grid lands on the rows this table draws.
 
 import type { Id, Spot } from '@night/core';
@@ -52,7 +54,7 @@ export function spotToWorld(seats: readonly SeatLayout[], spot: Spot): Point | u
   if (seat === undefined) return undefined;
   const r = boardRect(seat);
   return {
-    x: r.x + spot.u * r.w,
+    x: seat.corner.left ? r.x + spot.u * r.w : r.x + r.w - spot.u * r.w,
     y: seat.corner.bottom ? r.y + spot.v * r.h : r.y + r.h - spot.v * r.h,
   };
 }
@@ -62,7 +64,7 @@ export function worldToSpot(seats: readonly SeatLayout[], seat: Id, world: Point
   const layout = seats.find(s => s.player.id === seat)!;
   const r = boardRect(layout);
   return {
-    u: clamp((world.x - r.x) / r.w, 0, 1),
+    u: clamp((layout.corner.left ? world.x - r.x : r.x + r.w - world.x) / r.w, 0, 1),
     v: clamp((layout.corner.bottom ? world.y - r.y : r.y + r.h - world.y) / r.h, 0, 1),
   };
 }
