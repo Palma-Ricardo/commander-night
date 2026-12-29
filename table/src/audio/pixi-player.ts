@@ -16,7 +16,9 @@ const context = sound.context.audioContext;
 // The library unlocks audio on a click or touch, but not on a key press.
 if (context.state !== 'running') {
   const unlock = (): void => {
-    void context.resume().then(() => window.removeEventListener('keydown', unlock, true));
+    void context.resume()
+      .then(() => window.removeEventListener('keydown', unlock, true))
+      .catch(() => {});   // still locked: the next key press tries again
   };
   window.addEventListener('keydown', unlock, true);
 }

@@ -42,6 +42,14 @@ describe('pixi player', () => {
     expect(clip.play).not.toHaveBeenCalled();
   });
 
+  it('keeps listening, and says nothing, when a key press fails to unlock', async () => {
+    const [, unlock] = page.addEventListener.mock.calls[0] as [string, () => void];
+    context.resume.mockRejectedValueOnce(new Error('not allowed'));
+    unlock();
+    await new Promise(setImmediate);   // an unhandled rejection would fail the run here
+    expect(page.removeEventListener).not.toHaveBeenCalled();
+  });
+
   it('unlocks on a key press, then stops listening', async () => {
     const [type, unlock] = page.addEventListener.mock.calls[0] as [string, () => void];
     expect(type).toBe('keydown');
