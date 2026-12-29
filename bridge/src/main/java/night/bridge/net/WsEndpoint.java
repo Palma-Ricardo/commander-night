@@ -19,7 +19,9 @@ import night.bridge.proto.LobbyDeck;
 import night.bridge.proto.LobbyJoin;
 import night.bridge.proto.LobbyReady;
 import night.bridge.proto.LobbyStart;
+import night.bridge.proto.PingTarget;
 import night.bridge.proto.ServerMsg;
+import night.bridge.proto.TablePing;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,8 +35,8 @@ import java.util.function.Supplier;
 /**
  * The bridge's HTTP/WS face: {@code /ws} (protocol v1) and {@code /healthz}
  * (design §12). Jetty threads never touch bridge state — they decode and
- * route: {@code lobby.*} to the lobby executor, {@code game.*} to the target
- * seat pump (design §4); replies go out through each connection's own send
+ * route: {@code lobby.*} to the lobby executor, {@code game.*}, chat and pings
+ * to the target seat pump (design §4); replies go out through each connection's own send
  * queue.
  */
 public final class WsEndpoint {
@@ -120,12 +122,18 @@ public final class WsEndpoint {
      * exist, and the command id must be new (protocol §14 idempotency — a
      * replayed id re-sends the recorded reply, a duplicate racing its
      * original is dropped). The reply consumer records into the cache on the
-     * owning executor, whichever one that is.
+     * owning executor, whichever one that is. {@code table.ping} passes only
+     * the first gate (§10.1).
      */
     private void command(Conn conn, ClientMsg cmd) {
         String userId = conn.userId();
         if (userId == null) {
             conn.send(Err.re(cmd.id(), ErrorCode.AUTH_FAILED, "send session.hello first"));
+            return;
+        }
+        if (cmd instanceof TablePing ping) {
+            // no idempotency record: ping spam must not evict real command replies
+            tablePing(userId, ping, conn::send);
             return;
         }
         IdemCache cache = registry.idemFor(userId);
@@ -178,8 +186,29 @@ public final class WsEndpoint {
                     pump.chatSend(c, reply);
                 }
             }
+            case TablePing ignored -> // handled above, before the idempotency gate
+                    throw new IllegalStateException("table.ping must not reach the idempotent command switch");
             // Exhaustive over ClientMsg: a new command type fails to compile
             // here until it is routed to its owning executor (design §4).
+        }
+    }
+
+    private void tablePing(String userId, TablePing cmd, Consumer<ServerMsg> reply) {
+        // negated range test, so NaN is refused too
+        if (cmd.target() instanceof PingTarget.Point(String seat, double u, double v)
+                && (!(u >= 0 && u <= 1) || !(v >= 0 && v <= 1))) {
+            reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE, "ping u and v must be in [0,1]"));
+            return;
+        }
+        if (cmd.target() instanceof PingTarget.Card(String card)
+                && (card.isBlank() || card.length() > PingTarget.Card.MAX_LENGTH)) {
+            reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE,
+                    "ping card must be 1 to " + PingTarget.Card.MAX_LENGTH + " chars"));
+            return;
+        }
+        SeatPump pump = pumpFor(userId, cmd.id(), cmd.gameId(), reply);
+        if (pump != null) {
+            pump.ping(cmd, reply);
         }
     }
 

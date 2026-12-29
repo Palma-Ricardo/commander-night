@@ -53,11 +53,23 @@ export async function startGame(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Start game' }).click();
 }
 
+/** Opens the chat panel first; it stays open afterwards. */
 export async function sendChat(page: Page, text: string): Promise<void> {
+  await openChat(page);
   await page.locator('.chat-input input').fill(text);
   await page.locator('.chat-input input').press('Enter');
 }
 
+/** By the toggle, not T: a focused text field would take the letter. */
 export async function openChat(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Chat' }).click();
+  const panel = page.locator('[data-table="chat"]');
+  if (!await panel.isVisible()) await page.locator('[data-table="chat-toggle"]').click();
+  await expect(panel).toBeVisible();
+}
+
+/** Close it again: it covers part of the felt, and its input holds the keys. */
+export async function closeChat(page: Page): Promise<void> {
+  const panel = page.locator('[data-table="chat"]');
+  if (await panel.isVisible()) await page.locator('[data-table="chat-toggle"]').click();
+  await expect(panel).toHaveCount(0);
 }

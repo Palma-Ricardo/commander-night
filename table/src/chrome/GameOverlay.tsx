@@ -1,7 +1,7 @@
 // The in-game chrome (design §10): React DOM floating over the Pixi canvas. The
 // board itself is the canvas (TableCanvas, mounted once at the app root); this
 // overlay carries everything text-heavy and screen-anchored — the status line,
-// turn controls, the prompt dock, the log/chat panel, the hover preview, the
+// turn controls, the prompt dock, the log and chat panels, the hover preview, the
 // post-game banner + rematch, and the reconnect/upstream banners (§11). The hand
 // is a canvas actor (§7.1/§10), so there is no DOM hand here.
 //
@@ -32,6 +32,7 @@ import { TurnControls } from './TurnControls';
 import { PhaseStrip } from './PhaseStrip';
 import { FullControlBadge } from './FullControlBadge';
 import { LogPanel, useRematchCode } from './LogPanel';
+import { ChatPanel } from './ChatPanel';
 import { HoverPreview } from './HoverPreview';
 import { InspectSheet } from './InspectSheet';
 import { PORTRAIT_PHONE_QUERY, useCompact, useMedia } from './compact';
@@ -79,6 +80,7 @@ export function GameOverlay() {
       </div>
 
       <LogPanel state={state} />
+      <ChatPanel state={state} />
 
       <ManaPool />
 

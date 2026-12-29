@@ -11,6 +11,7 @@ import { createGameStore } from './game';
 import { createLobbyStore } from './lobby';
 import { createLogStore } from './log';
 import { createNoticesStore } from './notices';
+import { createPingsStore } from './pings';
 import { createPromptStore } from './prompt';
 import { createScenarioStore } from './scenario';
 import { createSessionStore } from './session';
@@ -23,6 +24,7 @@ export type { GameStoreState, SyncCounters } from './game';
 export type { LobbyStoreState } from './lobby';
 export type { LogStoreState } from './log';
 export type { Notice, NoticesState } from './notices';
+export type { Ping, PingsState } from './pings';
 export type { PromptStoreState } from './prompt';
 export type { ScenarioState } from './scenario';
 export type { ResumeAnchor, SessionState } from './session';
@@ -35,6 +37,7 @@ export interface Stores {
   game: ReturnType<typeof createGameStore>;
   prompt: ReturnType<typeof createPromptStore>;
   log: ReturnType<typeof createLogStore>;
+  pings: ReturnType<typeof createPingsStore>;
   notices: ReturnType<typeof createNoticesStore>;
   settings: ReturnType<typeof createSettingsStore>;
   controls: ReturnType<typeof createControlsStore>;
@@ -49,6 +52,7 @@ export function createStores(kv: KV): Stores {
     game: createGameStore(),
     prompt: createPromptStore(),
     log: createLogStore(),
+    pings: createPingsStore(),
     notices: createNoticesStore(),
     settings: createSettingsStore(kv),
     controls: createControlsStore(),

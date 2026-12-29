@@ -21,11 +21,14 @@ import night.bridge.proto.LobbyReady;
 import night.bridge.proto.LobbyStart;
 import night.bridge.proto.LobbyState;
 import night.bridge.proto.LogEntry;
+import night.bridge.proto.PingTarget;
 import night.bridge.proto.PromptDone;
 import night.bridge.proto.Role;
 import night.bridge.proto.ServerMsg;
 import night.bridge.proto.StateKeyframe;
 import night.bridge.proto.StatePatch;
+import night.bridge.proto.TablePing;
+import night.bridge.proto.TablePinged;
 import night.bridge.proto.Welcome;
 import night.bridge.proto.event.AttackEvent;
 import night.bridge.proto.event.BlockEvent;
@@ -392,6 +395,28 @@ class ProtocolSamplesTest {
     void chatSendSampleDecodes() throws Exception {
         assertEquals(new ChatSend("c40", "g1", "gg — that Lathril swing was brutal"),
                 decoded("chat.send.json").msg());
+    }
+
+    // ---- table relay: ping (§10.1) ----
+
+    @Test
+    void tablePingCardSampleDecodes() throws Exception {
+        assertEquals(new TablePing("c41", "g1", new PingTarget.Card("sig-1")),
+                decoded("table.ping.card.json").msg());
+    }
+
+    @Test
+    void tablePingPointSampleDecodes() throws Exception {
+        assertEquals(new TablePing("c42", "g1", new PingTarget.Point("p2", 0.25, 0.5)),
+                decoded("table.ping.point.json").msg());
+    }
+
+    @Test
+    void tablePingedSamplesAreReproducible() throws Exception {
+        assertProduces("table.pinged.card.json",
+                new TablePinged("g1", "p1", new PingTarget.Card("sig-1")));
+        assertProduces("table.pinged.point.json",
+                new TablePinged("g1", "p1", new PingTarget.Point("p2", 0.25, 0.5)));
     }
 
     @Test

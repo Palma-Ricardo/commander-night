@@ -1,6 +1,7 @@
 package night.bridge.game;
 
 import night.bridge.net.ClientSink;
+import night.bridge.proto.TablePinged;
 import night.bridge.xmage.SeatSession;
 import night.bridge.xmage.XmageGateway;
 import org.slf4j.Logger;
@@ -14,6 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,6 +59,7 @@ public final class GameCoordinator {
     private final Games games;
     private final XmageGateway gateway;
     private final long postGameGraceMillis;
+    private final LongSupplier nanoClock;
     private final List<Seat> seats = new ArrayList<>();
     private final AtomicBoolean registered = new AtomicBoolean();
     private final AtomicReference<Outcome> outcome = new AtomicReference<>();
@@ -67,10 +70,17 @@ public final class GameCoordinator {
 
     public GameCoordinator(String lobbyCode, Games games, XmageGateway gateway,
                            long postGameGraceMillis) {
+        this(lobbyCode, games, gateway, postGameGraceMillis, System::nanoTime);
+    }
+
+    /** {@code nanoClock} times the seats' ping limit; tests inject their own. */
+    public GameCoordinator(String lobbyCode, Games games, XmageGateway gateway,
+                           long postGameGraceMillis, LongSupplier nanoClock) {
         this.lobbyCode = lobbyCode;
         this.games = games;
         this.gateway = gateway;
         this.postGameGraceMillis = postGameGraceMillis;
+        this.nanoClock = nanoClock;
     }
 
     /** Called by the lobby while assembling the game, before startMatch. */
@@ -78,7 +88,7 @@ public final class GameCoordinator {
                             ClientSink sink, int logRingCapacity, int backfillSend,
                             int keyframeEvery, java.util.function.BooleanSupplier keyframesOnly) {
         SeatPump pump = new SeatPump(xmage.username(), xmage, sink, this, logRingCapacity,
-                backfillSend, keyframeEvery, keyframesOnly);
+                backfillSend, keyframeEvery, keyframesOnly, nanoClock);
         xmage.sink(pump::onCallback);
         xmage.onDisconnected(pump::onXmageDisconnected);
         seats.add(new Seat(userId, displayName, xmage, pump));
@@ -87,6 +97,13 @@ public final class GameCoordinator {
 
     public List<Seat> seats() {
         return List.copyOf(seats);
+    }
+
+    /** Relay a ping to every seat, each on its own pump (protocol §10.1). */
+    public void broadcastPing(TablePinged msg) {
+        for (Seat seat : seats) {
+            seat.pump().deliver(msg);
+        }
     }
 
     /**

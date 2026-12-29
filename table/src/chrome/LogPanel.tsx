@@ -1,14 +1,12 @@
-// Log/chat panel (§8): tabbed, seq-ordered entries with kind styling; `refs`
-// become hover links to card previews (when the object is still in visible
-// state). The chat tab renders only the game.log echo (§4 — never a local
-// copy), carries the unread badge, and owns the chat input; chat stays live
-// through post-game teardown grace (§10).
+// Log panel (§8): seq-ordered game lines with kind styling; `refs` become hover
+// links to card previews (when the object is still in visible state). Chat
+// lines live in their own panel (ChatPanel).
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
-import { appActions, appStores } from '../app';
+import { appStores } from '../app';
 import type { GameState, LogEntry } from '@night/core/protocol/protocol';
-import { findObject, playerName, rematchCode } from '@night/core/state/selectors';
+import { findObject, rematchCode } from '@night/core/state/selectors';
 import { getActiveScene } from '../scene/TableScene';
 import { hoverCard, hideHover } from './hover';
 import { inspectCard } from './inspect-store';
@@ -22,8 +20,6 @@ const readCollapsed = (): boolean => {
 
 export function LogPanel({ state }: { state: GameState }) {
   const entries = useStore(appStores.log, s => s.entries);
-  const unread = useStore(appStores.log, s => s.unreadChat);
-  const [tab, setTab] = useState<'log' | 'chat'>('log');
   const compact = useCompact();
   // A phone always opens the game with the log folded — it would cover a third of
   // the felt — whatever the desktop preference says (mobile §M2).
@@ -72,16 +68,12 @@ export function LogPanel({ state }: { state: GameState }) {
     };
   }, [collapsed, compact]);
 
-  const shown = tab === 'log' ? entries : entries.filter(e => e.kind === 'chat');
+  const shown = entries.filter(e => e.kind !== 'chat');
 
   useEffect(() => {
     const el = listRef.current;
     if (el !== null && stickBottom.current) el.scrollTop = el.scrollHeight;
-  }, [shown.length, tab]);
-
-  useEffect(() => {
-    if (tab === 'chat' && unread > 0) appActions.markChatRead();
-  }, [tab, unread]);
+  }, [shown.length]);
 
   const onScroll = () => {
     const el = listRef.current;
@@ -89,26 +81,19 @@ export function LogPanel({ state }: { state: GameState }) {
   };
 
   // Collapsed: the panel covered the right of the board, so it folds to a small
-  // handle that keeps the unread-chat badge visible (§8 — never miss a chat line).
+  // handle.
   if (collapsed) {
     return (
-      <button className="log-reopen" title="show log / chat" onClick={() => setCollapsedPersist(false)}>
+      <button className="log-reopen" title="show log" onClick={() => setCollapsedPersist(false)}>
         Log
-        {unread > 0 && <span className="chat-unread">{unread}</span>}
       </button>
     );
   }
 
   return (
     <aside className="log-panel" ref={asideRef}>
-      <div className="log-tabs">
-        <button className={tab === 'log' ? 'tab tab-active' : 'tab'} onClick={() => setTab('log')}>
-          Log
-        </button>
-        <button className={tab === 'chat' ? 'tab tab-active' : 'tab'} onClick={() => setTab('chat')}>
-          Chat
-          {unread > 0 && <span className="chat-unread">{unread}</span>}
-        </button>
+      <div className="log-head">
+        <h3>Log</h3>
         <button className="log-collapse" title="hide (frees the board)" onClick={() => setCollapsedPersist(true)}>
           ›
         </button>
@@ -117,41 +102,12 @@ export function LogPanel({ state }: { state: GameState }) {
         {shown.map(e => (
           <li key={e.seq} className={`log-${e.kind}`}>
             {e.turn !== undefined && <span className="log-turn">{e.turn}</span>}
-            {e.kind === 'chat' && <b className="log-speaker">{playerName(state, e.playerId)}: </b>}
             {e.kind === 'personal' && <span title="only you see this">🕵 </span>}
             <LogText entry={e} state={state} />
           </li>
         ))}
       </ol>
-      <ChatInput />
     </aside>
-  );
-}
-
-function ChatInput() {
-  const [text, setText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  const send = () => {
-    const t = text.trim();
-    if (t === '') return;
-    setText('');
-    setError(null);
-    appActions.sendChat(t).catch((e: Error) => setError(e.message));
-  };
-
-  return (
-    <div className="chat-input">
-      <input
-        value={text}
-        maxLength={500}
-        placeholder="table chat…"
-        onChange={e => setText(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter') send(); }}
-      />
-      <button disabled={text.trim() === ''} onClick={send}>Send</button>
-      {error && <p className="error">{error}</p>}
-    </div>
   );
 }
 
@@ -162,7 +118,7 @@ export function useRematchCode(): string | undefined {
 
 /** Wrap each ref's first occurrence in the line as a hover link (§8); mana tokens
  *  in the surrounding text render as pips (ManaText), not raw "{G}". */
-function LogText({ entry, state }: { entry: LogEntry; state: GameState }) {
+export function LogText({ entry, state }: { entry: LogEntry; state: GameState }) {
   const refs = entry.refs ?? [];
   if (refs.length === 0) return <ManaText text={entry.text} />;
 

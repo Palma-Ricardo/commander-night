@@ -18,6 +18,7 @@ import {
 } from 'pixi.js';
 import type { Point } from '../layout/types';
 import type { Projector } from '../scene/interaction';
+import { PING_MS, PING_RADIUS, PING_WIDTH } from '../tuning';
 import { FREE_TREE } from './free';
 
 /** One live effect. `render` positions its node(s) for the current camera; world
@@ -144,6 +145,24 @@ export class Effects {
         const r = (14 + 40 * ease(k)) * s;
         g.clear().position.set(c.x, c.y);
         g.circle(0, 0, r).stroke({ width: 3 * s, color: DUST, alpha: 0.5 * (1 - k) });
+      },
+    });
+  }
+
+  /** A player's ping (protocol §10.1): one expanding ring in their seat color. */
+  pingRipple(world: Point, color: string): void {
+    const g = new Graphics();
+    let t = 0;
+    this.add({
+      node: g, screen: false,
+      update: dt => (t += dt) < PING_MS,
+      render: proj => {
+        const k = clamp01(t / PING_MS);
+        const s = proj.scaleAt(world);
+        const c = proj.toScreen(world);
+        const r = (PING_RADIUS.from + (PING_RADIUS.to - PING_RADIUS.from) * ease(k)) * s;
+        g.clear().position.set(c.x, c.y);
+        g.circle(0, 0, r).stroke({ width: PING_WIDTH * s, color, alpha: 1 - k });
       },
     });
   }

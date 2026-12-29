@@ -11,6 +11,7 @@ const actions = vi.hoisted(() => ({
   setFullControl: vi.fn(),
   floatAllMana: vi.fn(),
   quickTap: vi.fn(),
+  ping: vi.fn(async () => {}),
 }));
 
 vi.mock('../src/app', async () => {
@@ -19,8 +20,10 @@ vi.mock('../src/app', async () => {
   return { appStores: createStores(memoryKV()), appActions: actions };
 });
 
+import type { PingTarget } from '@night/core';
 import { appStores } from '../src/app';
-import { createKeyHandlers } from '../src/chrome/shortcuts';
+import { chatStore } from '../src/chrome/chat-store';
+import { attachShortcuts, createKeyHandlers } from '../src/chrome/shortcuts';
 import { demoKeyframe } from '../src/fixtures/keyframe';
 import { setActiveScene, type TableScene } from '../src/scene/TableScene';
 
@@ -42,6 +45,7 @@ function press(keys: ReturnType<typeof createKeyHandlers>, key: string, target: 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  chatStore.setState(chatStore.getInitialState());
   appStores.game.setState({ state: demoKeyframe.state, over: undefined });
   appStores.prompt.setState({
     pending: {
@@ -53,7 +57,7 @@ beforeEach(() => {
   appStores.controls.setState({ fullControlLatched: false, fullControlHeld: false, passUntil: undefined });
 });
 
-afterEach(() => { vi.useRealTimers(); setActiveScene(null); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setActiveScene(null); });
 
 describe('key handlers', () => {
   it('leave every key alone while a text field has focus', () => {
@@ -133,6 +137,7 @@ describe('key handlers', () => {
     const scene = {
       focusSeat: vi.fn(), showTable: vi.fn(), scrollHandBy: vi.fn(),
       beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
+      pingTargetAtPointer: vi.fn((): PingTarget | undefined => ({ card: 'c1' })),
     };
     setActiveScene(scene as unknown as TableScene);
     return scene;
@@ -179,6 +184,103 @@ describe('key handlers', () => {
       keys.keyup(ev(key, BODY, mods));
       expect(actions.quickTap.mock.calls).toEqual([[['land1', 'land2']]]);
     });
+
+  it('ping what is under the pointer on Tab, once per press, keeping it from the browser', () => {
+    stubScene();
+    const keys = createKeyHandlers();
+    const [tab, repeat] = [ev('Tab', BODY), ev('Tab', BODY, { repeat: true })];
+    keys.keydown(tab);
+    keys.keydown(repeat);
+    expect(actions.ping.mock.calls).toEqual([[{ card: 'c1' }]]);
+    for (const e of [tab, repeat]) expect(e.preventDefault).toHaveBeenCalled();
+  });
+
+  it('keep Tab from the browser but send nothing with no target under the pointer', () => {
+    stubScene().pingTargetAtPointer.mockReturnValue(undefined);
+    const tab = ev('Tab', BODY);
+    createKeyHandlers().keydown(tab);
+    expect(actions.ping).not.toHaveBeenCalled();
+    expect(tab.preventDefault).toHaveBeenCalled();
+  });
+
+  it('leave Tab to a focused text field', () => {
+    stubScene();
+    const tab = ev('Tab', INPUT);
+    createKeyHandlers().keydown(tab);
+    expect(actions.ping).not.toHaveBeenCalled();
+    expect(tab.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('ping on Tab after the game is over', () => {
+    stubScene();
+    appStores.game.setState({
+      over: {
+        t: 'game.over', seq: 2, gameId: demoKeyframe.state.gameId, winnerPlayerIds: [], reason: 'r', finalState: true,
+      },
+    });
+    createKeyHandlers().keydown(ev('Tab', BODY));
+    expect(actions.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggle chat on T, once per press, keeping the letter out of the input it focuses', () => {
+    const keys = createKeyHandlers();
+    const [t, repeat] = [ev('t', BODY), ev('t', BODY, { repeat: true })];
+    keys.keydown(t);
+    keys.keydown(repeat);
+    expect(chatStore.getState().open).toBe(true);
+    for (const e of [t, repeat]) expect(e.preventDefault).toHaveBeenCalled();
+    keys.keydown(ev('t', BODY));
+    expect(chatStore.getState().open).toBe(false);
+  });
+
+  it('leave T to a focused text field', () => {
+    const t = ev('t', INPUT);
+    createKeyHandlers().keydown(t);
+    expect(chatStore.getState().open).toBe(false);
+    expect(t.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('toggle chat on T after the game is over', () => {
+    appStores.game.setState({
+      over: {
+        t: 'game.over', seq: 2, gameId: demoKeyframe.state.gameId, winnerPlayerIds: [], reason: 'r', finalState: true,
+      },
+    });
+    createKeyHandlers().keydown(ev('t', BODY));
+    expect(chatStore.getState().open).toBe(true);
+  });
+
+  it.each([
+    // key, modifiers, Full Control held, ours
+    ['Tab', { altKey: true }, false, false],
+    ['Tab', { metaKey: true }, false, false],
+    ['Tab', { ctrlKey: true }, false, false],
+    ['Tab', ctrlShift, true, true],
+    ['t', { altKey: true }, false, false],
+    ['t', { metaKey: true }, false, false],
+    ['t', { ctrlKey: true }, false, false],
+    ['T', { shiftKey: true }, false, false],
+    ['T', {}, false, true],   // Caps Lock
+    ['T', ctrlShift, true, true],
+  ] as const)('%s with %o, Full Control held %s: ours is %s', (key, mods, held, ours) => {
+    stubScene();
+    appStores.controls.setState({ fullControlHeld: held });
+    const e = ev(key, BODY, mods);
+    createKeyHandlers().keydown(e);
+    expect(actions.ping).toHaveBeenCalledTimes(ours && key === 'Tab' ? 1 : 0);
+    expect(chatStore.getState().open).toBe(ours && key !== 'Tab');
+    expect(e.preventDefault).toHaveBeenCalledTimes(ours ? 1 : 0);
+  });
+
+  it('close the chat when the overlay goes, so the next game starts with its keys live', () => {
+    const target = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal('document', target);
+    vi.stubGlobal('window', target);
+    const detach = attachShortcuts();
+    chatStore.setState({ open: true });
+    detach();
+    expect(chatStore.getState().open).toBe(false);
+  });
 
   it('leave Ctrl+Q alone when Full Control is not held', () => {
     vi.useFakeTimers();

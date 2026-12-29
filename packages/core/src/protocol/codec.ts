@@ -458,6 +458,14 @@ const seatC = obj({
   },
 });
 
+// §10.1: two shapes, told apart by which fields are present
+const pingCardC = obj({ req: { card: idc } });
+const pingPointC = obj({ req: { seat: idc, u: num, v: num } });
+const pingTargetC: Check = (v, p, c) => {
+  if (!isPlainObject(v)) fail(p, `expected object, got ${typeName(v)}`);
+  ('card' in v ? pingCardC : pingPointC)(v, p, c);
+};
+
 const serverChecks: Record<string, Check> = {
   'ack': obj({ req: { t: lit('ack'), re: str } }),
   'error': obj({
@@ -490,6 +498,9 @@ const serverChecks: Record<string, Check> = {
   'game.log': obj({
     req: { t: lit('game.log'), seq: num, gameId: idc, ts: num, kind: strEnum('game', 'chat', 'status', 'error', 'personal'), text: str },
     opt: { turn: str, refs: arr(obj({ req: { objectId: idc, name: str } })), playerId: idc },
+  }),
+  'table.pinged': obj({
+    req: { t: lit('table.pinged'), gameId: idc, playerId: idc, target: pingTargetC },
   }),
   'game.over': obj({
     req: { t: lit('game.over'), seq: num, gameId: idc, winnerPlayerIds: arr(idc), reason: str, finalState: lit(true) },

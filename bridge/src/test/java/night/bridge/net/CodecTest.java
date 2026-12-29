@@ -111,6 +111,20 @@ class CodecTest {
     }
 
     @Test
+    void pingTargetMustBeExactlyOneShape() {
+        for (String target : new String[] {
+                "null",
+                "{}",
+                "{\"seat\":\"p2\",\"u\":0.25}",                               // half a point
+                "{\"card\":\"a\",\"seat\":\"p2\",\"u\":0.25,\"v\":0.5}",   // both
+                "{\"card\":\"a\",\"u\":0.25}"}) {
+            assertEquals("c1", bad("{\"t\":\"table.ping\",\"id\":\"c1\",\"gameId\":\"g1\",\"target\":"
+                    + target + "}").re(), target);
+        }
+        assertEquals("c1", bad("{\"t\":\"table.ping\",\"id\":\"c1\",\"gameId\":\"g1\"}").re());
+    }
+
+    @Test
     void missingRequiredFieldsAreBad() {
         assertEquals("c1", bad("""
                 {"t":"session.hello","id":"c1"}""").re());          // no v

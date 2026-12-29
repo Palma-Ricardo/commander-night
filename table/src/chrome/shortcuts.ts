@@ -9,6 +9,9 @@
 //  • Game shortcuts — the shared pure resolver (state/shortcuts.ts): Space pass,
 //    Enter primary or Pass Until Response, Shift+Enter/F4/F6 skips, Z takes a cast back,
 //    L phase strip, A all-attack, Esc decline a declinable prompt.
+//  • Tab — ping the card or table point under the pointer (protocol §10.1), also
+//    after the game is over, when the resolver above answers nothing.
+//  • T — show or hide the chat panel, likewise still live after the game.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
@@ -31,6 +34,7 @@ import { carouselStore, closeBrowse } from '../scene/carousel-store';
 import {
   createCtrlTracker, createQTracker, shortcutMods, Q_HOLD_MS, type CtrlOutput, type QOutput,
 } from './modifier-keys';
+import { closeChat, toggleChat } from './chat-store';
 
 export function isTextInput(target: EventTarget | null): boolean {
   // By shape, not `instanceof`: the unit tier has no DOM.
@@ -69,6 +73,30 @@ export function createKeyHandlers() {
     if (q({ type: 'up', repeat: false }) === 'quickTapEnd') getActiveScene()?.endQuickTapSelect();
     ctrl = createCtrlTracker();
     q = createQTracker(() => performance.now());
+  };
+
+  /** Tab and T are live wherever a game is, over or not. A browser shortcut is
+   *  not ours: Ctrl counts only as part of a held Full Control. */
+  const isTableKey = (e: KeyboardEvent): boolean =>
+    !e.altKey && !e.metaKey && (!e.ctrlKey || appStores.controls.getState().fullControlHeld)
+    && appStores.game.getState().state !== undefined;
+
+  /** Kept from the browser on every press, or it would move the focus off the
+   *  table. A held Tab is one ping. */
+  const onTab = (e: KeyboardEvent): void => {
+    if (!isTableKey(e)) return;
+    e.preventDefault();
+    const target = e.repeat ? undefined : getActiveScene()?.pingTargetAtPointer();
+    if (target !== undefined) void appActions.ping(target).catch(err => console.warn('[ping]', err));
+  };
+
+  /** Kept from the browser, or the letter would land in the chat input that
+   *  opening focuses. A held T toggles once. Plain T only: Shift counts, like
+   *  Ctrl, only as part of a held Full Control. */
+  const onChatKey = (e: KeyboardEvent): void => {
+    if (!isTableKey(e) || (e.shiftKey && !appStores.controls.getState().fullControlHeld)) return;
+    e.preventDefault();
+    if (!e.repeat) toggleChat();
   };
 
   const onShortcut = (e: KeyboardEvent) => {
@@ -149,7 +177,9 @@ export function createKeyHandlers() {
           qTimer = setTimeout(() => onQ(q({ type: 'down', repeat: true })), Q_HOLD_MS + 10);
         }
       }
-      onShortcut(e);
+      if (e.key === 'Tab') onTab(e);
+      else if (e.key.toLowerCase() === 't') onChatKey(e);
+      else onShortcut(e);
     },
     keyup(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
@@ -167,24 +197,28 @@ export function createKeyHandlers() {
   };
 }
 
+/** Listen on the document. Returns the undo, for when the game overlay goes. */
+export function attachShortcuts(): () => void {
+  const keys = createKeyHandlers();
+  document.addEventListener('keydown', keys.keydown);
+  document.addEventListener('keyup', keys.keyup);
+  window.addEventListener('blur', keys.blur);
+  // Capture, so nothing on the table can swallow these first.
+  const pointerOpts = { capture: true, passive: true };
+  document.addEventListener('pointerdown', keys.pointer, pointerOpts);
+  document.addEventListener('wheel', keys.pointer, pointerOpts);
+  return () => {
+    document.removeEventListener('keydown', keys.keydown);
+    document.removeEventListener('keyup', keys.keyup);
+    window.removeEventListener('blur', keys.blur);
+    document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
+    document.removeEventListener('wheel', keys.pointer, pointerOpts);
+    keys.blur();
+    closeChat();   // or its input would take the next game's keys
+  };
+}
+
 /** Mounted by the game overlay — shortcuts exist only where a game does. */
 export function useShortcuts(): void {
-  useEffect(() => {
-    const keys = createKeyHandlers();
-    document.addEventListener('keydown', keys.keydown);
-    document.addEventListener('keyup', keys.keyup);
-    window.addEventListener('blur', keys.blur);
-    // Capture, so nothing on the table can swallow these first.
-    const pointerOpts = { capture: true, passive: true };
-    document.addEventListener('pointerdown', keys.pointer, pointerOpts);
-    document.addEventListener('wheel', keys.pointer, pointerOpts);
-    return () => {
-      document.removeEventListener('keydown', keys.keydown);
-      document.removeEventListener('keyup', keys.keyup);
-      window.removeEventListener('blur', keys.blur);
-      document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
-      document.removeEventListener('wheel', keys.pointer, pointerOpts);
-      keys.blur();
-    };
-  }, []);
+  useEffect(attachShortcuts, []);
 }

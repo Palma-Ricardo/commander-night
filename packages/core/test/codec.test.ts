@@ -209,3 +209,17 @@ describe('game.action (client → server)', () => {
     for (const strict of [true, false]) expect(decodeGameAction(frame, { strict }).ok).toBe(false);
   });
 });
+
+describe('table.pinged target (§10.1)', () => {
+  const pinged = (target: unknown) => ({ t: 'table.pinged', gameId: 'g1', playerId: 'p1', target });
+
+  it('rejects a wrong-typed or incomplete target in both modes', () => {
+    for (const target of [{ card: 7 }, { seat: 'p2', u: '0.5', v: 0.5 }, { seat: 'p2', u: 0.5 }, {}]) {
+      for (const strict of [true, false]) expect(decode(pinged(target), { strict }).ok).toBe(false);
+    }
+  });
+
+  it('rejects a mix of the two shapes in strict mode', () => {
+    expect(decode(pinged({ card: 'sig-1', seat: 'p2' }), { strict: true }).ok).toBe(false);
+  });
+});

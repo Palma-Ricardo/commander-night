@@ -77,6 +77,16 @@ describe('setSetting', () => {
   });
 });
 
+describe('pings', () => {
+  it('lists the pings received this game', () => {
+    expect(night.pings()).toEqual([]);
+    const { state } = keyframe;
+    const target = { seat: state.me.playerId, u: 0.25, v: 0.5 };
+    route({ t: 'table.pinged', gameId: state.gameId, playerId: state.me.playerId, target }, ctx);
+    expect(night.pings()).toEqual([{ n: 1, playerId: state.me.playerId, target }]);
+  });
+});
+
 describe('snapshot', () => {
   it('reports the sync health, the seat count and the pending prompt', () => {
     const before = night.snapshot();

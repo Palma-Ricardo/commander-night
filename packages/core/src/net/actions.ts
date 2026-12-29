@@ -6,10 +6,10 @@
 import { parseDeckIdentities } from '../images/deck';
 import type { ScryfallResolver } from '../images/scryfall';
 import {
-  chatSend, defaultContext, gameAction, gameAnswer, gameResync,
+  chatSend, defaultContext, gameAction, gameAnswer, gameResync, tablePing,
   lobbyCreate, lobbyDeck, lobbyJoin, lobbyReady, lobbyStart,
 } from '../protocol/commands';
-import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type Prompt, type StopStep } from '../protocol/protocol';
+import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type PingTarget, type Prompt, type StopStep } from '../protocol/protocol';
 import { isPlainPriority } from '../state/autopass';
 import { promptControls } from '../state/prompt-controls';
 import { floatAllSources, quickTapSources } from '../state/quicktap';
@@ -238,6 +238,7 @@ export function createActions(
   function resetGameStores(opts: { keepLobby: boolean }): void {
     stores.game.setState(freshGame());
     stores.log.setState({ entries: [], unreadChat: 0 });
+    stores.pings.setState({ pings: [], count: 0 });
     stores.controls.setState(freshControls());
     stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined, skippedAsk: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
@@ -398,6 +399,14 @@ export function createActions(
       const trimmed = text.trim();
       if (gameId === undefined || trimmed === '') return;
       unwrap(await manager.send(chatSend(ctx, { gameId, text: trimmed.slice(0, 500) })));
+    },
+
+    /** Ping a card or a table point: posts table.ping, renders only the
+     *  table.pinged echo (protocol §10.1; over the rate limit there is none). */
+    async ping(target: PingTarget): Promise<void> {
+      const gameId = stores.game.getState().state?.gameId;
+      if (gameId === undefined) return;
+      unwrap(await manager.send(tablePing(ctx, { gameId, target })));
     },
 
     /** The chat tab is watching — clear the unread badge (§8). */

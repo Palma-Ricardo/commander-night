@@ -224,8 +224,8 @@ the remaining taps stop and the presentation corrects itself from the next state
   per seat by the bridge (Ricardo, 2026-12-28); expect spam.
 - **Sound:** shuffle, start of turn, damage taken, tapping, casting, plus the ping. Driven by the
   existing event stream, played through `@pixi/sound`. Settings gets a volume slider and mute.
-  Sound unlocks on the first click or key, as browsers require. Source files are to be found
-  (CC0) or made; that is open (§10).
+  Sound unlocks on the first click or key, as browsers require. The source files are
+  CC0 recordings (§10).
 
 ### 6.3 E3 — Arrangement
 
@@ -304,7 +304,9 @@ Written into `docs/protocol/v1.md` before any code.
 - `game.action {kind:'prefs', stops:{mine, theirs}, autoOrderTriggers}` → XMage `UserData` for
   the seat (per-step stops and trigger auto-order).
 - **Table relay**, new, bridge-owned state per game:
-  - `table.ping` client → server, rebroadcast to all seats: a card id or a table point.
+  - `table.ping` client → server, rebroadcast to all seats as `table.pinged`: a card id or a table
+    point. A point is seat-relative, `{seat, u, v}`, because each client lays the table out with
+    itself bottom-left.
   - `table.move` client → server, rebroadcast: card id + placemat-relative position; throttled
     while dragging, one final message on drop. `table.tidy` re-lays out a seat's cards.
   - The position of every battlefield card rides on the keyframe, and a card entering the
@@ -358,7 +360,10 @@ Ricardo's own feel pass is the remaining gate.
 
 ## 10. Open, for Ricardo
 
-1. Sounds and room models: find free assets, or make them? Not blocking; needed by E2 and E4.
+1. Room models: find free assets, or make them? Not blocking; needed by E4.
+
+Resolved: E2's sounds were found, not made. They are CC0 files from Kenney's Casino Audio, Interface
+Sounds and Impact Sounds packs (`table/public/sounds/README.md`).
 
 ## 11. Left to the builder
 

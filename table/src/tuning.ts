@@ -15,3 +15,13 @@ export const DRAG_HOME_MS = 180;
 
 /** How long a carousel scroll or a hand-fan scroll settles (ms). */
 export const PAGE_TURN_MS = 160;
+
+/** A ping's ripple: how long it runs (ms), and the radius it starts and ends at
+ *  and the ring's width (table units; a permanent is about 124 wide). */
+export const PING_MS = 900;
+export const PING_RADIUS = { from: 16, to: 120 } as const;
+export const PING_WIDTH = 7;
+
+/** The least time between two ping sounds on this client (ms): four seats
+ *  pinging at once should not become a drum roll. */
+export const PING_SOUND_GAP_MS = 150;

@@ -290,6 +290,30 @@ describe('route', () => {
     expect(stores.log.getState().unreadChat).toBe(1);
   });
 
+  it('table.pinged appends to the pings store with a rising n (§10.1)', () => {
+    route(keyframe, ctx);
+    route(sample('table.pinged.card.json'), ctx);
+    route(sample('table.pinged.point.json'), ctx);
+    expect(stores.pings.getState().pings).toEqual([
+      { n: 1, playerId: 'p1', target: { card: 'sig-1' } },
+      { n: 2, playerId: 'p1', target: { seat: 'p2', u: 0.25, v: 0.5 } },
+    ]);
+  });
+
+  it('table.pinged for another game is ignored', () => {
+    route(keyframe, ctx);
+    route({ t: 'table.pinged', gameId: 'g-old', playerId: 'p2', target: { card: 'sig-1' } }, ctx);
+    expect(stores.pings.getState()).toEqual({ pings: [], count: 0 });
+  });
+
+  it('the pings store keeps only the last 16', () => {
+    route(keyframe, ctx);
+    for (let i = 0; i < 20; i++) route(sample('table.pinged.card.json'), ctx);
+    const { pings, count } = stores.pings.getState();
+    expect(pings.map(p => p.n)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(count).toBe(20);
+  });
+
   it('status lines raise the board banner; the next status line replaces it, a keyframe clears it (§11)', () => {
     route(keyframe, ctx);
     const status = (seq: number, text: string) => ({

@@ -21,8 +21,11 @@ import night.bridge.proto.GameOver;
 import night.bridge.proto.GamePrompt;
 import night.bridge.proto.GameResync;
 import night.bridge.proto.LogEntry;
+import night.bridge.proto.PingTarget;
 import night.bridge.proto.PromptDone;
 import night.bridge.proto.ServerMsg;
+import night.bridge.proto.TablePing;
+import night.bridge.proto.TablePinged;
 import night.bridge.proto.event.GameEvent;
 import night.bridge.proto.state.GameState;
 import night.bridge.proto.state.Player;
@@ -53,6 +56,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * One human seat's single-thread executor and ownership boundary (design §4):
@@ -94,6 +98,7 @@ public final class SeatPump implements AutoCloseable {
     private volatile long lastCallbackNanos = System.nanoTime();
 
     // Pump-thread state — no other thread reads or writes these.
+    private final PingLimiter pings;
     private UUID gameId;
     private UUID playerId;
     private String gameIdStr;
@@ -129,7 +134,7 @@ public final class SeatPump implements AutoCloseable {
 
     public SeatPump(String seatLabel, SeatSession xmage, ClientSink sink,
                     GameCoordinator coordinator, int logRingCapacity, int backfillSend,
-                    int keyframeEvery, BooleanSupplier keyframesOnly) {
+                    int keyframeEvery, BooleanSupplier keyframesOnly, LongSupplier nanoClock) {
         this.exec = Executors.newSingleThreadExecutor(
                 Thread.ofVirtual().name("seat-" + seatLabel).factory());
         this.xmage = xmage;
@@ -139,6 +144,7 @@ public final class SeatPump implements AutoCloseable {
         this.backfillSend = backfillSend;
         this.store = new StateStore(keyframeEvery);
         this.keyframesOnly = keyframesOnly;
+        this.pings = new PingLimiter(PingLimiter.BURST, PingLimiter.REFILL, nanoClock);
     }
 
     /** Attach a bridge-hosted AI driver; browser seats keep {@link SeatDriver#NONE}. */
@@ -315,6 +321,40 @@ public final class SeatPump implements AutoCloseable {
                         "the game server rejected the chat message"));
             }
         });
+    }
+
+    /**
+     * Jetty-thread entry: a ping from this seat (protocol §10.1). Never reaches
+     * XMage. A valid ping is always acked; one over the limit is then dropped.
+     */
+    public void ping(TablePing cmd, Consumer<ServerMsg> reply) {
+        enqueueCmd(cmd.id(), reply, () -> {
+            if (playerId == null) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.UNKNOWN_GAME, "the game has not started"));
+                return;
+            }
+            if (cmd.target() instanceof PingTarget.Point point && !inGame(point.seat())) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE, "no seat " + point.seat() + " in this game"));
+                return;
+            }
+            reply.accept(new Ack(cmd.id()));
+            if (pings.tryAcquire()) {
+                coordinator.broadcastPing(new TablePinged(gameIdStr, playerId.toString(), cmd.target()));
+            }
+        });
+    }
+
+    /** Send {@code msg} to this seat from its own thread; dropped once torn down. */
+    void deliver(ServerMsg msg) {
+        try {
+            exec.execute(() -> sink.send(msg));
+        } catch (RejectedExecutionException e) {
+            log.debug("{} after teardown — dropped", msg.getClass().getSimpleName());
+        }
+    }
+
+    private boolean inGame(String seat) {
+        return lastState != null && lastState.players().stream().anyMatch(p -> p.id().equals(seat));
     }
 
     /**

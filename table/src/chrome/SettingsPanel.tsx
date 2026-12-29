@@ -1,5 +1,5 @@
-// The settings pop-panel behind the turn controls' gear: the automation toggles
-// and the fixed keybinds. Not a modal — Esc or an outside click closes it.
+// The settings pop-panel behind the turn controls' gear: the automation toggles,
+// the sound controls and the fixed keybinds. Not a modal — Esc or an outside click closes it.
 
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
@@ -14,6 +14,8 @@ const TOGGLES = [
 
 const KEYBINDS: readonly (readonly [key: string, action: string])[] = [
   ['L', 'Show/hide the phase strip'],
+  ['T', 'Show/hide chat'],
+  ['Tab', 'Ping what is under the cursor'],
   ['Ctrl (tap)', 'Toggle Full Control'],
   ['Shift+Ctrl (hold)', 'Full Control while held'],
   ['Space', 'Pass priority once'],
@@ -66,6 +68,23 @@ export function SettingsControl() {
               {t.label}
             </label>
           ))}
+          <h4>Sound</h4>
+          <label>
+            Volume
+            <input type="range" min={0} max={100} data-table="volume"
+              value={Math.round(settings.volume * 100)}
+              onChange={e => appActions.setSetting('volume', Number(e.target.value) / 100)}
+              // A focused input suspends the game's shortcuts.
+              onPointerUp={e => e.currentTarget.blur()} />
+          </label>
+          <label>
+            <input type="checkbox" data-table="mute" checked={settings.muted}
+              onChange={e => {
+                e.target.blur();
+                appActions.setSetting('muted', e.target.checked);
+              }} />
+            Mute
+          </label>
           <h4>Keys</h4>
           <dl>
             {KEYBINDS.map(([key, action]) => (

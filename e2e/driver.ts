@@ -117,21 +117,32 @@ export async function enabledControls(page: Page): Promise<number> {
  *  Live failures are otherwise mute: the §6 sync discipline explains every resync
  *  and divergence with a `console.warn`/`console.error` in the page, and an
  *  uncaught exception in the client is invisible to an assertion that only reads
- *  counters. Call once per page, right after newPage(). */
-export function attachConsole(page: Page, label: string): void {
+ *  counters. Call once per page, right after newPage().
+ *
+ *  Returns the errors seen so far (a live array), for a spec that asserts none. */
+export function attachConsole(page: Page, label: string): string[] {
+  const errors: string[] = [];
   page.on('console', msg => {
     const type = msg.type();
     if (type !== 'error' && type !== 'warning') return;
     // Card art is cosmetic by design (§9: an unresolved image falls back to the
     // text frame), and a network that can't reach Scryfall emits one CORS error
     // per card — hundreds of lines that bury the one that matters.
-    if (IMAGE_NOISE.test(msg.text())) return;
+    if (IMAGE_NOISE.test(msg.text()) || SCRYFALL_URL.test(msg.location().url)) return;
     console.log(`[${label}/console ${type}] ${msg.text()}`);
+    if (type === 'error') errors.push(msg.text());
   });
-  page.on('pageerror', err => console.log(`[${label}/pageerror] ${err.message}`));
+  page.on('pageerror', err => {
+    console.log(`[${label}/pageerror] ${err.message}`);
+    errors.push(err.message);
+  });
+  return errors;
 }
 
 const IMAGE_NOISE = /scryfall|ERR_FAILED|ERR_NETWORK_CHANGED|Access to fetch|WebGL|GL Driver/i;
+/** "Failed to load resource" names its URL only as the message's location. By
+ *  host, or an error raised in a source file of ours named scryfall would match. */
+const SCRYFALL_URL = /^https?:\/\/([^/]+\.)?scryfall\.(com|io)\//;
 
 /** The board is up: the game store holds a state with all four seats (the board
  *  itself is drawn on the canvas, so there is no DOM to probe). */

@@ -376,6 +376,14 @@ export interface LogEntry { t:'game.log'; seq: number; gameId: Id; ts: number;
                             playerId?: Id }                      // speaker / subject when known
 export interface ChatSend { t:'chat.send'; id: string; gameId: Id; text: string }   // client → server
 
+// ── §10.1 Table relay: ping ──────────────────────────────────────────────────
+
+export type PingTarget =
+  | { card: Id }                            // a public card or permanent
+  | { seat: Id; u: number; v: number };     // a point on the table; u, v in [0,1]
+export interface TablePing { t:'table.ping'; id: string; gameId: Id; target: PingTarget }        // client → server
+export interface TablePinged { t:'table.pinged'; gameId: Id; playerId: Id; target: PingTarget }  // server → every seat
+
 // ── §11 Game end ─────────────────────────────────────────────────────────────
 
 export interface GameOver { t:'game.over'; seq: number; gameId: Id;
@@ -396,9 +404,10 @@ export type ErrorCode =
 
 export type ServerMsg =
   | Welcome | Ack | Err | LobbyState
-  | StateKeyframe | StatePatch | Prompt | PromptDone | LogEntry | GameOver | ScenarioReady;
+  | StateKeyframe | StatePatch | Prompt | PromptDone | LogEntry | GameOver | ScenarioReady
+  | TablePinged;
 
 export type ClientMsg =
   | Hello
   | LobbyCreate | LobbyJoin | LobbyDeck | LobbyReady | LobbyStart
-  | Resync | Answer | GameAction | ChatSend;
+  | Resync | Answer | GameAction | ChatSend | TablePing;

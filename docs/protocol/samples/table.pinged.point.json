@@ -1,0 +1,6 @@
+{
+  "t": "table.pinged",
+  "gameId": "g1",
+  "playerId": "p1",
+  "target": { "seat": "p2", "u": 0.25, "v": 0.5 }
+}

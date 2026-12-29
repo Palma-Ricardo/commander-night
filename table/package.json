@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@night/core": "*",
+    "@pixi/sound": "6.2.0",
     "pixi.js": "^8.24.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",

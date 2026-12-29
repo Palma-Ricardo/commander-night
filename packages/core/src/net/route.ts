@@ -11,6 +11,7 @@ import type { PendingCommands } from './pending';
 import type { SessionWriter } from './session';
 
 const LOG_RING = 500;
+const PING_RING = 16;
 
 /** §11's silent set: fenced-late answers and per-command errors that already
  *  render in place (deck diagnostics, join failures) never toast. */
@@ -192,6 +193,14 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       if (inCurrentGame(stores, msg.gameId)) {
         ctx.session.setResumeAnchor({ gameId: msg.gameId, lastSeq: msg.seq });
       }
+      return;
+    }
+
+    case 'table.pinged': {
+      if (!inCurrentGame(stores, msg.gameId)) return;
+      const { pings, count } = stores.pings.getState();
+      const ping = { n: count + 1, playerId: msg.playerId, target: msg.target };
+      stores.pings.setState({ pings: [...pings, ping].slice(-PING_RING), count: ping.n });
       return;
     }
 
