@@ -2,11 +2,11 @@
 // Pixi measures text through a canvas, so node gets a stand-in whose glyphs are all
 // half an em wide; nothing here renders.
 
-import { beforeAll, describe, expect, it } from 'vitest';
-import { BrowserAdapter, DOMAdapter } from 'pixi.js';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { BrowserAdapter, CanvasTextMetrics, DOMAdapter } from 'pixi.js';
 import type { ICanvas } from 'pixi.js';
 import { camera } from '../src/camera/camera';
-import { FurnitureLabels, labelWidth, type LabelSpec } from '../src/scene/FurnitureLabels';
+import { FurnitureLabels, labelWidth, measureLabel, type LabelSpec } from '../src/scene/FurnitureLabels';
 
 beforeAll(() => {
   const ctx = {
@@ -91,4 +91,13 @@ describe('FurnitureLabels', () => {
     refresh(labels, [['a', spec(name, { maxWidth: 1000 })]]);
     expect(a!.text).toBe(name);
   });
+});
+
+it('measureLabel keeps one style per look, so Pixi can reuse what it measured', () => {
+  const measure = vi.spyOn(CanvasTextMetrics, 'measureText');
+  for (const fontSize of [20, 20, 21]) measureLabel('40', { fontFamily: 'serif', fontSize });
+  const [a, b, c] = measure.mock.calls.map(call => call[1]);
+  expect(b).toBe(a);
+  expect(c).not.toBe(a);
+  measure.mockRestore();
 });

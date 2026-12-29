@@ -15,8 +15,6 @@ import type { Point } from '../layout/types';
 export type LabelStyle = TextStyleOptions;
 
 export interface LabelSpec {
-  /** Identifies the label across refreshes; `set` needs one to keep it. */
-  key?: string;
   text: string;
   style: LabelStyle;
   /** The text's own origin, 0–1 on each axis. */
@@ -29,6 +27,9 @@ export interface LabelSpec {
   /** Kept, but not shown this refresh. */
   hidden?: boolean;
 }
+
+/** A label that names itself across refreshes, as `set` needs. */
+export interface KeyedLabelSpec extends LabelSpec { key: string }
 
 export interface FurnitureLabel {
   readonly node: Text;
@@ -56,9 +57,9 @@ export class FurnitureLabels {
   }
 
   /** A whole refresh: exactly these labels, in draw order. */
-  set(specs: readonly LabelSpec[]): void {
+  set(specs: readonly KeyedLabelSpec[]): void {
     this.begin();
-    for (const spec of specs) this.put(spec.key ?? '', spec);
+    for (const spec of specs) this.put(spec.key, spec);
     this.end();
   }
 
@@ -130,9 +131,15 @@ export function labelWidth(node: Text): number {
   return node.bounds.width;
 }
 
+// Pixi remembers what it measured per TextStyle instance, so each style keeps its one.
+const measuring = new Map<string, TextStyle>();
+
 /** The `labelWidth` a label of this text and style would have. */
 export function measureLabel(text: string, style: LabelStyle): number {
-  return CanvasTextMetrics.measureText(text, new TextStyle(style)).width;
+  const sig = JSON.stringify(style);
+  let kept = measuring.get(sig);
+  if (kept === undefined) measuring.set(sig, kept = new TextStyle(style));
+  return CanvasTextMetrics.measureText(text, kept).width;
 }
 
 /** Squeeze a plate line into the room the plate has for it. A commander is

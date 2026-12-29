@@ -9,8 +9,8 @@
 // Perspective (T4): the actor's transform (x, y, rotation, scale) lives in its own
 // *space* (world for the felt, screen for the hand) — the tween, `pos`, and the §12
 // harness all read it there. What the card looks like this frame is `pose()`, in the
-// same space and in no renderer's terms; `render(proj)` hands it to the 2D view
-// (CardView2D), which projects and draws it.
+// same space and in no renderer's terms. The world renderer draws the cards on the
+// table from it; `render(proj)` draws the others with the actor's own CardView2D.
 
 import { Rectangle, type Container, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
@@ -69,7 +69,8 @@ function angleDelta(a: number, b: number): number {
 }
 
 export class CardActor {
-  private readonly view2d: CardView2D;
+  /** Draws the card in 2D. On the table the world renderer holds it (`adoptCard`). */
+  readonly view2d: CardView2D;
   private texture: Texture;                          // the face; also what sizes the card
   private highlightSpec: HighlightSpec | undefined;
   private chrome: CardChrome = { counters: [], tapped: false, faceDown: false };
@@ -101,6 +102,7 @@ export class CardActor {
   private lungeT = 0;
   private hoverAmt = 0;        // 0..1 hand hover-lift (eases toward hoverTarget)
   private hoverTarget = 0;     // the scene sets this: 1 while a hand card is pointed at
+  private opacity = 1;
   // What `render` draws may differ from what it last drew. Every mutator raises
   // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
   // juice channel (`moving`), must join in or its change is never painted.
@@ -136,8 +138,17 @@ export class CardActor {
     this.view2d = new CardView2D(texture);
   }
 
-  /** The 2D view's container: what the scene parents, dims and listens on. */
+  /** The 2D view's container: what the scene parents and listens on. */
   get view(): Container { return this.view2d.view; }
+
+  /** Opacity of the whole card: seat dimming, a fan's faded ends. */
+  get alpha(): number { return this.opacity; }
+  set alpha(alpha: number) {
+    if (alpha === this.opacity) return;
+    this.opacity = alpha;
+    this.view.alpha = alpha;   // at once: the scene re-dims after it has painted
+    this.stale = true;
+  }
 
   setTexture(texture: Texture): void {
     // Art-status changes re-set every actor's texture, nearly always to the same one.
@@ -443,7 +454,7 @@ export class CardActor {
       stretch: { x: 1 + 0.16 * this.squash, y: 1 - 0.26 * this.squash },
       texture: this.texture,
       tint,
-      alpha: this.view.alpha,   // the scene dims and fades a card through its container
+      alpha: this.opacity,
       fade: (1 - 0.45 * this.chillAmt) * (1 - this.vanishAmt) * (1 - PENDING_TAP_FADE * this.pendingTapAmt),
       glow: this.glowAmt > 0 ? { color: this.glowColor, amount: this.glowAmt } : undefined,
       flash: this.flashAmt,
@@ -452,11 +463,16 @@ export class CardActor {
     };
   }
 
-  /** Draw the card's pose through `proj`, and keep its hit area in step. */
+  /** Draw the card's pose through `proj`. */
   render(proj: Projector): void {
+    this.view2d.apply(this.takePose(), proj);
+  }
+
+  /** The pose, for whoever is about to draw it: the change counts as drawn, and the
+   *  hit area is brought in step. */
+  takePose(): CardPose {
     // Still moving ⇒ stay stale, so the frame that brings it to rest is painted too.
     this.stale = this.moving;
-    this.view2d.apply(this.pose(), proj);
 
     // Hit-test the *resting* footprint, not the lifted/enlarged visual: a hovered
     // hand card grows 1.6× for legibility, but if its hit area grew too it would
@@ -471,6 +487,7 @@ export class CardActor {
     } else if (this.view.hitArea !== null) {
       this.view.hitArea = null;
     }
+    return this.pose();
   }
 
   /** A card in your own hand. Opponents' hands are zone 'hand' too, but lie on

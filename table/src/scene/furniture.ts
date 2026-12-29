@@ -10,10 +10,10 @@ import {
   NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth, PILE_FOOTPRINT, PILE_LABEL, type PileZone, type SeatLayout,
 } from '../layout/world';
 import type { Rect } from '../layout/types';
-import type { LabelSpec, LabelStyle } from './FurnitureLabels';
+import type { KeyedLabelSpec, LabelStyle } from './FurnitureLabels';
 import { HL_TARGET } from './interaction';
 
-// The mockup's named tokens (design §7.2), like the felt's in TableScene.
+// The mockup's named tokens (design §7.2), like the felt's in render/world/felt.ts.
 const BRASS = 0xc99a46;        // --brass
 const BRASS_HI = 0xf2c86c;     // --brass-hi: life totals, your own plate's edge
 const BRASS_DIM = 0x7e6330;    // --brass-dim: an opponent's plate edge
@@ -68,10 +68,10 @@ export interface FurnitureShape {
 
 export interface FurnitureModel {
   shapes: FurnitureShape[];
-  labels: LabelSpec[];
+  labels: KeyedLabelSpec[];
   /** The placards' own, which are drawn above the cards. */
   placardShapes: FurnitureShape[];
-  placardLabels: LabelSpec[];
+  placardLabels: KeyedLabelSpec[];
 }
 
 /** The width of a line of text, in world px. */
@@ -87,7 +87,7 @@ export interface FurnitureInput {
 }
 
 /** The model, plus what each placard shows (for the test harness). */
-type Built = FurnitureModel & { placards: NightScene['placards'] };
+export type BuiltFurniture = FurnitureModel & { placards: NightScene['placards'] };
 
 /** Who each seat's commander is, accumulated over the game (§7.2 ".cm"). The wire
  *  shows a commander in the command zone or flagged on the battlefield (§6
@@ -128,9 +128,9 @@ export class CommanderMemo {
   }
 }
 
-export function buildFurniture(input: FurnitureInput, measure: MeasureText): Built {
+export function buildFurniture(input: FurnitureInput, measure: MeasureText): BuiltFurniture {
   const { state, seats } = input;
-  const out: Built = { shapes: [], labels: [], placardShapes: [], placardLabels: [], placards: [] };
+  const out: BuiltFurniture = { shapes: [], labels: [], placardShapes: [], placardLabels: [], placards: [] };
   for (const seat of seats) {
     const mine = seat.player.id === state.me.playerId;
     out.shapes.push({
@@ -149,7 +149,7 @@ export function buildFurniture(input: FurnitureInput, measure: MeasureText): Bui
  *  real card stack plus a count label, so a 1-card graveyard reads apart from an
  *  18-card one. Empty zones are a faint outline (not a solid block that mimics a
  *  card); exile stays cold so "gone" never reads as "dead" (§8). */
-function addPiles(out: Built, seat: SeatLayout): void {
+function addPiles(out: BuiltFurniture, seat: SeatLayout): void {
   const { w, h } = PILE_FOOTPRINT;
   const p = seat.player;
   const counts: Record<PileZone, number> = {
@@ -195,7 +195,7 @@ function addPiles(out: Built, seat: SeatLayout): void {
  *  Once the fan is elided (#11) the glyph is no longer a footnote to something
  *  countable — it *is* the hand size, since the drawn backs stop at OPP_HAND_MAX
  *  and dissolve. So it steps up to the plate's own ink and weight there. */
-function addHandCount(out: Built, seat: SeatLayout, meId: Id): void {
+function addHandCount(out: BuiltFurniture, seat: SeatLayout, meId: Id): void {
   const p = seat.player;
   if (p.id === meId || p.handSize === 0) return;
   const elided = p.handSize > OPP_HAND_MAX;
@@ -214,7 +214,7 @@ function addHandCount(out: Built, seat: SeatLayout, meId: Id): void {
   });
 }
 
-function addNameplate(out: Built, seat: SeatLayout, input: FurnitureInput, measure: MeasureText): void {
+function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput, measure: MeasureText): void {
   const { state } = input;
   const n = NAMEPLATE;
   const p = seat.player;
@@ -297,7 +297,7 @@ function addNameplate(out: Built, seat: SeatLayout, input: FurnitureInput, measu
  *  center, so the four totals read together (E3b §6.3). Life sits at the seam
  *  end and the chips run outward from it; any that cannot fit are counted in a
  *  last `+N`. */
-function addPlacard(out: Built, seat: SeatLayout, input: FurnitureInput, measure: MeasureText): void {
+function addPlacard(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput, measure: MeasureText): void {
   const { state } = input;
   const p = seat.player;
   const box = seat.placard;
@@ -334,7 +334,7 @@ function addPlacard(out: Built, seat: SeatLayout, input: FurnitureInput, measure
     const style: LabelStyle = {
       fontFamily: 'ui-monospace, monospace', fontSize: 16, fill: chip.ink, fontWeight: '700',
     };
-    const item: LabelSpec = {
+    const item: KeyedLabelSpec = {
       key: `${p.id}:placard:${chip.key}`, text: chip.label, style,
       ax: 0.5, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, hidden: true,
     };
@@ -402,7 +402,7 @@ function placardChips(p: Player, { state, commanders }: FurnitureInput, incoming
  *  near seat, above a far seat), centred under it: a strip running off the right
  *  of the plate went straight under an opponent's inboard hand fan, which hid it
  *  (reviewed 2026-07-23). Chip boxes keystone; their text billboards. */
-function addSeatChips(out: Built, seat: SeatLayout, seatChips: SeatChip[], measure: MeasureText): void {
+function addSeatChips(out: BuiltFurniture, seat: SeatLayout, seatChips: SeatChip[], measure: MeasureText): void {
   if (seatChips.length === 0) return;
   const h = 18;
   const gap = 5;

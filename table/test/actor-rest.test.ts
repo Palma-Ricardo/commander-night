@@ -49,6 +49,7 @@ const CHANGES: Record<string, (a: CardActor) => void> = {
   lunge: a => a.lunge(40, 0),
   hover: a => a.setHover(true),
   tapPending: a => a.setTapPending(true),
+  alpha: a => { a.alpha = 0.5; },
 };
 
 describe('CardActor at rest', () => {

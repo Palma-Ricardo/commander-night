@@ -6,7 +6,9 @@
 // turns a transition into actor tweens (survivors ease between layouts, new
 // actors fly in from the zone their `move` event names, cards crossing the
 // world↔screen seam are re-projected so they stay glued), and it runs the Pixi
-// ticker that advances every tween + the interpolated camera each frame.
+// ticker that advances every tween + the interpolated camera each frame. The table
+// itself, with the cards lying on it, is drawn by a WorldRenderer; the scene draws
+// what is fixed to the screen.
 //
 // Actors live in one flat layer, never inside a zone container, so a card is one
 // persistent actor across hand ↔ battlefield ↔ graveyard ↔ exile (§3, §6.1): the
@@ -14,10 +16,8 @@
 // rather than destroying and recreating it. The stack's ephemeral id is adopted
 // onto that stable key via `stackLink` (scene/keys.ts), unifying cast → resolve.
 
-import {
-  Application, Container, FillGradient, Graphics, PerspectiveMesh, Rectangle, Texture,
-} from 'pixi.js';
-import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
+import { Application, Container, Graphics } from 'pixi.js';
+import type { FederatedPointerEvent, Texture, TextureSource } from 'pixi.js';
 import type {
   Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver,
   Spot, Step, Verb, Zone,
@@ -30,21 +30,22 @@ import type { PromptStoreState } from '@night/core/stores/prompt';
 import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
 import { CardTextures, identityColor, type Tier } from '../render/textures';
 import { loadManaPips } from '../render/manaPips';
-import { Effects } from '../render/Effects';
+import { ScreenEffects } from '../render/ScreenEffects';
+import { bakeFelt } from '../render/world/felt';
+import { World2D } from '../render/world/World2D';
+import type { WorldRenderer } from '../render/world/WorldRenderer';
 import {
-  layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, RAIL, seatLayouts, WORLD, type PileZone,
+  layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, WORLD, type PileZone,
 } from '../layout/world';
 import { worldToSpot } from '../layout/board-rect';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
-import {
-  camera, samePreset, worldToScreen, screenToWorld, depthScaleAt, type CameraPreset, type CameraView,
-} from '../camera/camera';
+import { camera, samePreset, type CameraPreset, type CameraView } from '../camera/camera';
 import { Director, type DirectorSink } from './Director';
-import { buildFurniture, CommanderMemo, isOut, type FurnitureShape } from './furniture';
-import { FurnitureLabels, measureLabel } from './FurnitureLabels';
+import { buildFurniture, CommanderMemo, isOut } from './furniture';
+import { measureLabel } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
@@ -66,53 +67,8 @@ import {
 /** Zones whose cards every seat can see, so a ping may name one by id (§10.1). */
 const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(['battlefield', 'stack', 'graveyard', 'exile', 'command']);
 
-// ── the palette (design §7.2, Issues.txt #3) ─────────────────────────────────
-// Lifted from the mockup's `:root` (table-mockup-reference) rather than eyeballed.
-// What shipped through the first night was a flat mid-green slab with no rail, no
-// gradient and four hard-edged discs of "lamplight": legible, but it read as a
-// diagram of a table rather than a table. The named tokens below are the mockup's;
-// where our renderer can't do a CSS thing directly (gradients on keystoned quads)
-// the comment says what we do instead.
 const ROOM = 0x060907;         // --void: the dark beyond the table
-const ROOM_MID = 0x101713;     // the room's radial-gradient centre, behind the table
-const WOOD = 0x241a11;         // --wood: the rail the felt is inlaid into
-const WOOD_HI = 0x3a2a19;      // --wood-hi
-const WOOD_LO = 0x150f09;
-// The felt is a radial pool, not a colour: bright where the lamp falls, sinking to
-// near-black in the corners. These are the mockup's four stops.
-const FELT_STOPS = [0x2a3a30, 0x1e2b23, 0x17211b, 0x121a16] as const;
-const FELT = FELT_STOPS[1];    // the representative mid-tone, for anything flat
-const LAMP = 0xe8c07a;         // the hanging lamp's warm core
 const DIM_ALPHA = 0.72;
-
-// Table geometry, in world px. The felt is *inlaid* into a wooden rail (the
-// mockup's `--rail: 40px` against its 1664-wide world; ours is 2400 wide, so this
-// is the same fraction) — an edge you can see the table end at. `RAIL` itself is
-// the layout's (seat quadrants tile the cloth inside it).
-const TABLE_RADIUS = 38;
-const FELT_RADIUS = 18;
-const WEAVE_PITCH = 7;         // spacing of the cloth's diagonal hairlines
-
-/** A soft pool of light: concentric discs painted outside-in, since a Graphics
- *  circle is a hard-edged disc and four of those at 5% is exactly what read as
- *  "four pale circles on a green rectangle" after the first night (#3).
- *
- *  The stack composites to a chosen profile rather than an arbitrary ramp: the
- *  light should reach `peak` alpha at the centre and fall to nothing at `radius`
- *  as (1−t)^`power`, so each ring carries only the *difference* between its own
- *  target and the next one out. That keeps `peak` meaning what it says instead of
- *  being a number you tune by eye against the ring count. */
-function feather(
-  g: Graphics, cx: number, cy: number, radius: number, color: number, peak: number, power: number,
-): void {
-  const steps = 18;
-  const at = (t: number): number => peak * Math.max(0, 1 - t) ** power;
-  for (let i = steps; i >= 1; i--) {
-    const alpha = at((i - 0.5) / steps) - at((i + 0.5) / steps);
-    if (alpha <= 0.0006) continue;
-    g.circle(cx, cy, (radius * i) / steps).fill({ color, alpha });
-  }
-}
 
 const HAND_RECENTRE_MS = 200;   // the fan slides (not snaps) when the log opens/closes
 const HOVER_GRACE_MS = 140;     // let the pointer cross the gap from a card to its preview
@@ -176,34 +132,23 @@ interface PaintedInputs {
   dragKey: string | undefined;
 }
 
+/** For the screen-space cards, whose coordinates are the screen's already. */
+const SCREEN: Projector = { toScreen: p => p, scaleAt: () => 1 };
+
 export class TableScene implements DirectorSink {
   private app!: Application;   // assigned only once init() resolves: Pixi cannot destroy an app before that
   private destroyed = false;
   private textures!: CardTextures;
   private director!: Director;
   private unsubResolver?: () => void;
-  private readonly worldLayer = new Container();   // identity: children are placed in screen space
-  private feltMesh!: PerspectiveMesh;               // the felt surface, keystoned per frame (T4)
-  private feltTex?: Texture;                        // baked felt base (rail + cloth + lamp), baked once
-  // Furniture keystones geometrically (§7): the footprint / nameplate / chip
-  // *shapes* are drawn as projected quads into one Graphics every frame, so they
-  // lean with the felt; their text labels billboard upright at the projected anchor
-  // (the same pattern as a card's P/T chrome) so they stay legible. Both are
-  // re-derived on a state or prompt change; the projection runs each frame.
-  private readonly furnitureShapes = new Graphics();
-  private readonly furnitureLabels = new FurnitureLabels();
-  private shapeSpecs: FurnitureShape[] = [];
-  // The placards are furniture too, but in a layer of their own above the cards:
-  // a diagonal attacker stands on the table center, and no card may hide a life total.
-  private readonly placardLayer = new Container();
-  private readonly placardShapes = new Graphics();
-  private readonly placardLabels = new FurnitureLabels();
-  private placardSpecs: FurnitureShape[] = [];
+  /** Draws the table and what lies on it, the cards among them. */
+  private world!: WorldRenderer;
+  /** The keys of the cards on the table, as they lie, bottom to top. */
+  private feltOrder: readonly string[] = [];
   private readonly commanders = new CommanderMemo();
   /** What each placard shows, as of the last furniture refresh. */
   private placards: NightScene['placards'] = [];
-  private readonly worldActors = new Container();
-  private readonly screenActors = new Container();  // fixed (the hand + the stack pile)
+  private readonly screenActors = new Container();  // the hand + the stack pile
   private readonly actors = new Map<string, CardActor>();
   // The carousel browser (prompts-on-the-table §4.4): a screen-space fan above
   // the hand, its own actor map — its cards are not part of the keyframe layout
@@ -250,15 +195,15 @@ export class TableScene implements DirectorSink {
   // every frame while a point-mode drag is moved, from the subject's projected
   // centre to the pointer. Same screen-space overlay slot as the stack tethers.
   private readonly dragLine = new Graphics();
-  // §9 transient effects (dust, damage, arrows, ribbons, ghosts, vignette, shake).
-  private readonly effects = new Effects();
+  // §9 effects on the screen as a whole; the ones on the table are the renderer's.
+  private readonly screenEffects = new ScreenEffects();
   // Delayed one-shots (landing squash/dust fire on arrival, not takeoff): advanced
   // in the frame loop, re-resolving actors by id so a replaced actor is a no-op.
   private timers: { left: number; fn: () => void }[] = [];
   private reducedMotion = false;
   /** What the last `paint` drew from, so `frame` can skip a still table. */
   private painted: PaintedInputs | undefined;
-  /** Raised by a change `needsPaint` can't see by comparing (furniture, dimming). */
+  /** Raised by a change `needsPaint` can't see by comparing (dimming, the pile). */
   private repaint = true;
 
   // ── interaction (T3) ─────────────────────────────────────────────────────────
@@ -402,6 +347,7 @@ export class TableScene implements DirectorSink {
     this.app = app;
     parent.appendChild(this.app.canvas);
     this.textures = new CardTextures(this.app.renderer, resolver);
+    this.world = new World2D(() => bakeFelt(this.app.renderer));
     // A card's art resolves (store) then decodes (onArtReady), both after first
     // paint — swap it onto the live actors when either fires (§10 image fallback).
     this.textures.onArtReady = () => this.refreshAllTextures();
@@ -418,20 +364,15 @@ export class TableScene implements DirectorSink {
     await loadManaPips();
     if (this.destroyed) return;
 
-    // The felt is a PerspectiveMesh: a baked felt texture mapped onto the four
-    // projected world corners each frame, so the whole surface keystones (T4). A
-    // fine vertex grid keeps the felt's gradients smooth under the projection.
-    this.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 20, verticesY: 20 });
     this.stackTethers.eventMode = 'none';   // arrows never eat a click
     this.dragLine.eventMode = 'none';
-    this.stackWorldLayer();
     // Tethers sit above the felt/world actors (so an arrowhead lands visibly on a
     // target permanent) but below the screen cards (so the pile stays readable and
     // the arrow reads as emerging from beneath the top card).
     // The carousel fan reads above the hand/stack (it is the active surface when
     // open) but below the fixed screen effects (vignette, ribbon).
-    this.app.stage.addChild(this.worldLayer, this.stackTethers, this.dragLine, this.screenActors,
-      this.carouselLayer, this.carouselMask, this.effects.screenFx);
+    this.app.stage.addChild(this.world.view, this.stackTethers, this.dragLine, this.screenActors,
+      this.carouselLayer, this.carouselMask, this.screenEffects.view);
     this.carouselMask.eventMode = 'none';
     this.carouselLayer.mask = this.carouselMask;
     this.updateCarouselMask();
@@ -439,9 +380,9 @@ export class TableScene implements DirectorSink {
     // Empty felt is clickable → manual camera focus on that quadrant (§7.3). The
     // felt sits under the actors in z-order, so a card tap is picked first; only a
     // tap on bare cloth (or a nameplate, which falls through) reaches here.
-    this.feltMesh.eventMode = 'static';
-    this.feltMesh.on('pointerdown', () => { this.dragSwallowsTap = this.quickTapPicked !== undefined; });
-    this.feltMesh.on('pointertap', (e: FederatedPointerEvent) => this.handleFeltTap(e));
+    this.world.felt.eventMode = 'static';
+    this.world.felt.on('pointerdown', () => { this.dragSwallowsTap = this.quickTapPicked !== undefined; });
+    this.world.felt.on('pointertap', (e: FederatedPointerEvent) => this.handleFeltTap(e));
 
     const reducedMotion = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
@@ -586,6 +527,7 @@ export class TableScene implements DirectorSink {
     const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
       this.handFan.offset, this.shownHandOrder(), this.stackShown);
     const preset = this.director.cameraPreset();          // §6.2: camera at start
+    this.world.setCamera(preset, size);
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
     // An opponent's draw is hidden information: no object id exists on our side, so
@@ -614,6 +556,7 @@ export class TableScene implements DirectorSink {
     const focusedId = this.focusedPlayerId(to);
     const live = new Set<string>();
     const shownTaps = new Set<Id>();   // confirmed here, but already drawn as tapped
+    const onFelt: string[] = [];
 
     for (const [key, p] of placed) {
       live.add(key);
@@ -634,21 +577,20 @@ export class TableScene implements DirectorSink {
         }
         actor = this.createActor(key, p);
         this.actors.set(key, actor);
-        this.layerFor(p.space).addChild(actor.view);
-        actor.space = p.space;
+        this.moveToSpace(actor, p.space);
         // Fly in from the zone the move names, else appear at the target.
-        const origin = duration > 0 ? this.entryOrigin(p, entry?.from, to, preset) : undefined;
+        const origin = duration > 0 ? this.entryOrigin(p, entry?.from, to) : undefined;
         actor.seedCurrent(origin ?? this.transformOf(p));
       } else {
         this.refreshTexture(actor, p);
         if (actor.space !== p.space) {
-          if (duration > 0) this.reproject(actor, p.space, preset);   // keep it glued across the seam
-          this.layerFor(p.space).addChild(actor.view);
-          actor.space = p.space;
-        } else {
-          this.layerFor(p.space).addChild(actor.view);   // re-append keeps z in layout order
+          if (duration > 0) this.reproject(actor, p);   // keep it glued across the seam
+          this.moveToSpace(actor, p.space);
         }
       }
+      // z in layout order
+      if (p.space === 'world') onFelt.push(key);
+      else this.screenActors.addChild(actor.view);
       if (p.placement.tapped === true && actor.confirmPendingTap() && p.objectId !== undefined) {
         shownTaps.add(p.objectId);
       }
@@ -657,11 +599,15 @@ export class TableScene implements DirectorSink {
       } else {
         actor.snapTo(p.placement);
       }
-      actor.view.alpha = this.dimAlpha(p.space, p.placement, focusedId);
+      actor.alpha = this.dimAlpha(p.space, p.placement, focusedId);
     }
+    this.orderFelt(onFelt);
 
     for (const [key, actor] of this.actors) {
-      if (!live.has(key)) { actor.destroy(); this.actors.delete(key); }
+      if (live.has(key)) continue;
+      if (actor.space === 'world') this.world.removeCard(key);
+      actor.destroy();
+      this.actors.delete(key);
     }
 
     // Keep a hovered hand card raised to the front through the transition — the
@@ -674,7 +620,6 @@ export class TableScene implements DirectorSink {
     const heldCard = this.drag?.moved === true ? this.actors.get(this.drag.key) : undefined;
     if (heldCard !== undefined && isHandCard(heldCard)) this.screenActors.addChild(heldCard.view);
 
-    this.rebuildFelt();
     this.drawFurniture(to);
     this.syncPendingTaps();
     this.refreshAffordances();   // newly-created actors need their §7 highlights
@@ -683,9 +628,10 @@ export class TableScene implements DirectorSink {
     this.announcePhase(events);  // outside the juice gate on purpose — see below
     if (duration > 0 && !this.reducedMotion) {
       this.playHiddenArrivals(hiddenIn, flewIn, to, duration);
-      this.playJuice(to, events.filter(e => e.k !== 'tap' || !shownTaps.has(e.objectId)), duration, preset);
+      this.playJuice(to, events.filter(e => e.k !== 'tap' || !shownTaps.has(e.objectId)), duration);
     }
-    this.paint(preset);          // project felt + furniture + actors now, so nothing flashes unplaced
+    this.paint(preset);          // place everything now, so nothing flashes unplaced
+    this.world.frame(0);
   }
 
   frame(dtMs: number, preset: CameraPreset): void {
@@ -694,8 +640,10 @@ export class TableScene implements DirectorSink {
     this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
     this.updateDrag();   // the drag pin wins over any tween this frame (§9 drag-to-cast)
     this.advanceTimers(dtMs);
-    this.effects.update(dtMs);
-    const shake = this.effects.shakeOffset();
+    this.world.setCamera(preset, this.size);
+    this.world.frame(dtMs);
+    this.screenEffects.update(dtMs);
+    const shake = this.screenEffects.shakeOffset();
     this.app.stage.position.set(shake.x, shake.y);
     if (this.needsPaint(preset)) this.paint(preset);
     this.verifyHover(dtMs);   // the scene's hover authority — never let a preview stick (§10)
@@ -706,45 +654,38 @@ export class TableScene implements DirectorSink {
     this.emitCameraView(key);
   }
 
-  /** Whether `paint` would draw anything different from last time. Clearing and
-   *  re-filling a Graphics makes Pixi rebuild its draw list even when the shapes
-   *  come out identical, so a still table must not reach `paint` at all. Anything
-   *  new that `paint` reads has to be accounted for here. */
+  /** Whether `paint` would draw anything different from last time. A still table must
+   *  not reach it at all: re-filling a Graphics makes Pixi rebuild its draw list even
+   *  when the shapes come out identical. Anything new that `paint` reads has to be
+   *  accounted for here. */
   private needsPaint(preset: CameraPreset): boolean {
     const last = this.painted;
     if (this.repaint || last === undefined || !samePreset(last.preset, preset)) return true;
     if (last.presented !== this.director.presented) return true;          // the stack tethers
     if (last.handFan !== this.handFan || last.carouselStrip !== this.carouselStrip) return true;
     if (last.dragKey !== this.drag?.key || this.drag?.moved === true) return true;
-    if (this.effects.active) return true;
     for (const a of this.actors.values()) if (a.needsRender) return true;
     for (const a of this.carouselActors.values()) if (a.needsRender) return true;
     return false;
   }
 
-  /** Project everything to the screen for `preset` (T4): the felt mesh, the
-   *  furniture (shapes as projected quads + text billboards), and every actor. The
-   *  world has no container transform now — the perspective warp lives in the
-   *  projection, so each object is re-placed here (worldLayer stays identity). */
+  /** Draw every card where it is now, and the lines that end on them. The world
+   *  renderer's camera is already at `preset`; the felt, the furniture and the effects
+   *  are its own to redraw (`frame`). */
   private paint(preset: CameraPreset): void {
     this.repaint = false;
     this.painted = {
       preset, presented: this.director.presented, handFan: this.handFan,
       carouselStrip: this.carouselStrip, dragKey: this.drag?.key,
     };
-    const world: Projector = {
-      toScreen: p => worldToScreen(preset, p),
-      scaleAt: p => preset.scale * depthScaleAt(preset, p),
-    };
-    const screen: Projector = { toScreen: p => p, scaleAt: () => 1 };
-    this.updateFeltMesh(preset);
-    this.projectFurniture(preset);
-    for (const a of this.actors.values()) a.render(a.space === 'screen' ? screen : world);
-    this.paintHandFade();
-    this.paintCarousel(screen);
-    this.drawStackTethers(preset);   // arrows read the actors' fresh projected bounds
-    this.drawDragLine();             // the §4.2 chalk line tracks the same fresh bounds
-    this.effects.render(world);   // effects live in world space (they self-project)
+    this.fadeHandEnds();
+    for (const a of this.actors.values()) {
+      if (a.space === 'screen') a.render(SCREEN);
+      else this.world.putCard(a.key, a.takePose());
+    }
+    this.paintCarousel();
+    this.drawStackTethers();   // arrows read the actors' fresh projected bounds
+    this.drawDragLine();       // the §4.2 chalk line tracks the same fresh bounds
   }
 
   /** Dissolve the hand fan's ends (#8), the same treatment the carousel strip's
@@ -753,15 +694,15 @@ export class TableScene implements DirectorSink {
    *  arriving already lit. A card faded past legibility also stops taking clicks and
    *  drags — it is outside the reading window. The card being dragged is exempt: it
    *  is pinned under the pointer, wherever that is, and must stay solid. */
-  private paintHandFade(): void {
+  private fadeHandEnds(): void {
     const fan = this.handFan;
     if (fan === undefined) return;
     const dragKey = this.drag?.key;
     for (const a of this.actors.values()) {
       if (a.space !== 'screen' || a.placement.zone !== 'hand') continue;
-      if (a.key === dragKey) { a.view.alpha = 1; a.view.eventMode = 'static'; continue; }
+      if (a.key === dragKey) { a.alpha = 1; a.view.eventMode = 'static'; continue; }
       const alpha = handFanAlphaAt(fan, a.pos.x);
-      a.view.alpha = alpha;
+      a.alpha = alpha;
       const mode = alpha > CAROUSEL_LIVE_ALPHA ? 'static' : 'none';
       if (a.view.eventMode !== mode) a.view.eventMode = mode;
     }
@@ -772,51 +713,17 @@ export class TableScene implements DirectorSink {
    *  window fades up as it travels rather than arriving already lit. A card faded
    *  past legibility also stops taking clicks — it is outside the reading window,
    *  and a ghost that answers a prompt is worse than one you can't see. */
-  private paintCarousel(screen: Projector): void {
+  private paintCarousel(): void {
     const strip = this.carouselStrip;
     for (const a of this.carouselActors.values()) {
-      a.render(screen);
-      if (strip === undefined) continue;
-      const alpha = stripAlphaAt(strip, a.pos.x);
-      a.view.alpha = alpha;
-      const mode = alpha > CAROUSEL_LIVE_ALPHA ? 'static' : 'none';
-      if (a.view.eventMode !== mode) a.view.eventMode = mode;
+      if (strip !== undefined) {
+        const alpha = stripAlphaAt(strip, a.pos.x);
+        a.alpha = alpha;
+        const mode = alpha > CAROUSEL_LIVE_ALPHA ? 'static' : 'none';
+        if (a.view.eventMode !== mode) a.view.eventMode = mode;
+      }
+      a.render(SCREEN);
     }
-  }
-
-  /** Everything on the felt, bottom to top. */
-  private stackWorldLayer(): void {
-    // No furniture eats pointer events: a tap on it still reaches the felt mesh, or
-    // the card a placard lies over.
-    this.furnitureShapes.eventMode = 'none';
-    this.furnitureLabels.view.eventMode = 'none';
-    this.placardLayer.eventMode = 'none';
-    this.placardLayer.addChild(this.placardShapes, this.placardLabels.view);
-    // Effects: worldFx keystones above the actors (it self-projects) and above the
-    // placards, which pips and arrows end on; screenFx is a fixed overlay on top of
-    // everything (vignette, phase ribbon).
-    this.worldLayer.addChild(this.feltMesh, this.furnitureShapes, this.furnitureLabels.view,
-      this.worldActors, this.placardLayer, this.effects.worldFx);
-  }
-
-  /** Map the felt texture onto the four projected world corners — the trapezoid
-   *  that makes the table read as leaning back (T4). */
-  private updateFeltMesh(preset: CameraPreset): void {
-    const tl = worldToScreen(preset, { x: 0, y: 0 });
-    const tr = worldToScreen(preset, { x: WORLD.w, y: 0 });
-    const br = worldToScreen(preset, { x: WORLD.w, y: WORLD.h });
-    const bl = worldToScreen(preset, { x: 0, y: WORLD.h });
-    this.feltMesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
-  }
-
-  /** Redraw every furniture shape as a projected quad (so it keystones with the
-   *  felt) and billboard each text label upright at its projected anchor, depth-
-   *  scaled so far seats read smaller. Runs on every paint. */
-  private projectFurniture(preset: CameraPreset): void {
-    projectShapes(this.furnitureShapes, this.shapeSpecs, preset);
-    projectShapes(this.placardShapes, this.placardSpecs, preset);
-    this.furnitureLabels.project(preset);
-    this.placardLabels.project(preset);
   }
 
   private cameraViewKey(): string {
@@ -848,7 +755,7 @@ export class TableScene implements DirectorSink {
     if (this.reducedMotion) return;
     for (const e of events) {
       if (e.k === 'step' && e.phase !== undefined) {
-        this.effects.phaseRibbon(phaseLabel(e.phase, e.step), this.size, this.rightInset);
+        this.screenEffects.phaseRibbon(phaseLabel(e.phase, e.step), this.size, this.rightInset);
       }
     }
   }
@@ -875,7 +782,7 @@ export class TableScene implements DirectorSink {
       const flight = Math.max(HIDDEN_FLYER_MIN_MS, duration);
       for (let i = 0; i < Math.min(e.count, HIDDEN_FLYERS_MAX); i++) {
         this.after(i * 90, () =>
-          this.effects.flyIn(this.textures.faceDown(), from, seat.handFan, OPP_HAND_SCALE, flight));
+          this.world.effects.flyIn(this.textures.faceDown(), from, seat.handFan, OPP_HAND_SCALE, flight));
       }
     }
   }
@@ -886,15 +793,15 @@ export class TableScene implements DirectorSink {
    *  "dropping animation is always legal". Card-attached juice (glow/flash/tip)
    *  rides the actor so it follows the card mid-flight; landing effects are delayed
    *  to arrival; particles are spawned into the effects layer at world anchors. */
-  private playJuice(to: GameState, events: readonly GameEvent[], duration: number, preset: CameraPreset): void {
+  private playJuice(to: GameState, events: readonly GameEvent[], duration: number): void {
     const me = to.me?.playerId;
     // The stack now lives at the right edge in screen space; unproject its anchor so
     // a world-space trigger ghost/ribbon still flies to where the pile actually is.
-    const stack = screenToWorld(preset, stackAnchor(this.size, this.rightInset, this.stackShown));
+    const stack = this.world.toWorld(stackAnchor(this.size, this.rightInset, this.stackShown));
     let untapIdx = 0;
     for (const e of events) {
       switch (e.k) {
-        case 'move': this.moveJuice(e, duration, preset); break;
+        case 'move': this.moveJuice(e, duration); break;
         case 'tap': {
           const actor = this.actorByObject(e.objectId);
           actor?.overshoot(0.14);
@@ -902,7 +809,7 @@ export class TableScene implements DirectorSink {
             const from = this.worldPointOf(e.objectId);
             const pool = this.seatPoint(actor?.placement.ownerId, to);
             if (from !== undefined && pool !== undefined) {
-              this.effects.manaPip(from, pool, actor?.card !== undefined ? identityColor(actor.card) : 0xffe6ad);
+              this.world.effects.manaPip(from, pool, actor?.card !== undefined ? identityColor(actor.card) : 0xffe6ad);
             }
           }
           break;
@@ -916,7 +823,7 @@ export class TableScene implements DirectorSink {
           const target = this.seatPoint(e.defenderId, to) ?? this.worldPointOf(e.defenderId);
           for (const aid of e.attackerIds) {
             const from = this.worldPointOf(aid);
-            if (from !== undefined && target !== undefined) this.effects.attackArrow(from, target);
+            if (from !== undefined && target !== undefined) this.world.effects.attackArrow(from, target);
           }
           break;
         }
@@ -937,11 +844,11 @@ export class TableScene implements DirectorSink {
           const hitDelay = e.combat ? this.lungeAt(e.targetId, to) : 0;
           this.after(hitDelay, () => {
             if (p !== undefined) {
-              this.effects.damageNumber(p, e.amount, e.combat);
-              this.effects.impactFlash(p);
+              this.world.effects.damageNumber(p, e.amount, e.combat);
+              this.world.effects.impactFlash(p);
             }
             this.actorByObject(e.targetId)?.sparkFlash();
-            if (e.combat) this.effects.addShake(Math.min(18, 3 + e.amount * 1.4));
+            if (e.combat) this.screenEffects.addShake(Math.min(18, 3 + e.amount * 1.4));
           });
           break;
         }
@@ -949,26 +856,26 @@ export class TableScene implements DirectorSink {
           const p = this.seatPoint(e.playerId, to);
           const delta = e.to - e.from;
           if (p !== undefined && delta !== 0) {
-            this.effects.pip(p, `${delta > 0 ? '+' : ''}${delta}`, delta >= 0 ? 0x7bd88f : 0xff8a6a);
+            this.world.effects.pip(p, `${delta > 0 ? '+' : ''}${delta}`, delta >= 0 ? 0x7bd88f : 0xff8a6a);
           }
-          if (e.playerId === me && delta <= -5) this.effects.vignette(this.size, Math.min(1, -delta / 15));
+          if (e.playerId === me && delta <= -5) this.screenEffects.vignette(this.size, Math.min(1, -delta / 15));
           break;
         }
         case 'counters': {
           const p = this.worldPointOf(e.objectId);
           const d = e.to - e.from;
-          if (p !== undefined && d !== 0) this.effects.pip(p, `${d > 0 ? '+' : ''}${d}`, 0xd9c98a);
+          if (p !== undefined && d !== 0) this.world.effects.pip(p, `${d > 0 ? '+' : ''}${d}`, 0xd9c98a);
           break;
         }
         case 'trigger': {
           const src = this.actorByObject(e.sourceId);
           const from = this.worldPointOf(e.sourceId);
-          if (src !== undefined && from !== undefined) {
+          if (src !== undefined && from !== undefined && stack !== undefined) {
             const col = src.card !== undefined ? identityColor(src.card) : 0xffe6ad;
             src.sparkGlow(col);
-            this.effects.triggerRibbon(from, stack, col);
+            this.world.effects.triggerRibbon(from, stack, col);
             if (src.card !== undefined) {
-              this.effects.ghost(this.textures.face(src.card, 'table', 1), from, stack, src.placement.scale * 0.9);
+              this.world.effects.ghost(this.textures.face(src.card, 'table', 1), from, stack, src.placement.scale * 0.9);
             }
           }
           break;
@@ -982,7 +889,7 @@ export class TableScene implements DirectorSink {
   /** The per-verb read of a zone move (design §9 catalogue rows). Runs after the
    *  placement loop, so the actor already targets its destination (`e.to`) while
    *  its *current* position is still where the move starts. */
-  private moveJuice(e: Extract<GameEvent, { k: 'move' }>, duration: number, preset: CameraPreset): void {
+  private moveJuice(e: Extract<GameEvent, { k: 'move' }>, duration: number): void {
     const actor = this.actorByObject(e.objectId, e.to);
     const card = actor?.card;
     const land = this.worldPointOf(e.objectId);
@@ -997,19 +904,19 @@ export class TableScene implements DirectorSink {
       case 'resolve':
         if (land !== undefined) this.after(duration, () => {
           this.actorByObject(e.objectId, e.to)?.land(1);
-          this.effects.dustRing(land, 1);
+          this.world.effects.dustRing(land, 1);
         });
         break;
       case 'play':
         if (land !== undefined) this.after(duration, () => {
           this.actorByObject(e.objectId, e.to)?.land(0.6);
-          this.effects.dustRing(land, 0.7);
+          this.world.effects.dustRing(land, 0.7);
         });
         break;
       case 'token':
         if (land !== undefined) this.after(duration, () => {
           this.actorByObject(e.objectId, e.to)?.land(0.5);
-          this.effects.dustRing(land, 0.6);
+          this.world.effects.dustRing(land, 0.6);
         });
         break;
       case 'destroy':
@@ -1021,7 +928,8 @@ export class TableScene implements DirectorSink {
         // the spot it stood, no attacker involved.
         actor?.die();
         actor?.sparkFlash();
-        if (actor !== undefined) this.effects.implosion(this.startPointOf(actor, preset));
+        const at = actor !== undefined ? this.startPointOf(actor) : undefined;
+        if (at !== undefined) this.world.effects.implosion(at);
         this.reviveAfter(e.objectId, duration);
         break;
       }
@@ -1029,7 +937,8 @@ export class TableScene implements DirectorSink {
         // The stack card shatters instead of resolving (§9): the face hides, its
         // shards burst where it sat, and the card reappears only as the pile top.
         if (actor !== undefined) {
-          this.effects.shatter(actor.faceTexture, this.startPointOf(actor, preset), actor.scaleNow);
+          const at = this.startPointOf(actor);
+          if (at !== undefined) this.world.effects.shatter(actor.faceTexture, at, actor.scaleNow);
           actor.vanish();
           this.after(duration + 60, () => this.actorByObject(e.objectId)?.unvanish());
         }
@@ -1052,8 +961,8 @@ export class TableScene implements DirectorSink {
 
   /** Where an actor's current move *starts*, in world coordinates — its live
    *  (pre-tween) position, unprojected if the actor still sits in screen space. */
-  private startPointOf(actor: CardActor, preset: CameraPreset): Point {
-    return actor.space === 'screen' ? screenToWorld(preset, actor.pos) : actor.pos;
+  private startPointOf(actor: CardActor): Point | undefined {
+    return actor.space === 'screen' ? this.world.toWorld(actor.pos) : actor.pos;
   }
 
   private after(ms: number, fn: () => void): void {
@@ -1146,7 +1055,7 @@ export class TableScene implements DirectorSink {
    *  projected here, so the whole arrow keystones with the table every frame.
    *  Only the top item is tethered — it is what was just added and what resolves
    *  next, so "arrows show when it lands / re-show as it resolves" falls out. */
-  private drawStackTethers(preset: CameraPreset): void {
+  private drawStackTethers(): void {
     const g = this.stackTethers.clear();
     const state = this.director.presented;
     if (!this.stackShown || state === undefined || this.topStackKey === undefined) return;
@@ -1173,18 +1082,18 @@ export class TableScene implements DirectorSink {
     // Target arrows: the pile → each chosen target (permanent, player, or — for a
     // counterspell — another stack item), head on the thing being pointed at.
     for (const tid of top.targets ?? []) {
-      const to = this.targetAnchor(tid, state, preset);
+      const to = this.targetAnchor(tid, state);
       if (to !== undefined) this.tether(g, pile, to, TETHER_TARGET, true);
     }
   }
 
   /** The on-screen point of a stack item's target: a live actor's projected centre
    *  (permanent or another stack card), else a player's projected placard. */
-  private targetAnchor(id: Id, state: GameState, preset: CameraPreset): Point | undefined {
+  private targetAnchor(id: Id, state: GameState): Point | undefined {
     const actor = this.actorByObject(id);
     if (actor !== undefined) return centreOf(actor.bounds());
     const seat = this.seatPoint(id, state);
-    return seat !== undefined ? worldToScreen(preset, seat) : undefined;
+    return seat !== undefined ? this.world.toScreen(seat) : undefined;
   }
 
   /** One tether: a gently bowed line with an arrowhead at the pointed-at end. Drawn
@@ -1263,14 +1172,23 @@ export class TableScene implements DirectorSink {
   /** Every texture source an actor or a live effect is drawing, so the caches
    *  never evict one out from under the renderer. */
   private texturesInUse(): Set<TextureSource> {
-    const used = new Set<TextureSource>(this.effects.sources());
+    const used = new Set<TextureSource>(this.world.texturesInUse());
     for (const a of this.actors.values()) used.add(a.faceTexture.source);
     for (const a of this.carouselActors.values()) used.add(a.faceTexture.source);
     return used;
   }
 
-  private layerFor(space: ActorSpace): Container {
-    return space === 'screen' ? this.screenActors : this.worldActors;
+  /** Hand an actor's view over as it changes space: the world renderer holds those on
+   *  the table. The caller puts it in its place among the cards there. */
+  private moveToSpace(actor: CardActor, space: ActorSpace): void {
+    if (space === 'world') this.world.adoptCard(actor.key, actor.view2d);
+    else this.world.releaseCard(actor.key);
+    actor.space = space;
+  }
+
+  private orderFelt(keys: readonly string[]): void {
+    this.feltOrder = keys;
+    this.world.setCardOrder(keys);
   }
 
   private transformOf(p: PlacedActor): Transform {
@@ -1280,15 +1198,15 @@ export class TableScene implements DirectorSink {
   /** Convert an actor's live transform into the space it is moving to, so a card
    *  crossing the world↔screen seam (a cast lifting off the hand, a draw sliding
    *  into it) stays visually continuous through the reparent (design §6.2). */
-  private reproject(actor: CardActor, to: ActorSpace, preset: CameraPreset): void {
+  private reproject(actor: CardActor, to: PlacedActor): void {
     const p = actor.pos;
-    if (to === 'world') {
-      const w = screenToWorld(preset, p);
-      const f = preset.scale * depthScaleAt(preset, w);   // screen px per world unit here
+    if (to.space === 'world') {
+      const w = this.world.toWorld(p) ?? to.placement;
+      const f = this.world.scaleAt(w);   // screen px per world unit here
       actor.seedCurrent({ x: w.x, y: w.y, rotation: 0, scale: actor.scaleNow / f });
     } else {
-      const s = worldToScreen(preset, p);
-      const f = preset.scale * depthScaleAt(preset, p);
+      const s = this.world.toScreen(p);
+      const f = this.world.scaleAt(p);
       actor.seedCurrent({ x: s.x, y: s.y, rotation: 0, scale: actor.scaleNow * f });
     }
   }
@@ -1296,14 +1214,12 @@ export class TableScene implements DirectorSink {
   /** Where a new actor should spawn: the owner's anchor for the zone it came from
    *  (named by its `move`, or by the `hidden` count-only event for an anonymous
    *  arrival), in the actor's destination space. Undefined ⇒ appear at target. */
-  private entryOrigin(
-    p: PlacedActor, from: Zone | undefined, to: GameState, preset: CameraPreset,
-  ): Transform | undefined {
+  private entryOrigin(p: PlacedActor, from: Zone | undefined, to: GameState): Transform | undefined {
     if (from === undefined) return undefined;
     const world = this.zoneAnchorWorld(from, p.placement.ownerId, to);
     if (world === undefined) return undefined;
     if (p.space === 'screen') {
-      const s = worldToScreen(preset, world);
+      const s = this.world.toScreen(world);
       return { x: s.x, y: s.y, rotation: 0, scale: p.placement.scale };
     }
     return { x: world.x, y: world.y, rotation: 0, scale: p.placement.scale };
@@ -1342,10 +1258,10 @@ export class TableScene implements DirectorSink {
   private redim(): void {
     const state = this.director.presented;
     if (state === undefined) return;
-    this.repaint = true;   // the hand's end-fade shares view.alpha; `paint` restores it
+    this.repaint = true;   // the hand's end-fade shares the actor's alpha; `paint` restores it
     const focusedId = this.focusedPlayerId(state);
     for (const a of this.actors.values()) {
-      a.view.alpha = this.dimAlpha(a.space, a.placement, focusedId);
+      a.alpha = this.dimAlpha(a.space, a.placement, focusedId);
     }
   }
 
@@ -1849,7 +1765,7 @@ export class TableScene implements DirectorSink {
           this.lowerHand();
           this.screenActors.addChild(actor.view);   // reads above the fan while dragged
         } else {
-          this.worldActors.addChild(actor.view);     // a lifted commander reads above the felt
+          this.raiseOnFelt(d.key);                  // a lifted commander reads above the felt
         }
       } else if (d.mode === 'move') {
         d.lift = this.liftCard(d.objectId, actor, { x: d.startX, y: d.startY });
@@ -1867,8 +1783,8 @@ export class TableScene implements DirectorSink {
         d.handOrder = order;
         this.relayHand(PAGE_TURN_MS);
       }
-      const at = actor.space === 'screen' ? p : screenToWorld(this.director.cameraPreset(), p);
-      actor.seedCurrent({ x: at.x, y: at.y, rotation: 0, scale: actor.placement.scale });
+      const at = actor.space === 'screen' ? p : this.tableAt(p);
+      if (at !== undefined) actor.seedCurrent({ x: at.x, y: at.y, rotation: 0, scale: actor.placement.scale });
     } else if (d.lift !== undefined) {
       const spot = this.spotAt(p, d.lift);
       const was = this.held.get(d.objectId);
@@ -1960,7 +1876,7 @@ export class TableScene implements DirectorSink {
   private liftCard(id: Id, actor: CardActor, press: Point): CardLift {
     const state = this.shownState!;
     const me = state.me.playerId;
-    const from = screenToWorld(this.director.cameraPreset(), press);
+    const from = this.tableAt(press) ?? actor.pos;
     const lift: CardLift = {
       home: this.tableSpots()[id] ?? { seat: me, ...worldToSpot(seatLayouts(state), me, actor.pos) },
       grab: { x: actor.pos.x - from.x, y: actor.pos.y - from.y },
@@ -1976,10 +1892,11 @@ export class TableScene implements DirectorSink {
   }
 
   /** My spot for a lifted card with the pointer at `p`, kept on my board. */
-  private spotAt(p: Point, { grab }: CardLift): Spot {
+  private spotAt(p: Point, { grab, home }: CardLift): Spot {
     const state = this.shownState!;
     const me = state.me.playerId;
-    const at = screenToWorld(this.director.cameraPreset(), p);
+    const at = this.tableAt(p);
+    if (at === undefined) return home;
     return { seat: me, ...worldToSpot(seatLayouts(state), me, { x: at.x + grab.x, y: at.y + grab.y }) };
   }
 
@@ -2021,8 +1938,14 @@ export class TableScene implements DirectorSink {
   }
 
   private raiseOnFelt(key: string): void {
-    const actor = this.actors.get(key);
-    if (actor !== undefined) this.worldActors.addChild(actor.view);
+    if (this.feltOrder.includes(key)) this.orderFelt([...this.feltOrder.filter(k => k !== key), key]);
+  }
+
+  /** The table point under a screen point. Aimed first: between frames the director's
+   *  camera may be ahead of the one last drawn with. */
+  private tableAt(p: Point): Point | undefined {
+    this.world.setCamera(this.director.cameraPreset(), this.size);
+    return this.world.toWorld(p);
   }
 
   /** The §4.2 chalk line, redrawn each frame of a moved point drag: subject's
@@ -2129,8 +2052,8 @@ export class TableScene implements DirectorSink {
     }
     if (onPlacard !== undefined) return onPlacard;
     const state = this.director.presented;
-    if (state !== undefined) {
-      const w = screenToWorld(this.director.cameraPreset(), p);
+    const w = this.tableAt(p);
+    if (state !== undefined && w !== undefined) {
       const seats = seatLayouts(state);
       for (const seat of seats) {
         if (rectContains(seat.nameplate, w)) return seat.player.id;
@@ -2148,7 +2071,8 @@ export class TableScene implements DirectorSink {
   private placardTargetAt(p: Point, attacking = false): Id | undefined {
     const state = this.director.presented;
     if (state === undefined) return undefined;
-    const w = screenToWorld(this.director.cameraPreset(), p);
+    const w = this.tableAt(p);
+    if (w === undefined) return undefined;
     const player = seatLayouts(state).find(s => rectContains(s.placard, w))?.player;
     if (player === undefined) return undefined;
     const pending = this.currentPrompt?.pending;
@@ -2279,13 +2203,10 @@ export class TableScene implements DirectorSink {
   private cardAt(p: Point): CardActor | undefined {
     const byView = new Map<unknown, CardActor>();
     for (const a of [...this.actors.values(), ...this.carouselActors.values()]) byView.set(a.view, a);
-    for (const layer of [this.carouselLayer, this.screenActors, this.worldActors]) {
-      for (let i = layer.children.length - 1; i >= 0; i--) {
-        const a = byView.get(layer.children[i]);
-        if (a !== undefined && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), p)) return a;
-      }
-    }
-    return undefined;
+    const topDown = [this.carouselLayer, this.screenActors]
+      .flatMap(layer => [...layer.children].reverse().map(view => byView.get(view)));
+    topDown.push(...[...this.feltOrder].reverse().map(key => this.actors.get(key)));
+    return topDown.find(a => a !== undefined && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), p));
   }
 
   /** Re-append the screen-space actors (hand + stack) in layout order, restoring the
@@ -2373,9 +2294,9 @@ export class TableScene implements DirectorSink {
     if (e.button === 2) return;
     const state = this.director.presented;
     if (state === undefined) return;
-    // worldLayer is identity now — the tap arrives in screen space; unproject it
-    // through the live camera (perspective included) to hit-test the quadrants.
-    const local = screenToWorld(this.director.cameraPreset(), { x: e.global.x, y: e.global.y });
+    // The tap arrives in screen space; unproject it to hit-test the quadrants.
+    const local = this.tableAt({ x: e.global.x, y: e.global.y });
+    if (local === undefined) return;
     // §5.2: a nameplate or placard is a click target while its player is a
     // chooseTargets candidate ("Select defender", targeted removal at a player).
     // Plates are furniture (eventMode none), so the tap falls through to the felt —
@@ -2430,7 +2351,8 @@ export class TableScene implements DirectorSink {
       if (a.placement.zone !== 'hand' || (a.space === 'screen' && a.view.eventMode === 'none')) continue;
       if (anchorContains(a.hitBounds(), pointer)) return undefined;
     }
-    return worldToSeatPoint(seatLayouts(state), screenToWorld(this.director.cameraPreset(), pointer));
+    const at = this.tableAt(pointer);
+    return at !== undefined ? worldToSeatPoint(seatLayouts(state), at) : undefined;
   }
 
   /** Draw a ping's ripple in the pinger's seat color. A card with no place on the
@@ -2444,7 +2366,7 @@ export class TableScene implements DirectorSink {
     const world = 'card' in target
       ? this.worldPointOf(target.card) ?? this.seatPoint(ping.playerId, state)
       : seatPointToWorld(seatLayouts(state), target);
-    if (world !== undefined) this.effects.pingRipple(world, seatColor(state, ping.playerId));
+    if (world !== undefined) this.world.effects.pingRipple(world, seatColor(state, ping.playerId));
   }
 
   /** §14: keep everything that must be seen in shot — pull back to the whole table
@@ -2584,114 +2506,15 @@ export class TableScene implements DirectorSink {
     this.syncCarousel();   // the strip re-measures: card size, run width, maxOffset
   }
 
-  // ── felt + furniture ─────────────────────────────────────────────────────────
+  // ── furniture ─────────────────────────────────────────────────────────────────
 
-  /** Bake the whole table surface into a world-sized texture, then hand it to the
-   *  felt mesh: the wood rail, the felt inlaid into it, the cloth's weave and
-   *  quarter folds, and the hanging lamp. Everything rides the one texture, so all
-   *  of it keystones with the surface for free. Nothing on it depends on the seats
-   *  any more (the per-seat pools are gone), so it is baked once — the mesh's four
-   *  corners are re-projected every frame regardless.
-   *
-   *  Issues.txt #3: this used to be a flat green rounded rectangle with a darker
-   *  border and four hard-edged discs at 5% alpha. Every one of those is now the
-   *  mockup's own treatment — a rail the cloth is *inset* into (so the table has an
-   *  edge you can see it end at), a radial felt that is brightest under the lamp,
-   *  a weave, and light that falls off instead of stopping. */
-  private rebuildFelt(): void {
-    if (this.feltTex !== undefined) return;
-    const g = new Graphics();
-    const { w, h } = WORLD;
-
-    // The rail: a wooden table top, lit from the upper left.
-    g.roundRect(0, 0, w, h, TABLE_RADIUS).fill(new FillGradient({
-      type: 'linear', textureSpace: 'local', start: { x: 0.15, y: 0 }, end: { x: 0.85, y: 1 },
-      colorStops: [
-        { offset: 0, color: WOOD_HI }, { offset: 0.46, color: WOOD }, { offset: 1, color: WOOD_LO },
-      ],
-    }));
-    // ...with a hairline of light along its top edge, so the rail reads as raised.
-    g.roundRect(2, 2, w - 4, h - 4, TABLE_RADIUS - 2)
-      .stroke({ width: 3, color: 0xffffff, alpha: 0.06 });
-
-    // The felt inlay. Brightest where the lamp hangs (a touch above centre, as the
-    // mockup has it), sinking toward the corners — this is what makes the table
-    // read as lit from one point rather than uniformly filled.
-    const inner = { x: RAIL, y: RAIL, w: w - 2 * RAIL, h: h - 2 * RAIL };
-    g.roundRect(inner.x, inner.y, inner.w, inner.h, FELT_RADIUS).fill(new FillGradient({
-      type: 'radial', textureSpace: 'local',
-      center: { x: 0.5, y: 0.46 }, innerRadius: 0,
-      outerCenter: { x: 0.5, y: 0.46 }, outerRadius: 0.62,
-      colorStops: [
-        { offset: 0, color: FELT_STOPS[0] }, { offset: 0.52, color: FELT_STOPS[1] },
-        { offset: 0.8, color: FELT_STOPS[2] }, { offset: 1, color: FELT_STOPS[3] },
-      ],
-    }));
-    // The cloth's shadowed lip where it meets the rail.
-    g.roundRect(inner.x, inner.y, inner.w, inner.h, FELT_RADIUS)
-      .stroke({ width: 6, color: 0x000000, alpha: 0.4 });
-
-    this.paintWeave(g, inner);
-
-    // The quarter folds — where the cloth was creased, so *light* catching a raised
-    // crease, not a drawn line. (They were dark before, which read as ruled ink and
-    // was the single strongest "this is a diagram" cue.) Both stop short of the
-    // edges: a fold does not run off a table.
-    for (const fold of [
-      { x1: w / 2, y1: h * 0.08, x2: w / 2, y2: h * 0.92 },
-      { x1: w * 0.08, y1: h / 2, x2: w * 0.92, y2: h / 2 },
-    ]) {
-      g.moveTo(fold.x1, fold.y1).lineTo(fold.x2, fold.y2)
-        .stroke({ width: 2, color: 0xffffff, alpha: 0.055 });
-    }
-
-    // One lamp over the middle of the table — and only that one. Each place setting
-    // used to carry a pool of its own; feathered they no longer read as the four
-    // pale discs the first night reported, but four warm patches under one hanging
-    // lamp is still a light rig no room has (asked for 2026-08-01). Feathered by
-    // hand because a Graphics circle is a hard-edged disc.
-    feather(g, w / 2, h * 0.46, w * 0.46, LAMP, 0.15, 1.5);
-
-    const tex = this.app.renderer.generateTexture({ target: g, frame: new Rectangle(0, 0, w, h), resolution: 1 });
-    this.feltMesh.texture = tex;
-    this.feltTex = tex;   // one bake per scene; `destroy()` releases it
-    g.destroy();
-  }
-
-  /** The cloth's weave: two sets of fine diagonal hairlines, one catching light and
-   *  one in shadow, clipped to the felt. Baked once with the felt, so the cost is a
-   *  few hundred line ops at layout time and nothing per frame. Without it the felt
-   *  is a plane of solid colour, and no amount of gradient makes that read as cloth. */
-  private paintWeave(g: Graphics, r: Rect): void {
-    const pitch = WEAVE_PITCH;
-    // Each 45° line is addressed by where it crosses the felt's top edge and walks
-    // down at ±1; clipped analytically to the felt rect (there is no mask on a
-    // baked texture, and an unclipped diagonal runs out over the rail).
-    for (const [dir, color, alpha] of [[1, 0xffffff, 0.022], [-1, 0x000000, 0.05]] as const) {
-      for (let x0 = r.x - r.h; x0 < r.x + r.w + r.h; x0 += pitch) {
-        const a = dir === 1 ? r.x - x0 : x0 - r.x - r.w;
-        const b = dir === 1 ? r.x + r.w - x0 : x0 - r.x;
-        const t0 = Math.max(0, a);
-        const t1 = Math.min(r.h, b);
-        if (t1 <= t0) continue;
-        g.moveTo(x0 + dir * t0, r.y + t0).lineTo(x0 + dir * t1, r.y + t1);
-      }
-      g.stroke({ width: 1, color, alpha });
-    }
-  }
-
-  /** Rebuild the furniture for a new state or prompt. Labels are kept between
-   *  refreshes and only re-rastered when they change. */
+  /** Rebuild the furniture for a new state or prompt. */
   private drawFurniture(state: GameState): void {
     this.commanders.remember(state);
     const model = buildFurniture(
       { state, seats: seatLayouts(state), commanders: this.commanders, prompt: this.currentPrompt }, measureLabel);
-    this.shapeSpecs = model.shapes;
-    this.placardSpecs = model.placardShapes;
     this.placards = model.placards;
-    this.furnitureLabels.set(model.labels);
-    this.placardLabels.set(model.placardLabels);
-    this.repaint = true;
+    this.world.setFurniture(model);
   }
 
   /** §12 scene accessor — real actor positions + the live camera for the harness.
@@ -2757,13 +2580,13 @@ export class TableScene implements DirectorSink {
     this.detachPointer?.();
     this.unsubResolver?.();
     this.unsubCarousel?.();
-    this.effects.clear();
+    this.screenEffects.clear();
     this.timers = [];
     for (const a of this.actors.values()) a.destroy();
     this.actors.clear();
     for (const a of this.carouselActors.values()) a.destroy();
     this.carouselActors.clear();
-    this.feltTex?.destroy(true);
+    this.world?.destroy();
     this.textures?.destroy();
     this.app?.destroy(true, { children: true });
   }
@@ -2777,22 +2600,6 @@ function isHandCard(a: CardActor): boolean {
 /** A card that reads by the preview panel: any face-up one outside my hand. */
 function readsByPanel(a: CardActor): boolean {
   return a.objectId !== undefined && a.placement.faceUp && !isHandCard(a);
-}
-
-function projectShapes(target: Graphics, shapes: readonly FurnitureShape[], preset: CameraPreset): void {
-  const g = target.clear();
-  for (const s of shapes) {
-    const { x, y, w, h } = s.rect;
-    const a = worldToScreen(preset, { x, y });
-    const b = worldToScreen(preset, { x: x + w, y });
-    const c = worldToScreen(preset, { x: x + w, y: y + h });
-    const d = worldToScreen(preset, { x, y: y + h });
-    const poly = [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y];
-    if (s.fill !== undefined) g.poly(poly).fill(s.fill);
-    if (s.stroke !== undefined) {
-      g.poly(poly).stroke({ ...s.stroke, width: Math.max(1, s.stroke.width * preset.scale) });
-    }
-  }
 }
 
 /** The centre of an on-screen bounding box (a projected actor face). */

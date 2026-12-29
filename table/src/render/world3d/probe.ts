@@ -6,11 +6,11 @@
 import { Container3D, CubeGeometry, FlatMaterial, Mesh3D, PlaneGeometry, View3D } from '@pixi/3d';
 import type { Pointer3DEvent } from '@pixi/3d';
 import type { Card, ScryfallResolver } from '@night/core';
-import { Application, Matrix, PerspectiveMesh, Texture } from 'pixi.js';
+import { Application, Matrix, type Texture } from 'pixi.js';
 import { demoKeyframe } from '../../fixtures/keyframe';
 import { WORLD } from '../../layout/world';
-import { TableScene } from '../../scene/TableScene';
 import { CardTextures } from '../textures';
+import { bakeFelt } from '../world/felt';
 
 const UNIT = 0.01;   // table px → 3D units
 const CARD = { w: 1.24, h: 1.14 } as const;    // an art box at the 2D board's scale
@@ -39,17 +39,6 @@ const NO_ART: ScryfallResolver = {
   misses: () => [],
   dispose: () => {},
 };
-
-/** The real table's felt. The bake is private to TableScene, which this task leaves
- *  alone, so it runs here against a stand-in that has the two fields it touches. */
-function bakedFelt(app: Application): Texture {
-  const feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 2, verticesY: 2 });
-  const stand = Object.assign(Object.create(TableScene.prototype) as object, { app, feltMesh });
-  (stand as unknown as { rebuildFelt(): void }).rebuildFelt();
-  const felt = feltMesh.texture;
-  feltMesh.destroy();
-  return felt;
-}
 
 /** Before the first upload: the mip chain is allocated with the texture. */
 function sharpen(tex: Texture): Texture {
@@ -88,7 +77,7 @@ async function build(host: HTMLElement, undo: (() => void)[]): Promise<void> {
   const textures = new CardTextures(app.renderer, NO_ART);
   undo.push(() => textures.destroy());
   await textures.loadCardBack();
-  const felt = bakedFelt(app);
+  const felt = bakeFelt(app.renderer);
   undo.push(() => felt.destroy(true));
 
   const view = new View3D({ autoResize: true, toneMapping: 'none' });

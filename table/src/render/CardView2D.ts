@@ -56,6 +56,8 @@ export class CardView2D {
     this.view.addChild(this.glowG, this.highlight, this.face, this.flashG, this.chromeC);
   }
 
+  get texture(): Texture { return this.face.texture; }
+
   /** Swap the face right away rather than at the next `apply`: once the actor stops
    *  reporting the old texture as in use the cache may destroy it, and drawing a
    *  destroyed texture crashes. */
