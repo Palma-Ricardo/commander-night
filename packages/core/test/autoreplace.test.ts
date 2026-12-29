@@ -70,6 +70,12 @@ describe('wireAutoReplacement', () => {
     expect(sent).toEqual([FIRST]);
   });
 
+  it('does not answer again when a reconnect re-presents the ask it answered', () => {
+    present(ask());
+    present(ask({ seq: 2 }));
+    expect(sent).toEqual([FIRST]);
+  });
+
   it('ignores a chooseOption with any other message', () => {
     present(ask({ message: 'Choose a color' }));
     expect(sent).toEqual([]);

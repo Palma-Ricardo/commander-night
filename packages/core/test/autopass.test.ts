@@ -265,6 +265,13 @@ describe('wireAutoPass — Auto Pass', () => {
     warn.mockRestore();
   });
 
+  it('does not answer again when a reconnect re-presents the ask it answered', () => {
+    present(priority({}, { promptId: 7 }));
+    present(priority({}, { promptId: 7, seq: 2 }));
+    stores.settings.setState({ phaseStrip: true });
+    expect(sentIds()).toEqual([7]);
+  });
+
   it('turning Full Control on leaves the pending ask unanswered; turning it off re-evaluates it', () => {
     show(board({ step: 'PRE_MAIN', active: 'me' }));
     present(priority());                                     // held by the stop
@@ -396,6 +403,18 @@ describe('Pass Until Response', () => {
     actions.passUntilResponse();
     expect(sent).toEqual([]);
     expect(passUntil()).toBeUndefined();
+  });
+
+  it('ends when the player passes an ask themselves', () => {
+    present(priority(INSTANT));
+    actions.passUntilResponse();
+    stores.game.setState({ syncMode: 'awaitingKeyframe' });
+    present(priority(INSTANT, { promptId: 2 }));
+    void actions.answerPrompt(2, PASS);
+    expect(passUntil()).toBeUndefined();
+    stores.game.setState({ syncMode: 'live' });
+    present(priority(INSTANT, { promptId: 3 }));
+    expect(sentIds()).toEqual([1, 2]);
   });
 
   it('turning Full Control on ends it', () => {

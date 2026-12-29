@@ -61,8 +61,11 @@ export function wireTapQueue(
     if (p === undefined) return;
     if (!isPlainPriority(p)) { stop(); return; }
     const key = promptKey(p);
-    if (inflight) { submitted = key; return; }
-
+    if (inflight) {
+      if (submitted !== key) stop();   // someone else answered it: the player has moved on
+      submitted = key;
+      return;
+    }
     if (submitted === key || isSkippedAsk(prompt)) { stop(); return; }
 
     const { state, syncMode } = stores.game.getState();

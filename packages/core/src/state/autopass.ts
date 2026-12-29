@@ -99,7 +99,11 @@ export function wireAutoPass(
     if (p === undefined) return;
     if (!isPlainPriority(p)) { disarm(); return; }
     const key = promptKey(p);
-    if (inflight) { submitted = key; return; }
+    if (inflight) {
+      if (submitted !== key) disarm();   // someone else answered it: the player is acting again
+      submitted = key;
+      return;
+    }
     if (submitted === key || isSkippedAsk(prompt)) { disarm(); return; }
 
     const { state, syncMode } = stores.game.getState();

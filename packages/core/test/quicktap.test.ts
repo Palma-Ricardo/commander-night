@@ -226,6 +226,26 @@ describe('wireTapQueue', () => {
     expect(queue()).toEqual(tapped.length > 0 ? ['swamp'] : []);
   });
 
+  it('stops when the player answers an ask themselves during a resync', () => {
+    present(priority(all));
+    actions.floatAllMana();
+    showTapped('forest');
+    stores.game.setState({ syncMode: 'awaitingKeyframe' });
+    present(priority(mana('island', 'swamp'), { promptId: 2 }));
+    answer(2, { type: 'confirm', value: false });
+    expect(pending()).toEqual([]);
+    stores.game.setState({ syncMode: 'live' });
+    present(priority(mana('island', 'swamp'), { promptId: 3 }));
+    expect(sent).toEqual([tap(1, 'forest'), { promptId: 2, answer: { type: 'confirm', value: false } }]);
+  });
+
+  it('does not tap again when a reconnect re-presents the ask it answered', () => {
+    present(priority(all));
+    actions.floatAllMana();
+    present(priority(all, { seq: 2 }));
+    expect(sent).toEqual([tap(1, 'forest')]);
+  });
+
   it.each([
     ['confirm', confirm(2)],
     ['combat declaration', priority({}, { promptId: 2, combat })],
