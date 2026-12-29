@@ -267,7 +267,18 @@ test('Quick Tap: Q held, two lands clicked, only those two are tapped', async ({
   await settled();
   const shown = await rects();
 
+  // Q counts as held only after a moment. From then on a land can be picked, and the
+  // cursor over it says so; the cursor is only read again when the mouse moves.
+  const first = shown.find(a => a.id === picked[0])!;
+  let nudge = 0;
+  const cursor = async () => {
+    nudge = 1 - nudge;
+    await page.mouse.move(first.left + first.width / 2 + nudge, first.top + first.height / 2);
+    return page.evaluate(() => document.querySelector('canvas')!.style.cursor);
+  };
+  expect(await cursor()).not.toBe('pointer');
   await page.keyboard.down('q');
+  await expect.poll(cursor, { timeout: STEP_MS }).toBe('pointer');
   for (const id of picked) {
     const r = shown.find(a => a.id === id)!;
     await page.mouse.click(r.left + r.width / 2, r.top + r.height / 2);

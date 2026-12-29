@@ -1,0 +1,13 @@
+name: arrangement
+description: >
+  Three Forests and two Grizzly Bears to lay out by hand, with Rancor to put on a Bear and Giant Growth
+  as a spell that asks for a target. The hero is on their second turn, so the Bears can attack.
+startAt: { turn: 2 }
+seats:
+  hero:
+    battlefield: [Forest x3, Grizzly Bears x2]
+    hand: [Rancor, Giant Growth]
+  ai1:
+    battlefield: [Grizzly Bears]
+  ai2: {}
+  ai3: {}
