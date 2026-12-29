@@ -40,6 +40,9 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = ScenarioReady.class, name = "scenario.ready"),
         // chat
         @JsonSubTypes.Type(value = ChatSend.class, name = "chat.send"),
+        // table relay
+        @JsonSubTypes.Type(value = TablePing.class, name = "table.ping"),
+        @JsonSubTypes.Type(value = TablePinged.class, name = "table.pinged"),
 })
 public sealed interface Msg permits ClientMsg, ServerMsg {
 }

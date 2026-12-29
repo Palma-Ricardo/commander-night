@@ -1,0 +1,6 @@
+{
+  "t": "table.pinged",
+  "gameId": "g1",
+  "playerId": "p1",
+  "target": { "card": "sig-1" }
+}

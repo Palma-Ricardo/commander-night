@@ -20,6 +20,7 @@ import night.bridge.proto.LobbyJoin;
 import night.bridge.proto.LobbyReady;
 import night.bridge.proto.LobbyStart;
 import night.bridge.proto.ServerMsg;
+import night.bridge.proto.TablePing;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -178,6 +179,8 @@ public final class WsEndpoint {
                     pump.chatSend(c, reply);
                 }
             }
+            case TablePing c ->
+                    reply.accept(Err.re(c.id(), ErrorCode.BAD_MESSAGE, "table.ping not supported yet"));
             // Exhaustive over ClientMsg: a new command type fails to compile
             // here until it is routed to its owning executor (design §4).
         }

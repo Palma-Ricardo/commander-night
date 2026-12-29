@@ -1,0 +1,6 @@
+{
+  "t": "table.ping",
+  "id": "c42",
+  "gameId": "g1",
+  "target": { "seat": "p2", "u": 0.25, "v": 0.5 }
+}
