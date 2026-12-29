@@ -34,6 +34,7 @@ import night.bridge.translate.PromptNames;
 import night.bridge.translate.PromptTranslator;
 import night.bridge.translate.RevealLatch;
 import night.bridge.translate.ViewTranslator;
+import night.bridge.xmage.SeatPrefs;
 import night.bridge.xmage.SeatSession;
 import night.bridge.xmage.TableRecipe;
 import night.bridge.xmage.XmageAnswers;
@@ -119,6 +120,8 @@ public final class SeatPump implements AutoCloseable {
     private boolean recovering;
     /** Drops updates the 1.4.63 callback queue delivered behind newer state (protocol §15). */
     private final UpdateOrder order = new UpdateOrder();
+    /** The seat's last {@code autoMana} choice (XMage's default is on); every prefs update resends it. */
+    private boolean autoMana = true;
     /** Positional asks seen, for the debug log. */
     private long askCount;
     /** Early mulligan asks (protocol §8): when this seat's hand is ready before XMage asks it. */
@@ -259,13 +262,21 @@ public final class SeatPump implements AutoCloseable {
                     }
                     answers.action(PlayerAction.ROLLBACK_TURNS, turns);
                 }
-                case GameAction.Action.AutoMana(boolean enabled) -> answers.action(
-                        enabled ? PlayerAction.MANA_AUTO_PAYMENT_ON : PlayerAction.MANA_AUTO_PAYMENT_OFF);
+                case GameAction.Action.AutoMana(boolean enabled) -> {
+                    autoMana = enabled;
+                    answers.action(enabled
+                            ? PlayerAction.MANA_AUTO_PAYMENT_ON : PlayerAction.MANA_AUTO_PAYMENT_OFF);
+                }
                 case GameAction.Action.TriggerOrder(GameAction.Action.TriggerOrder.Mode mode) ->
                         answers.action(PlayerAction.TRIGGER_AUTO_ORDER_RESET_ALL);
-                // Acknowledged but inert until Task 3 implements them.
-                case GameAction.Action.Undo() -> { }
-                case GameAction.Action.Prefs prefs -> { }
+                case GameAction.Action.Undo() -> answers.action(PlayerAction.UNDO);
+                case GameAction.Action.Prefs prefs -> {
+                    if (!xmage.updatePreferences(SeatPrefs.toUserData(prefs, autoMana))) {
+                        reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE,
+                                "the game server rejected the preferences"));
+                        return;
+                    }
+                }
             }
             reply.accept(new Ack(cmd.id()));
         });

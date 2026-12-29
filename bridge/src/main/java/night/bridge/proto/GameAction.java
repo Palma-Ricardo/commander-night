@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A player-initiated action that needs no pending prompt (protocol §9):
@@ -63,13 +64,22 @@ public record GameAction(
         record Undo() implements Action {
         }
 
-        /** Replaces the seat's stops and trigger auto-order. */
+        /** Replaces the seat's stops and trigger auto-order. Nulls are rejected at decode time. */
         record Prefs(@JsonProperty(required = true) Stops stops,
                      @JsonProperty(required = true) boolean autoOrderTriggers) implements Action {
+
+            public Prefs {
+                Objects.requireNonNull(stops, "stops");
+            }
 
             /** Steps to stop at on the seat's own turns and on opponents' turns. */
             public record Stops(@JsonProperty(required = true) List<StopStep> mine,
                                 @JsonProperty(required = true) List<StopStep> theirs) {
+
+                public Stops {
+                    mine = List.copyOf(mine);
+                    theirs = List.copyOf(theirs);
+                }
             }
 
             public enum StopStep {

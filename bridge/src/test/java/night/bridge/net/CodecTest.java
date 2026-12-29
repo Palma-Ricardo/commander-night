@@ -161,6 +161,27 @@ class CodecTest {
                  "stops":{"mine":["CLEANUP"],"theirs":[]},"autoOrderTriggers":true}}""").re());
     }
 
+    @Test
+    void nullStopsIsBad() {
+        assertEquals("c1", bad("""
+                {"t":"game.action","id":"c1","gameId":"g1","action":{"kind":"prefs",
+                 "stops":null,"autoOrderTriggers":true}}""").re());
+    }
+
+    @Test
+    void nullStopListIsBad() {
+        assertEquals("c1", bad("""
+                {"t":"game.action","id":"c1","gameId":"g1","action":{"kind":"prefs",
+                 "stops":{"mine":null,"theirs":[]},"autoOrderTriggers":true}}""").re());
+    }
+
+    @Test
+    void nullStopStepIsBad() {
+        assertEquals("c1", bad("""
+                {"t":"game.action","id":"c1","gameId":"g1","action":{"kind":"prefs",
+                 "stops":{"mine":[null],"theirs":[]},"autoOrderTriggers":true}}""").re());
+    }
+
     // ---- encoding ----
 
     @Test

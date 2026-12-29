@@ -1,0 +1,11 @@
+name: controls-upkeep-stop
+description: >
+  An empty board on the hero's second turn, with nothing to cast, trigger or attack with. Whether
+  the hero is asked for priority in a step depends only on their stop preferences.
+startAt: { turn: 2 }
+opponents: passive
+seats:
+  hero: {}
+  ai1: {}
+  ai2: {}
+  ai3: {}
