@@ -1062,7 +1062,8 @@ export class TableScene implements DirectorSink {
 
   /** Redraw the top-of-stack item's source + target arrows for the current camera.
    *  Screen-space overlay: the pile end comes from the stack actor's bounds,
-   *  and each felt end (source permanent, target permanent/player) is projected, so the whole arrow keystones with the table every frame.
+   *  and each felt end (source permanent, target permanent/player) is projected,
+   *  so the whole arrow keystones with the table every frame.
    *  Only the top item is tethered — it is what was just added and what resolves
    *  next, so "arrows show when it lands / re-show as it resolves" falls out. */
   private drawStackTethers(): void {
@@ -2326,7 +2327,10 @@ export class TableScene implements DirectorSink {
   private verifyHover(dtMs: number): void {
     if (this.hoveredKey !== undefined) {
       const actor = this.actors.get(this.hoveredKey);
-      if (actor === undefined || this.pointer === undefined || !anchorContains(actor.hitBounds(), this.pointer)) {
+      // A card that has left the hand gets no pointerout, and only a hand card's
+      // footprint can be asked of the actor, so that is settled first.
+      if (actor === undefined || !isHandCard(actor)
+          || this.pointer === undefined || !anchorContains(actor.hitBounds(), this.pointer)) {
         this.lowerHand();
       }
     }

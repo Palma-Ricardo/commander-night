@@ -466,9 +466,10 @@ export async function boardAtRest(page: Page): Promise<void> {
   }), { timeout: 20_000, message: 'the board comes to rest' }).toBe(true);
 }
 
-/** The card a press at this point (CSS px) would go to, as the table itself decides it:
- *  its object id, or the actor key of a card with none (an opponent's hand). Null for
- *  bare felt. */
+/** The card the scene's geometry picks at this point (CSS px): its object id, or the
+ *  actor key of a card with none (an opponent's hand). Null for bare felt. This catches
+ *  a covering card; it does not prove that Pixi delivers the press. DOM over the canvas
+ *  is caught separately, by `elementFromPoint` in `dragActor` and `bareFelt`. */
 export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id | null> =>
   page.evaluate(({ x, y }) => {
     const box = document.querySelector('canvas')!.getBoundingClientRect();

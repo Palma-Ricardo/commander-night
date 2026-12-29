@@ -110,6 +110,8 @@ export class CardActor {
   // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
   // juice channel (`moving`), must join in or its change is never painted.
   private stale = true;
+  /** The last pose was taken by another renderer, so `view2d` is out of date. */
+  private drawnElsewhere = false;
   /** last placement, so scene() can report zone/owner/faceUp per §12 */
   placement: ActorPlacement = { x: 0, y: 0, rotation: 0, scale: 1, zone: 'battlefield', faceUp: true };
   /** the card this actor renders (undefined = a face-down back), so the scene can
@@ -486,12 +488,14 @@ export class CardActor {
   takePose(): CardPose {
     // Still moving ⇒ stay stale, so the frame that brings it to rest is painted too.
     this.stale = this.moving;
+    this.drawnElsewhere = true;
     return this.pose();
   }
 
   /** Draw the card's pose through `proj`, and bring its hit area in step. */
   render(proj: Projector): void {
     this.ownView.apply(this.takePose(), proj);
+    this.drawnElsewhere = false;
 
     // Hit-test the *resting* footprint, not the lifted/enlarged visual: a hovered
     // hand card grows 1.6× for legibility, but if its hit area grew too it would
@@ -516,7 +520,8 @@ export class CardActor {
   /** The resting (un-lifted) footprint used to hit-test a card in the screen-space
    *  hand, so the visual hover-enlarge never grows the clickable area over its
    *  neighbours. Other cards, opponents' hand cards among them, don't lift, so
-   *  their hit area is simply their projected face bounds. */
+   *  their hit area is simply their projected face bounds, with the limit `bounds`
+   *  has. */
   hitBounds(): ScreenAnchor {
     if (this.inScreenHand) {
       const hw = (this.texW * this.current.scale) / 2;
@@ -527,8 +532,14 @@ export class CardActor {
   }
 
   /** The on-screen bounding box of the projected face as of the last `render`. For a
-   *  card on the table ask the world renderer (`cardQuad`): it drew that one. */
-  bounds(): ScreenAnchor { return quadBounds(this.ownView.corners); }
+   *  card on the table ask the world renderer (`cardQuad`): it drew that one, and
+   *  asking here throws in development. */
+  bounds(): ScreenAnchor {
+    if (import.meta.env.DEV && this.space === 'world' && this.drawnElsewhere) {
+      throw new Error(`bounds() of table card ${this.key}: ask the world renderer's cardQuad`);
+    }
+    return quadBounds(this.ownView.corners);
+  }
 
   get pos(): { x: number; y: number } {
     return { x: this.current.x, y: this.current.y };

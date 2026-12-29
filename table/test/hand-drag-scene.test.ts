@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { layoutHandFan } from '../src/layout/screen';
 import { setHandOffset } from '../src/scene/carousel-store';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX } from '../src/tuning';
-import { mkCard, mkPlayer, mkState } from './helpers';
+import { mkCard, mkPerm, mkPlayer, mkState } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -78,8 +78,9 @@ function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
     expect(actor(id).pos.x).toBeCloseTo(actor(id).placement.x, 3);
     expect(actor(id).pos.y).toBeCloseTo(actor(id).placement.y, 3);
   };
+  const hovered = (): Id | undefined => (t.scene as unknown as { hoveredKey?: Id }).hoveredKey;
   return {
-    ...t, inScene: scene, actor, tick, shown, stacked, slots, fire, press, to, release, expectHome,
+    ...t, hovered, inScene: scene, actor, tick, shown, stacked, slots, fire, press, to, release, expectHome,
     onObjectClick, onMoveCard, onInspect, onReorderHand,
   };
 }
@@ -318,6 +319,29 @@ describe('a hand card released above the cast line', () => {
     expect(t.onObjectClick).not.toHaveBeenCalled();
     expectUntouched(t);
     t.expectHome('d');
+  });
+});
+
+describe('a raised hand card that leaves the hand under a still pointer', () => {
+  it.each(['battlefield', 'graveyard'] as const)('settles on the %s', zone => {
+    const t = setup();
+    const { x, y } = t.actor('b').pos;
+    t.inScene.pointer = { x, y };
+    t.fire('pointerover', 'b');
+    for (let i = 0; i < 30; i++) t.tick();
+    expect(t.hovered()).toBe('b');
+    const next = table('a', 'c', 'd');
+    const me = next.players[0]!;
+    const card = mkCard('b', ['SORCERY'], { id: 'b' });
+    if (zone === 'graveyard') me.graveyard = [card];
+    else me.battlefield = [...me.battlefield, mkPerm('p1', card)];
+    t.scene.present(next);
+    t.settle();
+    const b = t.actor('b');
+    expect(b.placement.zone).toBe(zone);
+    expect(t.hovered()).toBeUndefined();
+    expect(b.pose().scale).toBeCloseTo(b.placement.scale, 3);
+    expect(b.pose().lift).toBeCloseTo(0, 3);
   });
 });
 
