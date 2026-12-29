@@ -14,6 +14,8 @@ const TOGGLES = [
 
 const KEYBINDS: readonly (readonly [key: string, action: string])[] = [
   ['L', 'Show/hide the phase strip'],
+  ['T', 'Show/hide chat'],
+  ['Tab', 'Ping what is under the cursor'],
   ['Ctrl (tap)', 'Toggle Full Control'],
   ['Shift+Ctrl (hold)', 'Full Control while held'],
   ['Space', 'Pass priority once'],

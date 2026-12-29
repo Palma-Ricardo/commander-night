@@ -11,6 +11,7 @@
 //    L phase strip, A all-attack, Esc decline a declinable prompt.
 //  • Tab — ping the card or table point under the pointer (protocol §10.1), also
 //    after the game is over, when the resolver above answers nothing.
+//  • T — show or hide the chat panel, likewise still live after the game.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
@@ -33,6 +34,7 @@ import { carouselStore, closeBrowse } from '../scene/carousel-store';
 import {
   createCtrlTracker, createQTracker, shortcutMods, Q_HOLD_MS, type CtrlOutput, type QOutput,
 } from './modifier-keys';
+import { toggleChat } from './chat-store';
 
 export function isTextInput(target: EventTarget | null): boolean {
   // By shape, not `instanceof`: the unit tier has no DOM.
@@ -73,14 +75,27 @@ export function createKeyHandlers() {
     q = createQTracker(() => performance.now());
   };
 
+  /** Tab and T are live wherever a game is, over or not. A browser shortcut is
+   *  not ours: Ctrl counts only as part of a held Full Control. */
+  const isTableKey = (e: KeyboardEvent): boolean =>
+    !e.altKey && !e.metaKey && (!e.ctrlKey || appStores.controls.getState().fullControlHeld)
+    && appStores.game.getState().state !== undefined;
+
   /** Kept from the browser on every press, or it would move the focus off the
    *  table. A held Tab is one ping. */
   const onTab = (e: KeyboardEvent): void => {
-    if (e.altKey || e.metaKey || (e.ctrlKey && !appStores.controls.getState().fullControlHeld)) return;
-    if (appStores.game.getState().state === undefined) return;
+    if (!isTableKey(e)) return;
     e.preventDefault();
     const target = e.repeat ? undefined : getActiveScene()?.pingTargetAtPointer();
     if (target !== undefined) void appActions.ping(target).catch(err => console.warn('[ping]', err));
+  };
+
+  /** Kept from the browser, or the letter would land in the chat input that
+   *  opening focuses. A held T toggles once. */
+  const onChatKey = (e: KeyboardEvent): void => {
+    if (!isTableKey(e)) return;
+    e.preventDefault();
+    if (!e.repeat) toggleChat();
   };
 
   const onShortcut = (e: KeyboardEvent) => {
@@ -162,6 +177,7 @@ export function createKeyHandlers() {
         }
       }
       if (e.key === 'Tab') onTab(e);
+      else if (e.key.toLowerCase() === 't') onChatKey(e);
       else onShortcut(e);
     },
     keyup(e: KeyboardEvent): void {

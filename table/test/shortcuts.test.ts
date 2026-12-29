@@ -22,6 +22,7 @@ vi.mock('../src/app', async () => {
 
 import type { PingTarget } from '@night/core';
 import { appStores } from '../src/app';
+import { chatStore } from '../src/chrome/chat-store';
 import { createKeyHandlers } from '../src/chrome/shortcuts';
 import { demoKeyframe } from '../src/fixtures/keyframe';
 import { setActiveScene, type TableScene } from '../src/scene/TableScene';
@@ -44,6 +45,7 @@ function press(keys: ReturnType<typeof createKeyHandlers>, key: string, target: 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  chatStore.setState(chatStore.getInitialState());
   appStores.game.setState({ state: demoKeyframe.state, over: undefined });
   appStores.prompt.setState({
     pending: {
@@ -218,6 +220,47 @@ describe('key handlers', () => {
     });
     createKeyHandlers().keydown(ev('Tab', BODY));
     expect(actions.ping).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggle chat on T, once per press, keeping the letter out of the input it focuses', () => {
+    const keys = createKeyHandlers();
+    const [t, repeat] = [ev('t', BODY), ev('t', BODY, { repeat: true })];
+    keys.keydown(t);
+    keys.keydown(repeat);
+    expect(chatStore.getState().open).toBe(true);
+    for (const e of [t, repeat]) expect(e.preventDefault).toHaveBeenCalled();
+    keys.keydown(ev('t', BODY));
+    expect(chatStore.getState().open).toBe(false);
+  });
+
+  it('leave T to a focused text field', () => {
+    const t = ev('t', INPUT);
+    createKeyHandlers().keydown(t);
+    expect(chatStore.getState().open).toBe(false);
+    expect(t.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('toggle chat on T after the game is over', () => {
+    appStores.game.setState({
+      over: {
+        t: 'game.over', seq: 2, gameId: demoKeyframe.state.gameId, winnerPlayerIds: [], reason: 'r', finalState: true,
+      },
+    });
+    createKeyHandlers().keydown(ev('t', BODY));
+    expect(chatStore.getState().open).toBe(true);
+  });
+
+  it.each(['ctrlKey', 'altKey', 'metaKey'])('leave T with %s to the browser', mod => {
+    const t = ev('t', BODY, { [mod]: true });
+    createKeyHandlers().keydown(t);
+    expect(chatStore.getState().open).toBe(false);
+    expect(t.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('toggle chat on T while Full Control is held', () => {
+    appStores.controls.setState({ fullControlHeld: true });
+    createKeyHandlers().keydown(ev('T', BODY, ctrlShift));
+    expect(chatStore.getState().open).toBe(true);
   });
 
   it('leave Ctrl+Q alone when Full Control is not held', () => {

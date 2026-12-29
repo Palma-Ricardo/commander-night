@@ -11,7 +11,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import {
-  createLobby, joinViaLink, openChat, openHome, repoFile, sendChat, startGame, submitDeckAndReady,
+  closeChat, createLobby, joinViaLink, openChat, openHome, repoFile, sendChat, startGame, submitDeckAndReady,
 } from './chrome';
 import { coverageGoal } from './coverage';
 import { attachConsole, driveGame, snapshot, waitForBoard } from './driver';
@@ -57,17 +57,20 @@ test('reloads, chat, bumped, recovery join, rematch — two browsers to two game
 
   // ── chat both ways: echo-only rendering + unread badge (§8) ────────────────
   await sendChat(pageA, 'hello from A');
-  // B sees the unread badge before opening the tab, then the line itself
-  await expect(pageB.locator('.chat-unread')).toBeVisible({ timeout: 15_000 });
+  // B sees the unread badge on the toggle before opening the panel, then the line itself
+  const unreadB = pageB.locator('[data-table="chat-toggle"] .chat-unread');
+  await expect(unreadB).toBeVisible({ timeout: 15_000 });
   await openChat(pageB);
   await expect(pageB.locator('.log-chat', { hasText: 'hello from A' })).toBeVisible();
-  await expect(pageB.locator('.chat-unread')).toHaveCount(0);   // read
+  await expect(unreadB).toHaveCount(0);   // read
   await sendChat(pageB, 'hello from B');
   await openChat(pageA);
   await expect(pageA.locator('.log-chat', { hasText: 'hello from B' })).toBeVisible({ timeout: 15_000 });
   // the sender renders only the echo — its own line came back through game.log
   await expect(pageA.locator('.log-chat', { hasText: 'hello from A' })).toBeVisible();
   await pageA.screenshot({ path: `${SHOTS}/chat.png`, fullPage: true });
+  await closeChat(pageA);
+  await closeChat(pageB);
 
   // ── bumped round-trip (§10): a second tab with the same storage takes the
   //    seat; "Use here" takes it back; no auto-bump loop ─────────────────────
