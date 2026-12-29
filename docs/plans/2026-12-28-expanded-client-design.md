@@ -330,10 +330,11 @@ cards at the center. No bridge or protocol work.
   world keeps every card upright until it is deleted, so parity screenshots differ in exactly
   this. Card spots are already stored relative to their seat and mirrored for far seats, and a
   half turn leaves a card's footprint unchanged, so E3a's spots and spacing carry over **(call)**.
-  An attachment faces its own controller even on another seat's permanent. Text furniture
-  (nameplates, placards, pile counts) lies on the table but always reads upright from where the
-  camera is, so names and life totals never turn upside down. The stack pile and your hand face
-  you **(calls)**. Hover and inspect always show a card upright.
+  An attachment takes its host's facing, and sits toward the host's top edge so its name bar
+  stays visible. Text furniture (nameplates, placards, pile counts) and the badges on a card
+  (power/toughness, counters, the tap glyph) always read upright from where the camera is, so
+  nothing you must read turns upside down. The stack pile and your hand face you **(calls)**.
+  Hover and inspect always show a card upright.
 - **Seam, then 3D world** (the build approach, below).
 
 **Approaches considered.**
@@ -353,9 +354,12 @@ table, piles, nameplates and placards, effects (arrows, pings, damage numbers, r
 and picking (which card or placard is under the pointer). Everything in screen space stays 2D Pixi
 in the same application and canvas, as the spike proved possible: the hand row along the bottom,
 the stack mirror, drag ghosts above the swap line. All DOM chrome, `@night/core`, the director and
-its two clocks, the pure layout functions and the scenario harness are untouched. Layout already
-works in flat table coordinates (`WORLD`), which the 2D world projects by hand and the 3D world
-places on the table plane.
+its two clocks and the scenario harness are untouched; the pure layout functions change only
+where facing does (the attachment offset). Layout already works in flat table coordinates
+(`WORLD`), which the 2D world projects by hand and the 3D world places on the table plane.
+Effects (arrows, pings, numbers) stay a 2D layer drawn over the 3D world and projected through
+its camera **(call)**. Until the free camera arrives, the 3D camera is set up to reproduce
+today's projection exactly, so projection and picking are shared math that both worlds use.
 
 **Four stages**, each its own plan and PR, stacked:
 
@@ -376,8 +380,10 @@ places on the table plane.
   arrows). `@pixi/3d` pinned to an exact version. Card faces get mipmaps and anisotropic
   filtering; card materials are unlit so a card looks the same in the hand row and on the table
   **(call, from the spike)**.
-- *Parity is judged* by the unit tests on both worlds, every live spec passing with
-  `?renderer=3d`, and side-by-side screenshots of the same scenario boards.
+- *Parity is judged* by the unit tests (the scene's logic, and the projection and picking math
+  both worlds share), every live spec passing with `?renderer=3d`, and side-by-side screenshots
+  of the same scenario boards. 3D pixels cannot be checked without a GPU, so they are judged in
+  a browser. The refactor may re-point tests at moved internals but changes no assertion.
 
 **E4b — free camera and the room.**
 
