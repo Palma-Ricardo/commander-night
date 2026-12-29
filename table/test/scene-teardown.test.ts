@@ -71,7 +71,7 @@ function setup() {
   const scene = new TableScene();
   const mounted = scene.mount(parent, resolver);
   return {
-    scene, mounted, rendererReady, attached, win, startTicker,
+    scene, mounted, rendererReady, attached, win, canvas, startTicker,
     /** Fail every image now loading: the card back first, then the mana pips. */
     settleImages: async () => {
       for (const image of FakeImage.pending.splice(0)) image.onerror?.();
@@ -103,6 +103,21 @@ it('losing the window ends the drag: its release may never come', async () => {
   Object.assign(inner, { drag: { mode: 'move', key: 'c1', objectId: 'c1', moved: false }, press: {} });
   t.win.fire('blur');
   expect([inner.drag, inner.press]).toEqual([undefined, undefined]);
+  t.scene.destroy();
+});
+
+it.each(['pointerup', 'pointercancel', 'blur'])('a press anywhere on the canvas is held until %s', async end => {
+  const t = setup();
+  t.rendererReady();
+  await tick();
+  await t.settleImages();
+  await t.settleImages();
+  await t.mounted;
+  const inner = t.scene as unknown as { buttonHeld: boolean };
+  t.canvas.fire('pointerdown');
+  expect(inner.buttonHeld).toBe(true);
+  t.win.fire(end);
+  expect(inner.buttonHeld).toBe(false);
   t.scene.destroy();
 });
 

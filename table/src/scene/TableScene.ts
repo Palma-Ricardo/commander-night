@@ -48,7 +48,7 @@ import { FurnitureLabels, labelWidth, type FurnitureLabel } from './FurnitureLab
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
-import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, PAGE_TURN_MS } from '../tuning';
+import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, HOVER_DWELL_MS, PAGE_TURN_MS } from '../tuning';
 import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
 import {
   carouselContent, layoutCarouselStrip, stripAlphaAt,
@@ -340,11 +340,19 @@ export class TableScene implements DirectorSink {
   private handZoom = 1;
   private previewActorKey: string | undefined;
   private previewGrace = 0;
-  /** The non-hand card the pointer is over, whether or not the preview is up.
-   *  The preview is Alt-gated, so this is what Alt has to open when it goes down
-   *  while the pointer is already resting on a card. */
+  /** The non-hand card the pointer is over, whether or not the preview is up: the
+   *  one a rest of HOVER_DWELL_MS opens, or Alt at once. */
   private pointerOverKey: string | undefined;
+  /** How long the pointer has rested on `pointerOverKey`. */
+  private dwellMs = 0;
+  /** The open preview has been rested for, so it needs no Alt to stay. */
+  private previewEarned = false;
+  /** Where the pointer was when its card slid away from under it. Pixi reports
+   *  nothing until the pointer moves, so till then the scene looks for the next. */
+  private lostCardAt: Point | undefined;
   private altHeld = false;
+  /** Any mouse button is down, or a finger. */
+  private buttonHeld = false;
   private pointer: Point | undefined;
   private detachPointer?: () => void;
   /** The armed drag, four modes (prompts-on-the-table §9 / §4.2, protocol §10.2):
@@ -503,7 +511,9 @@ export class TableScene implements DirectorSink {
     const onMove = (e: PointerEvent): void => {
       const r = canvas.getBoundingClientRect();
       this.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+      this.buttonHeld = e.buttons !== 0;   // also catches a release that got lost
     };
+    const onDown = (): void => this.handlePointerDown();
     // Pointer left the canvas entirely (to the log panel, off-window). Clearing the
     // tracked position makes the next verifyHover drop both the lift and the preview.
     const onLeave = (): void => { this.pointer = undefined; };
@@ -512,28 +522,30 @@ export class TableScene implements DirectorSink {
     // A lifted finger has no position: forget it, so the per-frame hover authority
     // can never hold a lift or preview over the spot it left.
     const onUp = (e: PointerEvent): void => {
+      this.buttonHeld = false;
       this.endDrag(e);
       this.press = undefined;
       if (isTouchPointer(e.pointerType)) this.pointer = undefined;
     };
-    const onCancel = (): void => this.interrupt();
+    const onCancel = (): void => { this.buttonHeld = false; this.interrupt(); };
     // The canvas never shows the browser's context menu: right-click inspects a
     // card (rightclick on the actor), and a touch long-press is ours too.
     const onContextMenu = (e: Event): void => e.preventDefault();
     // Wheel scrolls the open carousel, else the hand fan (§4.4, #8); Alt+wheel
     // zooms. Carousel closed and a hand that fits ⇒ the wheel does nothing.
     const onWheel = (e: WheelEvent): void => this.handleWheel(e);
-    // Alt is the magnifier (#13, amended): it gates the preview panel and owns the
-    // zoom wheel. Tracked on window rather than read off each event, because
-    // pressing or releasing Alt must open/close the preview for the card already
-    // under the pointer — no mouse movement required. `blur` matters: alt-tabbing
-    // away never delivers the keyup, which would otherwise leave the scene
-    // believing Alt is still down for as long as the tab stays open. A pointerup can
-    // go missing the same way, so blur ends the drag too.
+    // Alt is the magnifier (#13, amended): it opens the preview panel without the
+    // HOVER_DWELL_MS wait and owns the zoom wheel. Tracked on window rather than read
+    // off each event, because pressing or releasing Alt must open/close the preview for
+    // the card already under the pointer — no mouse movement required. `blur` matters:
+    // alt-tabbing away never delivers the keyup, which would otherwise leave the scene
+    // believing Alt is still down for as long as the tab stays open. A pointerup can go
+    // missing the same way, so blur ends the drag too.
     const onKeyDown = (e: KeyboardEvent): void => { if (e.altKey) this.setAltHeld(true); };
     const onKeyUp = (e: KeyboardEvent): void => { if (!e.altKey) this.setAltHeld(false); };
-    const onBlur = (): void => { this.setAltHeld(false); this.interrupt(); };
+    const onBlur = (): void => { this.buttonHeld = false; this.setAltHeld(false); this.interrupt(); };
     canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContextMenu);
@@ -544,6 +556,7 @@ export class TableScene implements DirectorSink {
     window.addEventListener('blur', onBlur);
     this.detachPointer = () => {
       canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
@@ -1685,6 +1698,7 @@ export class TableScene implements DirectorSink {
    *  no thought about what happens to be under the pointer:
    *  **wheel scrolls, Alt+wheel zooms.** */
   private handleWheel(e: WheelEvent): void {
+    this.dwellMs = 0;
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
@@ -1787,6 +1801,7 @@ export class TableScene implements DirectorSink {
   private inspectActor(actor: CardActor): void {
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
     this.hidePreview();
+    this.dwellMs = -Infinity;   // the sheet shows it now: this rest opens nothing more
     this.lowerHand();
     this.onInspect?.(actor.objectId, actor.card);
   }
@@ -1879,6 +1894,7 @@ export class TableScene implements DirectorSink {
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
       if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
+      this.dwellMs = 0;
       this.hidePreview();
       // Pixi's tap comes before our own pointerup. A finger's still counts: it wanders
       // past the slop, and its tap on a castable card inspects it.
@@ -2198,7 +2214,7 @@ export class TableScene implements DirectorSink {
 
   private handleActorOver(actor: CardActor, e: FederatedPointerEvent): void {
     // A finger "hovers" only by pressing (touch fires pointerover on contact), so
-    // the hover lift and Alt preview are mouse-only; touch reads through the
+    // the hover lift and the preview are mouse-only; touch reads through the
     // inspect sheet (long-press / tap) instead.
     if (isTouchPointer(e.pointerType)) return;
     if (this.quickTapPicked !== undefined) {
@@ -2207,36 +2223,53 @@ export class TableScene implements DirectorSink {
     }
     if (this.drag?.moved === true) return;   // a dragged card crossing others pops nothing
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
-    // Hand cards read via the in-place raise (§9) — no corner preview, and no Alt:
+    // Hand cards read via the in-place raise (§9) — no corner preview, and no wait:
     // the lift is small, local, and never covers what you are looking at, so it
     // costs nothing to have it on hover.
-    if (actor.space === 'screen' && actor.placement.zone === 'hand') { this.raiseHand(actor); return; }
+    if (isHandCard(actor)) { this.raiseHand(actor); return; }
     // Every other face-up card is a *preview panel* card, and the panel is a big
-    // opaque rectangle that lands next to the pointer. Popping it on bare hover
-    // meant it fired constantly while you were only crossing the board to click
-    // something, so it is gated on Alt (#13, amended). The card under the pointer
-    // is still tracked, so Alt going down opens this one without moving the mouse.
-    this.pointerOverKey = actor.key;
+    // opaque rectangle that lands next to the pointer. Popping it the moment the
+    // pointer arrives meant it fired constantly while you were only crossing the
+    // board to click something, so the pointer has to rest on the card for
+    // HOVER_DWELL_MS first (verifyHover counts). Alt skips the wait.
+    this.trackCard(actor.key);
     if (this.altHeld) this.showPreview(actor);
+  }
+
+  /** The card the pointer is on now, if any. The rest on it starts over. */
+  private trackCard(key: string | undefined): void {
+    if (key === this.pointerOverKey) return;
+    this.pointerOverKey = key;
+    this.dwellMs = 0;
+  }
+
+  /** Any button, anywhere on the canvas: a press is not a rest. It closes a preview
+   *  that Alt is not holding open. */
+  private handlePointerDown(): void {
+    this.buttonHeld = true;
+    this.dwellMs = 0;
+    this.previewEarned = false;
+    if (!this.altHeld) this.hidePreview();
   }
 
   private handleActorOut(actor: CardActor): void {
     // Only the lift reacts to a raw pointerout; the preview is dismissed by the
     // frame-loop authority (verifyHover), so crossing onto the panel keeps it open.
     if (this.hoveredKey === actor.key) this.lowerHand();
-    if (this.pointerOverKey === actor.key) this.pointerOverKey = undefined;
+    if (this.pointerOverKey === actor.key) this.trackCard(undefined);
   }
 
   /** Alt went down or up. Down opens the preview for whatever the pointer is
    *  already resting on; up closes it outright — no grace, because releasing the
    *  key *is* the dismissal, and a grace would leave the panel hanging over the
-   *  board after you had plainly asked for it to go. */
+   *  board after you had plainly asked for it to go. A preview the pointer has
+   *  rested for is not Alt's: neither press nor release touches it. */
   private setAltHeld(held: boolean): void {
     if (held === this.altHeld) return;
     this.altHeld = held;
-    if (!held) { this.hidePreview(); return; }
+    if (!held) { if (!this.previewEarned) this.hidePreview(); return; }
     const key = this.pointerOverKey;
-    if (key === undefined) return;
+    if (key === undefined || key === this.previewActorKey || this.onPreviewPanel()) return;
     const actor = this.actors.get(key) ?? this.carouselActors.get(key);
     if (actor !== undefined) this.showPreview(actor);
   }
@@ -2275,6 +2308,7 @@ export class TableScene implements DirectorSink {
 
   /** Show the corner preview for a non-hand card and (re)arm its dismissal grace. */
   private showPreview(actor: CardActor): void {
+    if (this.previewActorKey !== actor.key) this.previewEarned = false;
     this.previewActorKey = actor.key;
     this.previewGrace = HOVER_GRACE_MS;
     this.onObjectHover?.(actor.objectId, this.actorAnchor(actor));
@@ -2284,7 +2318,28 @@ export class TableScene implements DirectorSink {
   private hidePreview(): void {
     if (this.previewActorKey === undefined) return;
     this.previewActorKey = undefined;
+    this.previewEarned = false;
     this.onObjectHover?.(undefined);
+  }
+
+  /** The pointer is on the open preview. The panel is click-through, so the cards
+   *  behind it still report the pointer. */
+  private onPreviewPanel(): boolean {
+    const rect = this.previewActorKey !== undefined ? this.getPreviewRect?.() : undefined;
+    return rect !== undefined && this.pointer !== undefined && anchorContains(rect, this.pointer);
+  }
+
+  /** The topmost card at a screen point, your own hand and face-down ones included. */
+  private cardAt(p: Point): CardActor | undefined {
+    const byView = new Map<unknown, CardActor>();
+    for (const a of [...this.actors.values(), ...this.carouselActors.values()]) byView.set(a.view, a);
+    for (const layer of [this.carouselLayer, this.screenActors, this.worldActors]) {
+      for (let i = layer.children.length - 1; i >= 0; i--) {
+        const a = byView.get(layer.children[i]);
+        if (a !== undefined && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), p)) return a;
+      }
+    }
+    return undefined;
   }
 
   /** Re-append the screen-space actors (hand + stack) in layout order, restoring the
@@ -2308,7 +2363,8 @@ export class TableScene implements DirectorSink {
    *  strand the hover. Instead we re-decide from the live pointer every frame:
    *   • lift — held only while the pointer is over the raised hand card's *resting*
    *     footprint (never the enlarged visual, or it would swallow its neighbours);
-   *   • preview — held only while the pointer is over its card or over the preview
+   *   • preview — opened once the pointer has rested on a card for HOVER_DWELL_MS,
+   *     and held only while the pointer is over that card or over the preview
    *     panel's own rect, with a grace to bridge the gap; otherwise it hides. */
   private verifyHover(dtMs: number): void {
     if (this.hoveredKey !== undefined) {
@@ -2317,28 +2373,45 @@ export class TableScene implements DirectorSink {
         this.lowerHand();
       }
     }
-    // The tracked card under the pointer is what Alt opens, so it has to be as
-    // trustworthy as the preview itself — Pixi's pointerout is movement-only, and a
-    // card that tweened out from under a still pointer would otherwise leave a
-    // stale key for Alt to resurrect.
-    if (this.pointerOverKey !== undefined) {
-      const actor = this.actors.get(this.pointerOverKey) ?? this.carouselActors.get(this.pointerOverKey);
-      if (actor === undefined || this.pointer === undefined
-          || !anchorContains(actor.bounds(), this.pointer)) {
-        this.pointerOverKey = undefined;
-      }
+    // The tracked card under the pointer is what a rest or Alt opens, so it has to
+    // be as trustworthy as the preview itself — Pixi's pointerout is movement-only,
+    // and a card that tweened out from under a still pointer would otherwise leave a
+    // stale key behind.
+    const p = this.pointer;
+    const over = this.pointerOverKey !== undefined
+      ? this.actors.get(this.pointerOverKey) ?? this.carouselActors.get(this.pointerOverKey) : undefined;
+    if (this.pointerOverKey !== undefined
+        && (over === undefined || !readsByPanel(over) || p === undefined || !anchorContains(over.bounds(), p))) {
+      this.trackCard(undefined);
+      this.lostCardAt = p;
     }
+    if (this.pointerOverKey === undefined && p !== undefined && this.lostCardAt === p) {
+      const next = this.cardAt(p);
+      if (next !== undefined && readsByPanel(next)) this.trackCard(next.key);
+    }
+    const onPanel = this.onPreviewPanel();
+    this.countRest(dtMs, onPanel);
     if (this.previewActorKey !== undefined) {
       const actor = this.actors.get(this.previewActorKey) ?? this.carouselActors.get(this.previewActorKey);
-      const p = this.pointer;
       const onCard = actor !== undefined && p !== undefined && anchorContains(actor.bounds(), p);
-      const rect = this.getPreviewRect?.();
-      const onPanel = rect !== undefined && p !== undefined && anchorContains(rect, p);
-      if (actor === undefined) this.hidePreview();                 // card gone → drop now
-      else if (!this.altHeld) this.hidePreview();                  // Alt is the gate (#13)
+      if (actor === undefined || !readsByPanel(actor)) this.hidePreview();   // card gone → drop now
+      else if (!this.altHeld && !this.previewEarned) this.hidePreview();
       else if (onCard || onPanel) this.previewGrace = HOVER_GRACE_MS;
       else if ((this.previewGrace -= dtMs) <= 0) this.hidePreview();
     }
+  }
+
+  /** Count the rest on the tracked card, and open its preview when it is long enough.
+   *  Reading the open panel is no rest on a card behind it. */
+  private countRest(dtMs: number, onPanel: boolean): void {
+    const key = this.pointerOverKey;
+    if (key === undefined || this.buttonHeld || this.drag !== undefined || this.quickTapPicked !== undefined) return;
+    if (onPanel && key !== this.previewActorKey) return;
+    this.dwellMs += dtMs;
+    if (this.dwellMs < HOVER_DWELL_MS) return;
+    const actor = this.actors.get(key) ?? this.carouselActors.get(key);
+    if (actor !== undefined && key !== this.previewActorKey) this.showPreview(actor);
+    this.previewEarned = true;
   }
 
   /** The on-screen rect of an actor's card face, for anchoring a DOM hover
@@ -2535,6 +2608,7 @@ export class TableScene implements DirectorSink {
    *  to the new viewport rather than enqueuing a spurious animated step. */
   resize(): void {
     if (this.director === undefined) return;
+    this.hidePreview();   // HoverPreview drops it too: its anchor is stale
     this.director.setViewport(this.size);
     this.updateCarouselMask();
     const shown = this.shownState;
@@ -3060,6 +3134,11 @@ export class TableScene implements DirectorSink {
 /** One of my own hand cards; an opponent's lie on the felt. */
 function isHandCard(a: CardActor): boolean {
   return a.space === 'screen' && a.placement.zone === 'hand';
+}
+
+/** A card that reads by the preview panel: any face-up one outside my hand. */
+function readsByPanel(a: CardActor): boolean {
+  return a.objectId !== undefined && a.placement.faceUp && !isHandCard(a);
 }
 
 function projectShapes(target: Graphics, shapes: readonly FurnitureShape[], preset: CameraPreset): void {

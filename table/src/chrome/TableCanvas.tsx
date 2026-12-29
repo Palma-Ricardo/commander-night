@@ -77,7 +77,7 @@ export function TableCanvas(): React.JSX.Element {
       scene.onObjectHover = (id, anchor) => {
         if (id === undefined) { hideHover('scene'); return; }
         const card = findObject(appStores.game.getState().state!, id);
-        if (card !== undefined) hoverCard(card, anchor, 'scene');
+        if (card !== undefined) hoverCard(card, anchor, 'scene', id);
       };
       // The scene reads the preview's laid-out rect to hold it open while the
       // pointer is over the panel itself (published by HoverPreview).

@@ -19,7 +19,7 @@
 // which is what let the old grace-timer/interactive-oracle design get stuck.
 
 import { createStore } from 'zustand/vanilla';
-import type { Card } from '@night/core/protocol/protocol';
+import type { Card, Id } from '@night/core/protocol/protocol';
 
 export interface HoverAnchor { left: number; top: number; width: number; height: number }
 
@@ -31,6 +31,8 @@ export type HoverOwner = 'scene' | 'dom';
 
 export interface HoverState {
   card?: Card;
+  /** The hovered object, for its live details. Only the scene's cards have one. */
+  objectId?: Id;
   anchor?: HoverAnchor;
   owner?: HoverOwner;
   /** The preview panel's measured viewport rect, published by HoverPreview after
@@ -52,8 +54,10 @@ const ZOOM_STEP = 0.12;
 
 /** Show (or replace) the hovered card. Clears any stale preview rect — the panel
  *  re-publishes it once it lays out at the new anchor — and resets the zoom. */
-export const hoverCard = (card: Card | undefined, anchor?: HoverAnchor, owner: HoverOwner = 'dom'): void => {
-  hoverStore.setState({ card, anchor, owner, previewRect: undefined, zoom: PREVIEW_ZOOM_MIN });
+export const hoverCard = (
+  card: Card | undefined, anchor?: HoverAnchor, owner: HoverOwner = 'dom', objectId?: Id,
+): void => {
+  hoverStore.setState({ card, objectId, anchor, owner, previewRect: undefined, zoom: PREVIEW_ZOOM_MIN });
 };
 
 /** Wheel the preview bigger (`dir` < 0, scroll up) or smaller. No-op with no
