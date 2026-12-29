@@ -1,6 +1,7 @@
 // Keyboard shortcut resolution (design §7): Space pass (priority without
 // combat only), Enter primary affirmative or else Pass Until Response,
-// Shift+Enter and F4 end of turn, F6 my next turn, Z undo, L phase strip, Esc
+// Shift+Enter and F4 end of turn, F6 my next turn, Z undo (at a plain priority
+// ask; a cast in progress is canceled as Esc would), L phase strip, Esc
 // cancel/decline, A all-attack when offered. Pure and React-free — each
 // client's chrome wires it to document keydown.
 //
@@ -37,6 +38,8 @@ export function resolveShortcut(
     c !== undefined && c.enabled && p !== undefined
       ? { do: 'answer', promptId: p.promptId, answer: c.answer }
       : undefined;
+  const decline = (): ShortcutEffect | undefined =>
+    controls.secondary?.answer.type === 'cancel' ? fire(controls.secondary) : undefined;
 
   switch (key) {
     case ' ':
@@ -49,13 +52,16 @@ export function resolveShortcut(
 
     case 'z':
     case 'Z':
-      return { do: 'action', action: { kind: 'undo' } };
+      // XMage's UNDO rolls the state back but leaves the ask of a cast in progress
+      // open, so it may only go out at a plain priority ask (protocol §9).
+      if (controls.pass === undefined) return decline();
+      return controls.pass.enabled ? { do: 'action', action: { kind: 'undo' } } : undefined;
     case 'l':
     case 'L':
       return { do: 'control', control: 'togglePhaseStrip' };
 
     case 'Escape':
-      return controls.secondary?.answer.type === 'cancel' ? fire(controls.secondary) : undefined;
+      return decline();
 
     case 'F4':
       return { do: 'action', action: { kind: 'skip', mode: 'endOfTurn' } };

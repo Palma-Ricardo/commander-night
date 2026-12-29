@@ -111,11 +111,35 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut('Enter', withPrompt(undefined), true, { shift: true })).toBeUndefined();
   });
 
-  it('Z undoes', () => {
-    for (const key of ['z', 'Z']) {
-      expect(resolveShortcut(key, withPrompt(undefined), false)).toEqual(
-        { do: 'action', action: { kind: 'undo' } });
-    }
+  describe('Z', () => {
+    const cancel = { do: 'answer', promptId: 7, answer: { type: 'cancel' } };
+    const paying: Prompt = { ...base, kind: 'payMana', remaining: '{1}', canCancel: true };
+    const targeting: Prompt = { ...base, kind: 'chooseTargets', candidates: ['a'], min: 1, max: 1, required: false };
+
+    it('sends undo at a plain priority ask', () => {
+      for (const key of ['z', 'Z']) {
+        expect(resolveShortcut(key, withPrompt(priority), false)).toEqual(
+          { do: 'action', action: { kind: 'undo' } });
+      }
+    });
+
+    it('cancels a cast in progress, exactly as Escape does', () => {
+      for (const p of [paying, targeting]) {
+        expect(resolveShortcut('z', withPrompt(p), false)).toEqual(cancel);
+        expect(resolveShortcut('Escape', withPrompt(p), false)).toEqual(cancel);
+      }
+    });
+
+    it('does nothing at any other ask, with no ask, or while an answer is on its way', () => {
+      const others: (Prompt | undefined)[] = [
+        undefined, combat, { ...paying, canCancel: false }, { ...targeting, required: true },
+        { ...base, kind: 'confirm' },
+      ];
+      for (const p of others) expect(resolveShortcut('z', withPrompt(p), false)).toBeUndefined();
+      for (const p of [priority, paying]) {
+        expect(resolveShortcut('z', withPrompt(p, { inflight: true }), false)).toBeUndefined();
+      }
+    });
   });
 
   it('L toggles the phase strip', () => {

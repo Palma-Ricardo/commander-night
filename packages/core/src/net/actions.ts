@@ -310,11 +310,6 @@ export function createActions(
       queueTaps(p => quickTapSources(p, picked));
     },
 
-    /** Take back the cast or activation in progress (protocol §9). */
-    async undo(): Promise<void> {
-      await sendGameAction({ kind: 'undo' });
-    },
-
     /** Gated by GameState.rollbackTurnsAllowed (§6) — the UI hides this
      *  entirely when false (any AI-filled table). */
     async requestRollback(turns: number): Promise<void> {

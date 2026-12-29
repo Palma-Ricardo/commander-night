@@ -79,6 +79,18 @@ describe('key handlers', () => {
     expect(actions.setFullControl).toHaveBeenCalledWith({ fullControlLatched: true });
   });
 
+  it('answer a payment with one cancel on Z, and send no game action', () => {
+    appStores.prompt.setState({
+      pending: {
+        t: 'game.prompt', seq: 1, gameId: demoKeyframe.state.gameId, promptId: 7, message: 'm',
+        kind: 'payMana', remaining: '{1}', canCancel: true,
+      },
+    });
+    press(createKeyHandlers(), 'z', BODY);
+    expect(actions.answerPrompt.mock.calls).toEqual([[7, { type: 'cancel' }]]);
+    expect(actions.sendGameAction).not.toHaveBeenCalled();
+  });
+
   it('hold Full Control on Shift+Ctrl and drop it on blur', () => {
     const keys = createKeyHandlers();
     keys.keydown(ev('Control', BODY, { ctrlKey: true }));

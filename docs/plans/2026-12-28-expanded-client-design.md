@@ -196,10 +196,12 @@ therefore what **open** those windows:
 is asked everything (Ricardo, 2026-12-28). While it is on, all seven stops are sent to XMage for
 both turn kinds, and the player's own stops are restored when it goes off. A visible indicator shows when it is on. 
 
-**Undo** sends a new `game.action {kind:'undo'}` that maps to XMage's `UNDO` player action. It
-cancels a spell cast or ability activation while the player is still paying or choosing, and
-returns the mana tapped for it. If there is nothing to undo the engine does nothing; the key is
-always live (Ricardo, 2026-12-28).
+**Undo**: Z takes back a spell cast or ability activation while the player is still paying or
+choosing, and returns the mana tapped for it, by answering the open ask with its cancel (the same
+answer as Esc). At a plain priority ask it sends a new `game.action {kind:'undo'}`, XMage's `UNDO`,
+which takes back mana tapped there; the board shows that only after the next action. At any other
+ask Z does nothing: `UNDO` during a payment leaves XMage asking for a cast that is gone (found in
+the first live run, 2026-12-29).
 
 **Quick Tap**: while Q is held, clicking or sweeping across your mana sources selects them; on
 release they are all tapped. **Float All Mana** taps every untapped source you control whose
@@ -291,7 +293,7 @@ its mirror **(call)**.
 
 Written into `docs/protocol/v1.md` before any code.
 
-- `game.action {kind:'undo'}` → XMage `UNDO`.
+- `game.action {kind:'undo'}` → XMage `UNDO`, sent only at plain priority.
 - `game.action {kind:'prefs', stops:{mine, theirs}, autoOrderTriggers}` → XMage `UserData` for
   the seat (per-step stops and trigger auto-order).
 - **Table relay**, new, bridge-owned state per game:

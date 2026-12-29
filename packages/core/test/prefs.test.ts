@@ -147,12 +147,6 @@ describe('settings actions', () => {
     await new Promise(resolve => setTimeout(resolve));
     expect(stores.game.getState().autoMana).toBe(false);
   });
-
-  it('undo sends game.action undo', async () => {
-    enterGame();
-    await actions.undo();
-    expect(gameActions()).toEqual([{ kind: 'undo' }]);
-  });
 });
 
 describe('Full Control', () => {
