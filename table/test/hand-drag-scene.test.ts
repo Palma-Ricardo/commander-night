@@ -4,6 +4,7 @@
 import type { FederatedPointerEvent } from 'pixi.js';
 import type { GameState, Id, PromptStoreState } from '@night/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { layoutHandFan } from '../src/layout/screen';
 import { setHandOffset } from '../src/scene/carousel-store';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX } from '../src/tuning';
 import { mkCard, mkPlayer, mkState } from './helpers';
@@ -28,14 +29,16 @@ const priority = { kind: 'priority', promptId: 1, message: '', canPass: true, pl
 const PRIORITY = asking(priority);       // b is castable, the others are not
 const DISCARD = asking({ kind: 'chooseTargets', promptId: 2, message: '', min: 1, max: 1, candidates: ['a', 'b', 'c', 'd'] });
 const PAY = asking({ kind: 'payMana', promptId: 3, message: '', sources: ['d'] });
+const CARD_W = layoutHandFan(4, 0, { w: 1920, h: 1080 }).cardW;
 const BOARD_Y = 1080 * (1 - CAST_THRESHOLD) - 50;
 
 function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
   const t = mountScene();
   const onObjectClick = vi.fn();
   const onMoveCard = vi.fn();
+  const onInspect = vi.fn();
   const onReorderHand = vi.fn((order: Id[]) => t.scene.setHandOrder(order));   // as the store does
-  Object.assign(t.scene, { onObjectClick, onMoveCard, onReorderHand });
+  Object.assign(t.scene, { onObjectClick, onMoveCard, onInspect, onReorderHand });
   t.scene.present(table(...start));
   t.scene.setPrompt(prompt);
   t.settle();
@@ -57,14 +60,16 @@ function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
       button: 0, buttons: 1, pointerType, global: scene.pointer,
     } as unknown as FederatedPointerEvent);
   };
-  const press = (id: Id, pointerType?: string): void => {
-    scene.pointer = { ...actor(id).pos };
+  /** `grab`: how far right of its center the card is taken. */
+  const press = (id: Id, pointerType?: string, grab = 0): void => {
+    const { x, y } = actor(id).pos;
+    scene.pointer = { x: x + grab, y };
     fire('pointerdown', id, pointerType);
   };
   const to = (x: number, y = scene.pointer.y): void => { scene.pointer = { x, y }; tick(); };
   /** Pixi's tap comes before the scene's own pointerup, as in the browser. */
-  const release = (id: Id): void => {
-    fire('pointertap', id);
+  const release = (id: Id, pointerType?: string): void => {
+    fire('pointertap', id, pointerType);
     scene.endDrag({ clientX: scene.pointer.x, clientY: scene.pointer.y });
   };
   const expectHome = (id: Id): void => {
@@ -75,7 +80,7 @@ function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
   };
   return {
     ...t, inScene: scene, actor, tick, shown, stacked, slots, fire, press, to, release, expectHome,
-    onObjectClick, onMoveCard, onReorderHand,
+    onObjectClick, onMoveCard, onInspect, onReorderHand,
   };
 }
 type T = ReturnType<typeof setup>;
@@ -114,6 +119,32 @@ describe('dragging a hand card sideways', () => {
     t.to(t.slots[2]!, BOARD_Y);
     expect(t.shown()).toEqual(['a', 'b', 'c', 'd']);
     expect(t.onReorderHand).not.toHaveBeenCalled();
+  });
+
+  it('goes by how far the card was dragged, not by where it was grabbed', () => {
+    for (const side of [-0.45, 0.45]) {
+      const t = setup();
+      const pitch = t.slots[1]! - t.slots[0]!;
+      t.press('b', 'mouse', side * CARD_W);
+      t.to(t.inScene.pointer.x + pitch);
+      expect(t.shown()).toEqual(['a', 'c', 'b', 'd']);
+      t.release('b');
+      expect(t.onReorderHand.mock.calls).toEqual([[['a', 'c', 'b', 'd']]]);
+    }
+  });
+
+  it('lands under the pointer when the hand is scrolled meanwhile', () => {
+    const ids = Array.from({ length: 24 }, (_, i) => `h${i}`);
+    const t = setup(PRIORITY, ids);
+    const pitch = t.slots[1]! - t.slots[0]!;
+    t.press('h2');
+    t.to(t.inScene.pointer.x + 10);
+    setHandOffset(3 * pitch);
+    t.scene.setLogInset(1);       // re-lays the hand, as the mounted scene does on a scroll
+    t.scene.setLogInset(0);
+    t.tick();
+    t.release('h2');
+    expect(t.shown().indexOf('h2')).toBe(5);
   });
 
   it('builds on the last order, and a card drawn meanwhile joins at the right', () => {
@@ -165,6 +196,28 @@ describe('a hand card that stays where it is', () => {
     expectUntouched(t);
     expect(t.stacked()).toEqual(['a', 'b', 'c', 'd']);
     t.expectHome('b');
+  });
+
+  it.each([-0.45, 0.45])('stays when grabbed near an edge, nudged and put back (%s of its width)', side => {
+    for (const [dx, dy] of [[8, 0], [-8, 0], [0, 8]] as const) {
+      const t = setup();
+      t.press('c', 'mouse', side * CARD_W);
+      t.to(t.inScene.pointer.x + dx, t.inScene.pointer.y + dy);
+      expectUntouched(t);
+      t.release('c');
+      expectUntouched(t);
+    }
+  });
+
+  it('is still inspected by a finger tap that wanders', () => {
+    const t = setup();
+    t.press('b', 'touch');
+    t.to(t.inScene.pointer.x, t.inScene.pointer.y - DRAG_SLOP_PX - 2);
+    expect(t.inScene.drag?.mode).toBe('cast');
+    t.release('b', 'touch');
+    expect(t.onInspect.mock.calls.map(([id]) => id)).toEqual(['b']);
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expectUntouched(t);
   });
 
   it('still clicks when it never leaves the slop', () => {
@@ -229,7 +282,7 @@ describe('a hand card that stays where it is', () => {
       t.press(id, 'touch');
       t.to(t.inScene.pointer.x + 5, t.inScene.pointer.y - 40);     // upward, so no scroll claims it
       t.to(t.slots[0]!);
-      t.release(id);
+      t.release(id, 'touch');
       expectUntouched(t);
     }
   });
@@ -244,6 +297,17 @@ describe('a hand card released above the cast line', () => {
     t.release('b');
     expect(t.onObjectClick.mock.calls).toEqual([['b']]);
     expectUntouched(t);
+  });
+
+  it('answers nothing when a discard was asked mid-drag', () => {
+    const t = setup();
+    t.press('b');
+    t.to(t.slots[1]!, BOARD_Y);
+    t.scene.setPrompt(DISCARD);
+    t.release('b');
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expectUntouched(t);
+    t.expectHome('b');
   });
 
   it('just comes back when not castable', () => {

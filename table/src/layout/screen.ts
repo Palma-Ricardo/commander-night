@@ -144,20 +144,21 @@ export function handFanAlphaAt(fan: HandFan, x: number): number {
   return a < 0 ? 0 : a > 1 ? 1 : a;
 }
 
-/** Center x of the hand's first slot; the rest follow `fan.step` apart. A hand that
- *  fits is centered and never scrolls; a longer one is pinned to the run's left and
- *  slid by the clamped offset, so the first card sits where the eye already is. */
-function firstSlotX(fan: HandFan, count: number): number {
-  return fan.maxOffset === 0
+/** Center x of the hand's slot `i`. A hand that fits is centered and never scrolls; a
+ *  longer one is pinned to the run's left and slid by the clamped offset, so the first
+ *  card sits where the eye already is. */
+export function handSlotX(fan: HandFan, count: number, i: number): number {
+  const first = fan.maxOffset === 0
     ? fan.run.left + (fan.run.width - fan.step * (count - 1)) / 2
     : fan.run.left + fan.cardW / 2 - fan.offset;
+  return first + i * fan.step;
 }
 
 /** The slot, of those in the reading window, whose center is nearest screen-x `x`. */
 export function handSlotAt(fan: HandFan, count: number, x: number): number {
   const half = fan.cardW / 2;
   const inRun = Math.min(Math.max(x, fan.run.left + half), fan.run.left + fan.run.width - half);
-  const slot = Math.round((inRun - firstSlotX(fan, count)) / fan.step);
+  const slot = Math.round((inRun - handSlotX(fan, count, 0)) / fan.step);
   return Math.min(Math.max(slot, 0), count - 1);
 }
 
@@ -185,13 +186,12 @@ function layoutHand(
   const scale = (band * 0.9) / CARD_TEX.h;
   const availW = 2 * fan.run.left + fan.run.width;   // the felt width left of the gutter
   const spanW = fan.step * (n - 1) + fan.cardW;
-  const x0 = firstSlotX(fan, n);
   const centreX = availW / 2;
   const halfExtent = Math.max(1, Math.min(spanW, fan.run.width) / 2);
   const baseY = viewport.h - band / 2;
 
   hand.forEach((card, i) => {
-    const x = x0 + i * fan.step;
+    const x = handSlotX(fan, n, i);
     const t = Math.max(-1, Math.min(1, (x - centreX) / halfExtent));   // -1 … 1 across the fan
     const placement: ActorPlacement = {
       x,

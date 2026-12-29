@@ -49,7 +49,7 @@ import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, PAGE_TURN_MS } from '../tuning';
-import { handFanAlphaAt, handSlotAt, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
+import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
 import {
   carouselContent, layoutCarouselStrip, stripAlphaAt,
   type BrowseZone, type CarouselContent, type CarouselEntry, type CarouselStrip,
@@ -330,10 +330,11 @@ export class TableScene implements DirectorSink {
    *   • 'move' — one of my battlefield cards goes to a new spot, relayed as it
    *     goes. `lift` is set once it moves.
    *  A hand card held over another slot of the hand ('cast' or 'sort') has the
-   *  order it would make in `handOrder`, and the hand shows it. */
+   *  order it would make in `handOrder`, and the hand shows it. `fanOffset` is how
+   *  far the hand was scrolled at the press. */
   private drag?: {
     mode: 'cast' | 'point' | 'move' | 'sort'; color: number;
-    key: string; objectId: Id; startX: number; startY: number; moved: boolean;
+    key: string; objectId: Id; startX: number; startY: number; moved: boolean; fanOffset: number;
     lift?: CardLift;
     handOrder?: Id[];
   };
@@ -1819,6 +1820,7 @@ export class TableScene implements DirectorSink {
     this.drag = {
       mode, color, key: actor.key, objectId: actor.objectId!,
       startX: this.pointer!.x, startY: this.pointer!.y, moved: false,
+      fanOffset: this.handFan?.offset ?? 0,
     };
   }
 
@@ -1840,8 +1842,10 @@ export class TableScene implements DirectorSink {
       if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
       this.hidePreview();
+      // Pixi's tap comes before our own pointerup. A finger's still counts: it wanders
+      // past the slop, and its tap on a castable card inspects it.
+      if (d.mode !== 'point' && this.press?.touch === false) this.dragSwallowsTap = true;
       if (d.mode === 'cast' || d.mode === 'sort') {
-        this.dragSwallowsTap = true;   // Pixi's tap comes before our own pointerup
         if (actor.space === 'screen') {
           this.lowerHand();
           this.screenActors.addChild(actor.view);   // reads above the fan while dragged
@@ -1851,7 +1855,6 @@ export class TableScene implements DirectorSink {
       } else if (d.mode === 'move') {
         d.lift = this.liftCard(d.objectId, actor, { x: d.startX, y: d.startY });
         this.raiseOnFelt(d.key);
-        this.dragSwallowsTap = true;
       }
     }
     // Only a lifted card is pinned to the pointer; a point drag leaves the
@@ -1860,7 +1863,7 @@ export class TableScene implements DirectorSink {
     // commander lives on the felt, so the pointer is unprojected into world space
     // first — it stays glued under the finger while keystoning with the felt.
     if (d.mode === 'cast' || d.mode === 'sort') {
-      const order = this.reorderedHand(actor, p);
+      const order = this.reorderedHand(d, actor, p);
       if (order?.join() !== d.handOrder?.join()) {
         d.handOrder = order;
         this.relayHand(PAGE_TURN_MS);
@@ -1898,13 +1901,17 @@ export class TableScene implements DirectorSink {
   }
 
   /** The hand's order if this card were let go at `p`. Undefined when that would
-   *  leave the hand as it is. */
-  private reorderedHand(actor: CardActor, p: Point): Id[] | undefined {
+   *  leave the hand as it is. Measured by how far the card was dragged, and the hand
+   *  scrolled under it, from its own slot: a card grabbed near its edge and put back
+   *  must stay. */
+  private reorderedHand(d: NonNullable<TableScene['drag']>, actor: CardActor, p: Point): Id[] | undefined {
     const hand = this.director.presented?.me.hand;
-    if (hand === undefined || this.handFan === undefined || !this.canSort(actor) || this.overCastLine(p)) return undefined;
+    const fan = this.handFan;
+    if (hand === undefined || fan === undefined || !this.canSort(actor) || this.overCastLine(p)) return undefined;
     const ids = orderHand(hand, this.handOrder).map(c => c.id);
     const from = ids.indexOf(actor.objectId!);
-    const to = handSlotAt(this.handFan, ids.length, p.x);
+    const travel = p.x - d.startX + fan.offset - d.fanOffset;
+    const to = handSlotAt(fan, ids.length, handSlotX(fan, ids.length, from) + travel);
     return from === -1 || to === from ? undefined : moveInOrder(ids, actor.objectId!, to);
   }
 
@@ -2031,7 +2038,7 @@ export class TableScene implements DirectorSink {
   }
 
   /** Release. Cast mode: above the cast line → the same {object} answer a click
-   *  sends; at or below it → the hand slot under the pointer (reorderedHand).
+   *  sends; at or below it → the hand slot it was dragged to (reorderedHand).
    *  Sort mode: the same without the cast. Either way the card slides home: on a
    *  successful cast the next transition retargets the tween mid-flight from
    *  wherever the card is (§6.3), so the slide never fights the fly-to-stack,
@@ -2064,9 +2071,10 @@ export class TableScene implements DirectorSink {
     const actor = this.actors.get(d.key);
     if (actor === undefined) return;
     if (this.overCastLine(p)) {
-      if (d.mode === 'cast') this.onObjectClick?.(d.objectId);
+      // Only under the ask it was picked up for: a discard asked since would take the click.
+      if (d.mode === 'cast' && this.canCast(actor)) this.onObjectClick?.(d.objectId);
     } else {
-      const order = this.reorderedHand(actor, p);
+      const order = this.reorderedHand(d, actor, p);
       if (order !== undefined) this.onReorderHand?.(order);
     }
     this.sendHome(actor);
