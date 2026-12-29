@@ -14,6 +14,7 @@
 
 import { useEffect, useRef } from 'react';
 import { appActions, appScryfall, appStores } from '../app';
+import { pendingTaps } from '@night/core/state/quicktap';
 import { findObject } from '@night/core/state/selectors';
 import { TableScene } from '../scene/TableScene';
 import { toggleBrowse } from '../scene/carousel-store';
@@ -93,6 +94,11 @@ export function TableCanvas(): React.JSX.Element {
       const syncPrompt = (): void => scene.setPrompt(appStores.prompt.getState());
       syncPrompt();
       unsubs.push(appStores.prompt.subscribe(syncPrompt));
+
+      // Queued mana taps look tapped at once, ahead of the asks that send them.
+      const syncTaps = (): void => scene.setPendingTaps(pendingTaps(appStores.controls.getState()));
+      syncTaps();
+      unsubs.push(appStores.controls.subscribe(syncTaps));
 
       observer = new ResizeObserver(() => scene.resize());
       observer.observe(host);

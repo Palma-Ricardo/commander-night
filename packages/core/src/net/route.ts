@@ -6,7 +6,7 @@ import type { LobbyState, LogEntry, ServerMsg } from '../protocol/protocol';
 import { applyKeyframe, applyStatePatch } from '../state/apply';
 import type { Stores } from '../stores';
 import { pushNotice } from '../stores/notices';
-import { emptyScratch } from '../stores/prompt';
+import { emptyScratch, promptKey } from '../stores/prompt';
 import type { PendingCommands } from './pending';
 import type { SessionWriter } from './session';
 
@@ -133,7 +133,9 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       // on — read straight off scratch when that prompt was superseded, or
       // from the answered promptDone that already reset it (bare gap).
       const causeId = prev.actedOn ?? (prev.pending === undefined ? prev.causeId : undefined);
-      stores.prompt.setState({ pending: msg, ...emptyScratch(), cantPay, causeId });
+      // a reconnect re-presents the same ask, and a skip sent against it still counts
+      const skippedAsk = prev.skippedAsk === promptKey(msg) ? prev.skippedAsk : undefined;
+      stores.prompt.setState({ pending: msg, ...emptyScratch(), cantPay, causeId, skippedAsk });
       ctx.session.setResumeAnchor({ gameId: msg.gameId, lastSeq: msg.seq });
       return;
     }
@@ -159,7 +161,9 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       if (msg.reason === 'superseded') return;
       const pending = stores.prompt.getState().pending;
       if (pending?.promptId === msg.promptId) {
-        stores.prompt.setState({ pending: undefined, ...emptyScratch(), causeId: stores.prompt.getState().actedOn });
+        stores.prompt.setState({
+          pending: undefined, ...emptyScratch(), causeId: stores.prompt.getState().actedOn, skippedAsk: undefined,
+        });
       }
       return;
     }

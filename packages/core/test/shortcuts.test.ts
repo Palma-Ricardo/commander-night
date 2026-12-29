@@ -87,4 +87,75 @@ describe('resolveShortcut', () => {
     expect(resolveShortcut('F4', withPrompt(undefined), true)).toBeUndefined();
     expect(resolveShortcut(' ', withPrompt(priority), true)).toBeUndefined();
   });
+
+  it('Enter on a plain priority ask is Pass Until Response', () => {
+    expect(resolveShortcut('Enter', withPrompt(priority), false)).toEqual(
+      { do: 'control', control: 'passUntilResponse' });
+    expect(resolveShortcut('Enter', withPrompt(priority), false, { shift: false })).toEqual(
+      { do: 'control', control: 'passUntilResponse' });
+  });
+
+  it('Enter with a confirm pending fires the primary, not Pass Until Response', () => {
+    expect(resolveShortcut('Enter', withPrompt({ ...base, kind: 'confirm' }), false)).toEqual(
+      { do: 'answer', promptId: 7, answer: { type: 'confirm', value: true } });
+  });
+
+  it('Enter with no prompt does nothing unless Pass Until Response is armed', () => {
+    expect(resolveShortcut('Enter', withPrompt(undefined), false)).toBeUndefined();
+  });
+
+  it('Enter and Escape stand an armed Pass Until Response down, ask or no ask', () => {
+    const armed = { shift: false, passUntilArmed: true };
+    for (const key of ['Enter', 'Escape']) {
+      for (const p of [withPrompt(undefined), withPrompt(priority), withPrompt(priority, { inflight: true })]) {
+        expect(resolveShortcut(key, p, false, armed)).toEqual({ do: 'control', control: 'passUntilResponse' });
+      }
+    }
+    expect(resolveShortcut('Enter', withPrompt(undefined), false, { shift: true, passUntilArmed: true }))
+      .toEqual({ do: 'action', action: { kind: 'skip', mode: 'endOfTurn' } });
+  });
+
+  it('Shift+Enter skips to end of turn, even over a primary', () => {
+    const skip = { do: 'action', action: { kind: 'skip', mode: 'endOfTurn' } };
+    expect(resolveShortcut('Enter', withPrompt(undefined), false, { shift: true })).toEqual(skip);
+    expect(resolveShortcut('Enter', withPrompt({ ...base, kind: 'confirm' }), false, { shift: true })).toEqual(skip);
+    expect(resolveShortcut('Enter', withPrompt(undefined), true, { shift: true })).toBeUndefined();
+  });
+
+  describe('Z', () => {
+    const cancel = { do: 'answer', promptId: 7, answer: { type: 'cancel' } };
+    const paying: Prompt = { ...base, kind: 'payMana', remaining: '{1}', canCancel: true };
+    const targeting: Prompt = { ...base, kind: 'chooseTargets', candidates: ['a'], min: 1, max: 1, required: false };
+
+    it('does nothing at a plain priority ask: no undo action is sent', () => {
+      for (const key of ['z', 'Z']) {
+        expect(resolveShortcut(key, withPrompt(priority), false)).toBeUndefined();
+      }
+    });
+
+    it('cancels a cast in progress, exactly as Escape does', () => {
+      for (const p of [paying, targeting]) {
+        expect(resolveShortcut('z', withPrompt(p), false)).toEqual(cancel);
+        expect(resolveShortcut('Escape', withPrompt(p), false)).toEqual(cancel);
+      }
+    });
+
+    it('does nothing at any other ask, with no ask, or while an answer is on its way', () => {
+      const others: (Prompt | undefined)[] = [
+        undefined, combat, { ...paying, canCancel: false }, { ...targeting, required: true },
+        { ...base, kind: 'confirm' },
+      ];
+      for (const p of others) expect(resolveShortcut('z', withPrompt(p), false)).toBeUndefined();
+      for (const p of [priority, paying]) {
+        expect(resolveShortcut('z', withPrompt(p, { inflight: true }), false)).toBeUndefined();
+      }
+    });
+  });
+
+  it('L toggles the phase strip', () => {
+    for (const key of ['l', 'L']) {
+      expect(resolveShortcut(key, withPrompt(undefined), false)).toEqual(
+        { do: 'control', control: 'togglePhaseStrip' });
+    }
+  });
 });

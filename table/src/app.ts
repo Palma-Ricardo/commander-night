@@ -10,6 +10,10 @@ import { createActions } from '@night/core/net/actions';
 import { createSocketManager } from '@night/core/net/socket';
 import { applyKeyframe } from '@night/core/state/apply';
 import { wireAutoManaSolver } from '@night/core/state/automana';
+import { wireAutoPass } from '@night/core/state/autopass';
+import { wireAutoReplacement } from '@night/core/state/autoreplace';
+import { wirePrefsSync } from '@night/core/state/prefs';
+import { wireTapQueue } from '@night/core/state/quicktap';
 import { wireIntentBuffer } from '@night/core/state/intent';
 import { wireNoLegalChoiceDetector, wireRescindDetector } from '@night/core/state/rescind';
 import { createStores } from '@night/core/stores';
@@ -59,6 +63,18 @@ wireAutoManaSolver(appStores, {
   answerPrompt: (pid, a) => void appActions.answerPrompt(pid, a),
   clickManaSource: (pid, id) => void appActions.clickManaSource(pid, id),
 });
+// Turn controls: keep XMage told of this seat's stops and trigger ordering, and
+// answer the asks the player's settings cover (replacement order, Auto Pass,
+// Pass Until Response).
+wirePrefsSync(
+  appStores,
+  prefs => appActions.sendGameAction({ kind: 'prefs', ...prefs }),
+  enabled => void appActions.setAutoMana(enabled).catch(err => console.warn('[autoMana]', err)),
+);
+wireAutoReplacement(appStores, (pid, a) => void appActions.answerPrompt(pid, a));
+// Quick Tap and Float All Mana send their queued taps one priority ask at a time.
+wireTapQueue(appStores, (pid, a) => void appActions.answerPrompt(pid, a));
+wireAutoPass(appStores, (pid, a) => void appActions.answerPrompt(pid, a));
 
 /** T0: seed the demo keyframe so there is a table to render with no bridge
  *  running (design §13 exit). A live keyframe from the bridge overwrites it. */

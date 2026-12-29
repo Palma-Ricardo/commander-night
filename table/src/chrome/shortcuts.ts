@@ -1,4 +1,4 @@
-// Keyboard wiring (design §7, §7.3). Three layers on one document listener,
+// Keyboard wiring (design §7, §7.3). Three layers on the document key listeners,
 // suspended while a text input (chat, the carousel filter, concede) has focus
 // — since T9 deleted the modals, focus is the *only* suspension (§8).
 //
@@ -7,14 +7,20 @@
 //    closes an open *browse* fan (a prompt-mode fan is the prompt UI and lives
 //    exactly as long as its ask).
 //  • Game shortcuts — the shared pure resolver (state/shortcuts.ts): Space pass,
-//    Enter primary, F4/F6 skips, A all-attack, Esc decline a declinable prompt.
+//    Enter primary or Pass Until Response, Shift+Enter/F4/F6 skips, Z takes a cast back,
+//    L phase strip, A all-attack, Esc decline a declinable prompt.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
-// Esc precedence: an open browse fan (the thing visually on top) → a declinable
-// pending prompt (declining is the more consequential intent, and the game
-// shortcut already fences it on promptId) → the camera pin. Digits, backtick
-// and arrows are never game shortcuts, so they can't steal a prompt.
+// Ctrl and Q (double tap: Float All Mana; hold: Quick Tap) are read over whole
+// press sequences (chrome/modifier-keys.ts). While Full Control is held (Shift+Ctrl
+// down) all the keys above still work, unshifted.
+//
+// Esc precedence: an open browse fan (the thing visually on top) → an armed Pass
+// Until Response → a declinable pending prompt (declining is the more
+// consequential intent, and the game shortcut already fences it on promptId) →
+// the camera pin. Digits, backtick and arrows are never game shortcuts, so they
+// can't steal a prompt.
 
 import { useEffect } from 'react';
 import { appActions, appStores } from '../app';
@@ -22,66 +28,163 @@ import { resolveShortcut } from '@night/core/state/shortcuts';
 import { getActiveScene } from '../scene/TableScene';
 import { carouselContent } from '../layout/carousel';
 import { carouselStore, closeBrowse } from '../scene/carousel-store';
+import {
+  createCtrlTracker, createQTracker, shortcutMods, Q_HOLD_MS, type CtrlOutput, type QOutput,
+} from './modifier-keys';
 
 export function isTextInput(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
-    || target.tagName === 'SELECT' || target.isContentEditable;
+  // By shape, not `instanceof`: the unit tier has no DOM.
+  const el = target as Partial<HTMLElement> | null;
+  return el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA'
+    || el?.tagName === 'SELECT' || el?.isContentEditable === true;
+}
+
+/** The listeners behind useShortcuts, apart from React and the document. */
+export function createKeyHandlers() {
+  let ctrl = createCtrlTracker();
+  let q = createQTracker(() => performance.now());
+  let qTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const onCtrl = (out: CtrlOutput): void => {
+    if (out === 'toggleLatch') {
+      appActions.setFullControl({ fullControlLatched: !appStores.controls.getState().fullControlLatched });
+    } else if (out !== undefined) {
+      appActions.setFullControl({ fullControlHeld: out === 'holdStart' });
+    }
+  };
+
+  const onQ = (out: QOutput): void => {
+    if (out === 'floatAll') appActions.floatAllMana();
+    else if (out === 'quickTapStart') getActiveScene()?.beginQuickTapSelect();
+    else if (out === 'quickTapEnd') appActions.quickTap(getActiveScene()?.endQuickTapSelect() ?? []);
+  };
+
+  /** Let go of whatever is held and forget half-finished sequences: the
+   *  releases are going somewhere we will not hear them. */
+  const release = (): void => {
+    clearTimeout(qTimer);
+    ctrl({ type: 'pointer', ctrl: true });   // or the release below would read as a tap
+    onCtrl(ctrl({ type: 'up', key: 'Control', shift: false, ctrl: false }));
+    // Not a release over the table, so drop the Quick Tap selection untapped.
+    if (q({ type: 'up', repeat: false }) === 'quickTapEnd') getActiveScene()?.endQuickTapSelect();
+    ctrl = createCtrlTracker();
+    q = createQTracker(() => performance.now());
+  };
+
+  const onShortcut = (e: KeyboardEvent) => {
+    const mods = shortcutMods(e, isTextInput(e.target), appStores.controls.getState().fullControlHeld);
+    if (mods === undefined) return;
+
+    const game = appStores.game.getState();
+    if (game.state === undefined) return;
+    const scene = getActiveScene();
+
+    // Camera keys first — never game shortcuts, so they cannot steal a prompt.
+    // By physical key: Shift, down while Full Control is held, changes `e.key`.
+    // With NumLock off, numpad 4 is an arrow and falls through to seeking.
+    const digit = e.key.startsWith('Arrow') ? undefined : /^(?:Digit|Numpad)([0-4])$/.exec(e.code)?.[1];
+    if (digit !== undefined && digit !== '0') { e.preventDefault(); scene?.focusSeat(Number(digit) - 1); return; }
+    if (e.code === 'Backquote' || digit === '0') { e.preventDefault(); scene?.showTable(); return; }
+
+    // Seeking (§4.4): arrows push the open carousel's strip by one card, else the
+    // hand fan (#8 — both scroll now; the scene owns the clamp, since only it
+    // knows the viewport). A hand that fits swallows nothing.
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const ui = carouselStore.getState();
+      const content = carouselContent(
+        appStores.prompt.getState(), game.state, ui.browse, ui.filter, ui.viewKey);
+      if (content !== undefined) {
+        e.preventDefault();
+        scene?.scrollCarouselBy(delta);
+        return;
+      }
+      if (scene?.scrollHandBy(delta) === true) e.preventDefault();
+      return;
+    }
+
+    // Esc closes an open browse fan before anything else — it is the surface
+    // visually on top. (Prompt mode has no close; the ask owns it.)
+    if (e.key === 'Escape') {
+      const ui = carouselStore.getState();
+      const content = carouselContent(appStores.prompt.getState(), game.state, ui.browse, ui.filter);
+      if (content?.mode === 'browse') { e.preventDefault(); closeBrowse(); return; }
+    }
+
+    const passUntilArmed = appStores.controls.getState().passUntil !== undefined;
+    const eff = resolveShortcut(
+      e.key, appStores.prompt.getState(), game.over !== undefined, { ...mods, passUntilArmed });
+    if (eff !== undefined) {
+      e.preventDefault();
+      switch (eff.do) {
+        case 'answer':
+          void appActions.answerPrompt(eff.promptId, eff.answer);
+          return;
+        case 'action':
+          void appActions.sendGameAction(eff.action).catch(err => console.warn('[action]', err));
+          return;
+        case 'control':
+          if (eff.control === 'passUntilResponse') appActions.passUntilResponse();
+          else appActions.setSetting('phaseStrip', !appStores.settings.getState().phaseStrip);
+          return;
+      }
+    }
+
+    // Esc with nothing to decline releases the manual camera pin.
+    if (e.key === 'Escape') { e.preventDefault(); scene?.releaseCamera(); }
+  };
+
+  return {
+    keydown(e: KeyboardEvent): void {
+      if (isTextInput(e.target)) { release(); return; }
+      onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
+      const { fullControlHeld } = appStores.controls.getState();
+      if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
+        if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
+        onQ(q({ type: 'down', repeat: e.repeat }));
+        if (!e.repeat) {
+          clearTimeout(qTimer);
+          // Key repeat starts late and can be off, so end the hold window ourselves
+          // (a little after it, as browser timers may fire a shade early).
+          qTimer = setTimeout(() => onQ(q({ type: 'down', repeat: true })), Q_HOLD_MS + 10);
+        }
+      }
+      onShortcut(e);
+    },
+    keyup(e: KeyboardEvent): void {
+      if (isTextInput(e.target)) { release(); return; }
+      onCtrl(ctrl({ type: 'up', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
+      if (e.key.toLowerCase() === 'q') {
+        clearTimeout(qTimer);
+        onQ(q({ type: 'up', repeat: false }));
+      }
+    },
+    /** A click or wheel: Ctrl+click and Ctrl+wheel zoom are not Ctrl taps. */
+    pointer(e: { ctrlKey: boolean }): void {
+      onCtrl(ctrl({ type: 'pointer', ctrl: e.ctrlKey }));
+    },
+    blur: release,
+  };
 }
 
 /** Mounted by the game overlay — shortcuts exist only where a game does. */
 export function useShortcuts(): void {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // e.repeat: a held key must not answer prompts that arrive mid-hold — each
-      // repeat would capture the NEW promptId, defeating the §7 fencing.
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTextInput(e.target)) return;
-
-      const game = appStores.game.getState();
-      if (game.state === undefined) return;
-      const scene = getActiveScene();
-
-      // Camera keys first — never game shortcuts, so they cannot steal a prompt.
-      if (e.key >= '1' && e.key <= '4') { e.preventDefault(); scene?.focusSeat(Number(e.key) - 1); return; }
-      if (e.key === '`' || e.key === '0') { e.preventDefault(); scene?.showTable(); return; }
-
-      // Seeking (§4.4): arrows push the open carousel's strip by one card, else the
-      // hand fan (#8 — both scroll now; the scene owns the clamp, since only it
-      // knows the viewport). A hand that fits swallows nothing.
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        const delta = e.key === 'ArrowRight' ? 1 : -1;
-        const ui = carouselStore.getState();
-        const content = carouselContent(
-          appStores.prompt.getState(), game.state, ui.browse, ui.filter, ui.viewKey);
-        if (content !== undefined) {
-          e.preventDefault();
-          scene?.scrollCarouselBy(delta);
-          return;
-        }
-        if (scene?.scrollHandBy(delta) === true) e.preventDefault();
-        return;
-      }
-
-      // Esc closes an open browse fan before anything else — it is the surface
-      // visually on top. (Prompt mode has no close; the ask owns it.)
-      if (e.key === 'Escape') {
-        const ui = carouselStore.getState();
-        const content = carouselContent(appStores.prompt.getState(), game.state, ui.browse, ui.filter);
-        if (content?.mode === 'browse') { e.preventDefault(); closeBrowse(); return; }
-      }
-
-      const eff = resolveShortcut(e.key, appStores.prompt.getState(), game.over !== undefined);
-      if (eff !== undefined) {
-        e.preventDefault();
-        if (eff.do === 'answer') void appActions.answerPrompt(eff.promptId, eff.answer);
-        else void appActions.sendGameAction(eff.action).catch(err => console.warn('[action]', err));
-        return;
-      }
-
-      // Esc with nothing to decline releases the manual camera pin.
-      if (e.key === 'Escape') { e.preventDefault(); scene?.releaseCamera(); }
+    const keys = createKeyHandlers();
+    document.addEventListener('keydown', keys.keydown);
+    document.addEventListener('keyup', keys.keyup);
+    window.addEventListener('blur', keys.blur);
+    // Capture, so nothing on the table can swallow these first.
+    const pointerOpts = { capture: true, passive: true };
+    document.addEventListener('pointerdown', keys.pointer, pointerOpts);
+    document.addEventListener('wheel', keys.pointer, pointerOpts);
+    return () => {
+      document.removeEventListener('keydown', keys.keydown);
+      document.removeEventListener('keyup', keys.keyup);
+      window.removeEventListener('blur', keys.blur);
+      document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
+      document.removeEventListener('wheel', keys.pointer, pointerOpts);
+      keys.blur();
     };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
   }, []);
 }

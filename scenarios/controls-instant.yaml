@@ -1,0 +1,13 @@
+name: controls-instant
+description: >
+  The hero's first main phase with four untapped Islands and a Divination: a spell to cast, mana
+  to float and no instant. Opponents have nothing to do. For the turn controls (undo, stops, Full
+  Control, Float All Mana, Quick Tap).
+opponents: passive
+seats:
+  hero:
+    battlefield: [Island x4]
+    hand: [Divination]
+  ai1: {}
+  ai2: {}
+  ai3: {}

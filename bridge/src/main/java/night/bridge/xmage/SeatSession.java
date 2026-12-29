@@ -2,6 +2,7 @@ package night.bridge.xmage;
 
 import mage.interfaces.MageClient;
 import mage.interfaces.callback.ClientCallback;
+import mage.players.net.UserData;
 import mage.remote.Connection;
 import mage.remote.Session;
 import mage.remote.SessionImpl;
@@ -33,6 +34,14 @@ public final class SeatSession implements MageClient {
     private volatile int port;
     /** XMage's server-side restore handshake key: our previous session id. */
     private volatile String lastSessionId = "";
+    /**
+     * Sent at every login. XMage hands this object to the seat's player when it joins
+     * a table, and later updates change it in place. A login without one leaves the
+     * player on a detached default that {@link #updatePreferences} can't reach.
+     * A reconnect sends it again, over the player's current settings, so it follows
+     * the preferences and the auto-mana toggle.
+     */
+    private volatile UserData userData = UserData.getDefaultUserDataView();
     private volatile CallbackTap tap;
     private volatile boolean closing;
     /** connectStart/connectStop re-fire disconnected() internally; ignore our own noise. */
@@ -126,7 +135,29 @@ public final class SeatSession implements MageClient {
         connection.setHost(host);
         connection.setPort(port);
         connection.setProxyType(Connection.ProxyType.NONE);
+        connection.setUserData(userData);
         return connection;
+    }
+
+    /**
+     * Replaces the seat's server-side preferences; takes effect mid-game. False only
+     * if the call threw: XMage's client drops the server's own verdict, and while
+     * disconnected it sends nothing and returns true (the next login then carries them).
+     */
+    public boolean updatePreferences(UserData userData) {
+        if (!session.updatePreferencesForServer(userData)) {
+            return false;
+        }
+        this.userData = userData;
+        return true;
+    }
+
+    /** Keeps the login data in step with a mana auto-payment toggle, which goes out as a player action. */
+    public void rememberAutoMana(boolean enabled) {
+        UserData updated = UserData.getDefaultUserDataView();
+        updated.update(userData);   // a copy: the current object belongs to whoever passed it in
+        updated.setManaPoolAutomatic(enabled);
+        userData = updated;
     }
 
     public Session session() {

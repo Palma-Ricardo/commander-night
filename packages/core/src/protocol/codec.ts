@@ -14,7 +14,7 @@
 // unknown kind fails in both modes; the error message carries the kind so the C3
 // prompt UI can render its visible failure card from it.
 
-import type { ClientMsg, ServerMsg } from './protocol';
+import { STOP_STEPS, type ClientMsg, type GameAction, type ServerMsg } from './protocol';
 
 export interface DecodeOptions { strict?: boolean }
 
@@ -29,6 +29,31 @@ export function encode(msg: ClientMsg): string {
 
 export function decode(raw: string | unknown, opts: DecodeOptions = {}): DecodeResult {
   const ctx: Ctx = { strict: opts.strict ?? false };
+  const frame = readFrame(raw);
+  if (!frame.ok) return frame;
+  const { v, t } = frame;
+  const check = serverChecks[t];
+  if (!check) {
+    if (ctx.strict) return { ok: false, error: `unknown message type '${t}' (strict mode)` };
+    return { ok: true, msg: null, ignoredType: t };
+  }
+  const error = mismatch(check, v, t, ctx);
+  return error === null ? { ok: true, msg: v as unknown as ServerMsg } : { ok: false, error };
+}
+
+// The one client → server shape that is validated here. Kept apart from decode()
+// so that an inbound server frame can never narrow to a client message.
+export function decodeGameAction(
+  raw: string | unknown, opts: DecodeOptions = {},
+): { ok: true; msg: GameAction } | { ok: false; error: string } {
+  const frame = readFrame(raw);
+  if (!frame.ok) return frame;
+  const error = mismatch(gameActionC, frame.v, frame.t, { strict: opts.strict ?? false });
+  return error === null ? { ok: true, msg: frame.v as unknown as GameAction } : { ok: false, error };
+}
+
+function readFrame(raw: unknown):
+  { ok: true; v: Record<string, unknown>; t: string } | { ok: false; error: string } {
   let v: unknown = raw;
   if (typeof raw === 'string') {
     try {
@@ -40,18 +65,17 @@ export function decode(raw: string | unknown, opts: DecodeOptions = {}): DecodeR
   if (!isPlainObject(v)) return { ok: false, error: `expected a JSON object frame, got ${typeName(v)}` };
   const t = v['t'];
   if (typeof t !== 'string') return { ok: false, error: "missing 't' discriminator" };
-  const check = serverChecks[t];
-  if (!check) {
-    if (ctx.strict) return { ok: false, error: `unknown message type '${t}' (strict mode)` };
-    return { ok: true, msg: null, ignoredType: t };
-  }
+  return { ok: true, v, t };
+}
+
+function mismatch(check: Check, v: unknown, path: string, ctx: Ctx): string | null {
   try {
-    check(v, t, ctx);
+    check(v, path, ctx);
+    return null;
   } catch (e) {
-    if (e instanceof Mismatch) return { ok: false, error: e.message };
+    if (e instanceof Mismatch) return e.message;
     throw e;
   }
-  return { ok: true, msg: v as unknown as ServerMsg };
 }
 
 // ── validation combinators ───────────────────────────────────────────────────
@@ -372,6 +396,42 @@ const promptC: Check = (v, p, c) => {
   if (!check) fail(`${p}.kind`, `unknown prompt kind '${kind as string}'`);
   else check(v, p, c);
 };
+
+// ── §9 player-initiated actions ──────────────────────────────────────────────
+
+const stopStepsC = arr(strEnum(...STOP_STEPS));
+
+const actionKindChecks: Record<string, Check> = {
+  concede: obj({ req: { kind: lit('concede') } }),
+  skip: obj({
+    req: {
+      kind: lit('skip'),
+      mode: strEnum('stack', 'endOfTurn', 'nextMain', 'myNextTurn', 'endStepBeforeMyTurn', 'cancel'),
+    },
+  }),
+  requestRollback: obj({ req: { kind: lit('requestRollback'), turns: num } }),
+  autoMana: obj({ req: { kind: lit('autoMana'), enabled: bool } }),
+  triggerOrder: obj({ req: { kind: lit('triggerOrder'), mode: strEnum('reset') } }),
+  undo: obj({ req: { kind: lit('undo') } }),
+  prefs: obj({
+    req: {
+      kind: lit('prefs'),
+      stops: obj({ req: { mine: stopStepsC, theirs: stopStepsC } }),
+      autoOrderTriggers: bool,
+    },
+  }),
+};
+
+const actionC: Check = (v, p, c) => {
+  if (!isPlainObject(v)) fail(p, `expected object, got ${typeName(v)}`);
+  const kind = v['kind'];
+  if (typeof kind !== 'string') fail(`${p}.kind`, 'missing action kind');
+  const check = actionKindChecks[kind as string];
+  if (!check) fail(`${p}.kind`, `unknown action kind '${kind as string}'`);
+  else check(v, p, c);
+};
+
+const gameActionC = obj({ req: { t: lit('game.action'), id: str, gameId: idc, action: actionC } });
 
 // ── §3/§4/§5/§10/§11/§12 top-level server messages ───────────────────────────
 

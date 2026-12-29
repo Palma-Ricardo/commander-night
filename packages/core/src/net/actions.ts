@@ -9,12 +9,16 @@ import {
   chatSend, defaultContext, gameAction, gameAnswer, gameResync,
   lobbyCreate, lobbyDeck, lobbyJoin, lobbyReady, lobbyStart,
 } from '../protocol/commands';
-import type { AnswerValue, GameActionValue, Id } from '../protocol/protocol';
+import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type Prompt, type StopStep } from '../protocol/protocol';
+import { isPlainPriority } from '../state/autopass';
+import { promptControls } from '../state/prompt-controls';
+import { floatAllSources, quickTapSources } from '../state/quicktap';
 import type { Stores } from '../stores';
+import { freshControls, isFullControl, type ControlsState } from '../stores/controls';
 import { freshGame } from '../stores/game';
 import { dismissNotice as dismissNoticeIn, pushNotice } from '../stores/notices';
-import { persistSettings } from '../stores/settings';
-import { emptyScratch } from '../stores/prompt';
+import { persistSettings, type SettingsState } from '../stores/settings';
+import { emptyScratch, isSkippedAsk, promptKey } from '../stores/prompt';
 import { noScenario } from '../stores/scenario';
 import { KEYS, type KV } from '../stores/storage';
 import type { CommandReply } from './pending';
@@ -107,11 +111,40 @@ export function createActions(
   }
 
   /** §9 game.action sender (no prompt required). State-reflected effects
-   *  (me.skip) render from the server echo, never from the call. */
+   *  (me.skip) render from the server echo, never from the call. A skip marks
+   *  the pending ask, before it goes out, as one XMage is about to drop. */
   async function sendGameAction(action: GameActionValue): Promise<void> {
     const gameId = stores.game.getState().state?.gameId;
     if (gameId === undefined) return;
+    const { pending } = stores.prompt.getState();
+    if (action.kind === 'skip' && action.mode !== 'cancel' && pending !== undefined) {
+      stores.prompt.setState({ skippedAsk: promptKey(pending) });
+    }
     unwrap(await manager.send(gameAction(ctx, { gameId, action })));
+  }
+
+  /** autoMana has no state echo (§9) — the game store holds the
+   *  ack-confirmed last value instead (server default ON). */
+  async function setAutoMana(enabled: boolean): Promise<void> {
+    await sendGameAction({ kind: 'autoMana', enabled });
+    stores.game.setState({ autoMana: enabled });
+  }
+
+  /** Change one setting and persist the lot. Auto Tap also reaches a live game. */
+  function setSetting<K extends keyof SettingsState>(key: K, value: SettingsState[K]): void {
+    stores.settings.setState({ [key]: value } as Pick<SettingsState, K>);
+    persistSettings(kv, stores.settings.getState());
+    if (key === 'autoTap') {
+      void setAutoMana(value as boolean).catch(e => console.warn('[autoMana]', e));
+    }
+  }
+
+  /** Queue mana taps against the pending priority ask, if there is one to answer. */
+  function queueTaps(sources: (p: Prompt) => Id[]): void {
+    const prompt = stores.prompt.getState();
+    const { pending, inflight } = prompt;
+    if (pending === undefined || !isPlainPriority(pending) || inflight || isSkippedAsk(prompt)) return;
+    stores.controls.setState({ tapQueue: sources(pending) });
   }
 
   /** chooseTargets scratch: toggle a candidate in/out, capped at `max`.
@@ -205,7 +238,8 @@ export function createActions(
   function resetGameStores(opts: { keepLobby: boolean }): void {
     stores.game.setState(freshGame());
     stores.log.setState({ entries: [], unreadChat: 0 });
-    stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined });
+    stores.controls.setState(freshControls());
+    stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined, skippedAsk: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
     if (!opts.keepLobby) stores.scenario.setState(noScenario());
     // walking away deliberately — a later hello must not resume this game
@@ -226,11 +260,60 @@ export function createActions(
       await sendGameAction({ kind: 'skip', mode });
     },
 
-    /** autoMana has no state echo (§9) — the game store holds the
-     *  ack-confirmed last value instead (server default ON). */
-    async setAutoMana(enabled: boolean): Promise<void> {
-      await sendGameAction({ kind: 'autoMana', enabled });
-      stores.game.setState({ autoMana: enabled });
+    setAutoMana,
+    setSetting,
+
+    /** Add or remove one priority stop, on own or opponents' turns. */
+    toggleStop(turn: 'mine' | 'theirs', step: StopStep): void {
+      const { stops } = stores.settings.getState();
+      const had = stops[turn].includes(step);
+      const next = STOP_STEPS.filter(s => s === step ? !had : stops[turn].includes(s));
+      setSetting('stops', { ...stops, [turn]: next });
+    },
+
+    /** Latch or hold Full Control. Turning it on drops whatever was passing or
+     *  tapping on the player's behalf, including a server-side skip. */
+    setFullControl(patch: Partial<Pick<ControlsState, 'fullControlLatched' | 'fullControlHeld'>>): void {
+      const before = stores.controls.getState();
+      const turnedOn = !isFullControl(before) && isFullControl({ ...before, ...patch });
+      stores.controls.setState({
+        ...patch,
+        ...(turnedOn ? { passUntil: undefined, tapQueue: [] } : {}),
+      });
+      if (turnedOn && stores.game.getState().state?.me.skip !== undefined) {
+        void sendGameAction({ kind: 'skip', mode: 'cancel' }).catch(e => console.warn('[skip]', e));
+      }
+    },
+
+    /** Pass the pending priority ask and keep passing until an opponent does
+     *  something the player can respond to (state/autopass.ts). While that is
+     *  running, stop it instead. */
+    passUntilResponse(): void {
+      if (stores.controls.getState().passUntil !== undefined) {
+        stores.controls.setState({ passUntil: undefined });
+        return;
+      }
+      const prompt = stores.prompt.getState();
+      const { pass } = promptControls(prompt);
+      const { state } = stores.game.getState();
+      if (prompt.pending === undefined || pass?.enabled !== true || state === undefined) return;
+      if (isFullControl(stores.controls.getState()) || isSkippedAsk(prompt)) return;
+      // Answer first: armed with the ask still open, the wiring would judge it
+      // too, and a stop here would disarm what the player just asked for.
+      void answerPrompt(prompt.pending.promptId, pass.answer);
+      stores.controls.setState({ passUntil: { stackIds: state.stack.map(item => item.id) } });
+    },
+
+    /** Tap every source that needs no choice, one per priority ask
+     *  (state/quicktap.ts sends them). */
+    floatAllMana(): void {
+      const { state } = stores.game.getState();
+      if (state !== undefined) queueTaps(p => floatAllSources(state, p));
+    },
+
+    /** Tap the sources the player picked, the same way. */
+    quickTap(picked: Id[]): void {
+      queueTaps(p => quickTapSources(p, picked));
     },
 
     /** Gated by GameState.rollbackTurnsAllowed (§6) — the UI hides this
@@ -386,9 +469,7 @@ export function createActions(
 
     /** Debug toggle (§6/§12); takes effect on the next connect's hello. */
     toggleKeyframesMode(): void {
-      const next = { keyframesMode: !stores.settings.getState().keyframesMode };
-      stores.settings.setState(next);
-      persistSettings(kv, next);
+      setSetting('keyframesMode', !stores.settings.getState().keyframesMode);
     },
   };
 }

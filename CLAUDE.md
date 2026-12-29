@@ -12,7 +12,9 @@ downstream, plus a TypeScript web client on top. A TS rules engine was evaluated
   prompt UX and Scryfall sections still explain `@night/core`
 - `docs/protocol/v1.md` — browser ⇄ bridge wire contract (**normative** for message shapes)
 - `docs/plans/2026-07-21-table-client-design.md` — **the table client** (Pixi), bridge M6 +
-  milestones T0–T6. This is the current work
+  milestones T0–T6; the base the expanded client builds on
+- `docs/plans/2026-12-28-expanded-client-design.md` — **the expanded client** (projects E1–E4:
+  controls, social, arrangement, 3D). This is the current work
 - `docs/plans/2026-07-15-xmage-bridge-spike.md` — XMage session API map, spike findings
 - `docs/plans/2026-12-12-scenario-harness.md` — the scenario harness (deterministic board states
   via XMage's test-mode cheat). To use it, follow the `scenario` skill

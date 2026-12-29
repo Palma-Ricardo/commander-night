@@ -346,6 +346,11 @@ export type AnswerValue = Answer['answer'];
 
 // ── §9 Player-initiated actions (no prompt required) ─────────────────────────
 
+export type StopStep = 'UPKEEP'|'DRAW'|'PRE_MAIN'|'BEGIN_COMBAT'|'END_COMBAT'|'POST_MAIN'|'END_TURN';
+export const STOP_STEPS: readonly StopStep[] =   // turn order
+  ['UPKEEP', 'DRAW', 'PRE_MAIN', 'BEGIN_COMBAT', 'END_COMBAT', 'POST_MAIN', 'END_TURN'];
+export interface Stops { mine: StopStep[]; theirs: StopStep[] }   // own / opponents' turns
+
 export interface GameAction {
   t:'game.action'; id: string; gameId: Id;
   action:
@@ -354,7 +359,9 @@ export interface GameAction {
                     |'endStepBeforeMyTurn'|'cancel' }     // maps to PASS_PRIORITY_*
     | { kind:'requestRollback'; turns: number }           // gated by GameState.rollbackTurnsAllowed (§6)
     | { kind:'autoMana'; enabled: boolean }               // MANA_AUTO_PAYMENT_ON/OFF
-    | { kind:'triggerOrder'; mode:'reset' };              // v1: reset only
+    | { kind:'triggerOrder'; mode:'reset' }               // v1: reset only
+    | { kind:'undo' }                                     // XMage UNDO
+    | { kind:'prefs'; stops: Stops; autoOrderTriggers: boolean };
 }
 
 export type GameActionValue = GameAction['action'];

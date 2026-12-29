@@ -366,12 +366,68 @@ describe('wireAutoManaSolver', () => {
     expect(sent).toEqual([{ kind: 'tap', promptId: 70, what: 'forest' }]);
   });
 
+  it('toggling on does not solve an ask a skip was sent against', () => {
+    stores.game.setState({ autoMana: false });
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    stores.prompt.setState({ skippedAsk: 'g1#70' });
+    stores.game.setState({ autoMana: true });
+    expect(sent).toEqual([]);
+    route(ask(71, '{G}', ['forest'], 3), ctx);
+    expect(sent).toEqual([{ kind: 'tap', promptId: 71, what: 'forest' }]);
+  });
+
   it('toggling off mid-payment clears the paying badge immediately', () => {
     route(keyframe(1, [forest]), ctx);
     route(ask(70, '{G}', ['forest'], 2), ctx);
     expect(stores.prompt.getState().autoPay).toBe('paying');
     stores.game.setState({ autoMana: false });
     expect(stores.prompt.getState().autoPay).toBeUndefined();
+  });
+
+  it('stands aside in Full Control', () => {
+    stores.controls.setState({ fullControlLatched: true });
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    expect(sent).toEqual([]);
+    expect(stores.prompt.getState().autoPay).toBeUndefined();
+  });
+
+  it('releasing Full Control mid-ask solves the current ask', () => {
+    stores.controls.setState({ fullControlHeld: true });
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    expect(sent).toEqual([]);
+    stores.controls.setState({ fullControlHeld: false });
+    expect(sent).toEqual([{ kind: 'tap', promptId: 70, what: 'forest' }]);
+  });
+
+  it('entering Full Control mid-payment clears the paying badge immediately', () => {
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    stores.controls.setState({ fullControlHeld: true });
+    expect(stores.prompt.getState().autoPay).toBeUndefined();
+  });
+
+  it('a Full Control tap while our answer is inflight does not click again', () => {
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    stores.prompt.setState({ inflight: true });
+    stores.controls.setState({ fullControlHeld: true });
+    stores.controls.setState({ fullControlHeld: false });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('toggling off and on while a click is inflight revives a stood-down chain at the next ask', () => {
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{U}{G}', ['forest'], 2), ctx);           // cannot cover {U}: stands down
+    expect(stores.prompt.getState().autoPay).toBe('stood-down');
+    stores.prompt.setState({ inflight: true });             // the player pays some of it
+    stores.game.setState({ autoMana: false });
+    stores.game.setState({ autoMana: true });
+    expect(sent).toEqual([]);
+    route(ask(71, '{G}', ['forest'], 3), ctx);
+    expect(sent).toEqual([{ kind: 'tap', promptId: 71, what: 'forest' }]);
   });
 
   it('a non-payMana prompt ends the chain; the next payMana chain starts fresh', () => {

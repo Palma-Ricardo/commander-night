@@ -82,11 +82,19 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
   'game.action.rollback.json': c => cmd.gameAction(c, { gameId: 'g1', action: { kind: 'requestRollback', turns: 1 } }),
   'game.action.autoMana.json': c => cmd.gameAction(c, { gameId: 'g1', action: { kind: 'autoMana', enabled: false } }),
   'game.action.triggerOrder.json': c => cmd.gameAction(c, { gameId: 'g1', action: { kind: 'triggerOrder', mode: 'reset' } }),
+  'game.action.undo.json': c => cmd.gameAction(c, { gameId: 'g1', action: { kind: 'undo' } }),
+  'game.action.prefs.json': c => cmd.gameAction(c, {
+    gameId: 'g1',
+    action: {
+      kind: 'prefs', stops: { mine: ['UPKEEP', 'PRE_MAIN', 'POST_MAIN'], theirs: ['END_TURN'] },
+      autoOrderTriggers: false,
+    },
+  }),
 };
 
 describe('conformance corpus', () => {
-  it('holds the complete 56-sample set', () => {
-    expect(files.length).toBe(56);
+  it('holds the complete 58-sample set', () => {
+    expect(files.length).toBe(58);
   });
 
   it('covers every sample in exactly one direction', () => {

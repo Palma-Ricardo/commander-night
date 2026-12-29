@@ -143,6 +143,8 @@ export interface NightHarness extends NightHarnessView {
   cards(): NightCard[];
   /** The seats in seat order, with their public numbers (scenario specs). */
   seats(): NightSeat[];
+  /** Change a player setting (e2e specs turn `autoPass` off). */
+  setSetting: Actions['setSetting'];
   /** Submit an arbitrary answer to the current prompt (multi-target submit,
    *  option key, number, pile, distribution, cancel…).
    *
@@ -202,6 +204,7 @@ export function createCoreHarness(
 
   return {
     snapshot,
+    setSetting: actions.setSetting,
 
     prompt(): NightPromptView | null {
       const p = stores.prompt.getState();

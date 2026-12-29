@@ -7,6 +7,7 @@ import type { CommandReply } from '../src/net/pending';
 import type { SocketManager } from '../src/net/socket';
 import type { ClientMsg } from '../src/protocol/protocol';
 import { createStores, type Stores } from '../src/stores';
+import { DEFAULT_SETTINGS } from '../src/stores/settings';
 import { KEYS, memoryKV, type KV } from '../src/stores/storage';
 
 let kv: KV;
@@ -102,8 +103,11 @@ describe('leaveGame (play again, protocol §5)', () => {
     stores.session.setState({ resume: { gameId: 'g1', lastSeq: 42 } });
     kv.set(KEYS.resume, JSON.stringify({ gameId: 'g1', lastSeq: 42 }));
 
+    stores.prompt.setState({ skippedAsk: 'g1#7' });
+
     actions.leaveGame();
 
+    expect(stores.prompt.getState().skippedAsk).toBeUndefined();
     expect(stores.game.getState()).toMatchObject({ state: undefined, over: undefined, lastAppliedSeq: -1 });
     expect(stores.log.getState().entries).toEqual([]);
     expect(stores.prompt.getState().pending).toBeUndefined();
@@ -331,7 +335,7 @@ describe('persistence', () => {
     expect(stores.settings.getState().keyframesMode).toBe(false);
     actions.toggleKeyframesMode();
     expect(stores.settings.getState().keyframesMode).toBe(true);
-    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 3, keyframesMode: true });
+    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 4, ...DEFAULT_SETTINGS, keyframesMode: true });
   });
 });
 

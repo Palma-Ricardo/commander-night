@@ -29,8 +29,10 @@
 // It never sends Cancel, and it never answers the "mana will be lost" confirm
 // — that renders on the corner cluster and is the player's call.
 
-import type { Card, GameState, Id, Prompt } from '../protocol/protocol';
+import type { Card, GameState, Id, Player, Prompt } from '../protocol/protocol';
 import type { Stores } from '../stores';
+import { isFullControl } from '../stores/controls';
+import { isSkippedAsk } from '../stores/prompt';
 import { findObject, me } from './selectors';
 import { parseManaCost } from './mana';
 
@@ -114,6 +116,13 @@ export function sourceProduction(card: Card, commanderColors: PoolColor[] = []):
     return true;
   });
   return unique.length > 0 ? unique : undefined;
+}
+
+/** The colors `sourceProduction` reads "your commander's color identity" as. */
+export function commanderColorsOf(player: Player | undefined): PoolColor[] {
+  return (player?.commandZone ?? [])
+    .filter(c => c.kind === 'commander')
+    .flatMap(c => c.colors) as PoolColor[];
 }
 
 /** One "{T}: Add …" line's production, or undefined when it isn't a plain,
@@ -336,9 +345,7 @@ export function autoManaAction(
   const my = me(state);
   if (pips === undefined || my === undefined) return { act: 'stand-down' };
 
-  const commanderColors = my.commandZone
-    .filter(c => c.kind === 'commander')
-    .flatMap(c => c.colors) as PoolColor[];
+  const commanderColors = commanderColorsOf(my);
   const sources: SourceInfo[] = [];
   for (const id of p.sources ?? []) {
     if (cantPay.includes(id)) continue;
@@ -427,6 +434,7 @@ export interface AutoManaActions {
  *
  *  Real progress (the cost shrank) forgets the strike count. Toggling auto-mana
  *  on mid-ask re-solves the current ask with a fresh chain — the player asked.
+ *  Full Control counts as the toggle being off.
  *  Returns the unsubscribe. */
 export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): () => void {
   let lastPromptId: number | undefined = stores.prompt.getState().pending?.promptId;
@@ -444,16 +452,20 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
   }
   let chain: Chain | undefined;
 
+  /** The auto-mana toggle, which Full Control overrides. */
+  const enabled = (): boolean =>
+    stores.game.getState().autoMana && !isFullControl(stores.controls.getState());
+
   const solve = (): void => {
     const s = stores.prompt.getState();
     const p = s.pending;
     // Between re-asks the bridge emits promptDone(answered) then the next ask,
     // so pending clears for one tick. Keep the chain across that bare gap; only
     // a real non-payMana prompt ends it.
-    if (p === undefined) return;
+    if (p === undefined || isSkippedAsk(s)) return;
     if (p.kind === 'chooseAbility' && answerPicker(p)) return;
     if (p.kind !== 'payMana') { chain = undefined; return; }
-    if (!stores.game.getState().autoMana) return;   // manual flow; chain survives a quick off/on
+    if (!enabled()) return;   // manual flow; chain survives a quick off/on
     const state = stores.game.getState().state;
     if (state === undefined) return;
 
@@ -498,11 +510,8 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
     if (chain === undefined || chain.stood || chain.picked) return false;
     if (!chain.acted || chain.lastSource === undefined || chain.lastRemaining === undefined) return false;
     const g = stores.game.getState();
-    if (!g.autoMana || g.state === undefined) return false;
-    const commanderColors = (me(g.state)?.commandZone ?? [])
-      .filter(c => c.kind === 'commander')
-      .flatMap(c => c.colors) as PoolColor[];
-    const pick = pickManaAbility(p.options, chain.lastRemaining, commanderColors);
+    if (!enabled() || g.state === undefined) return false;
+    const pick = pickManaAbility(p.options, chain.lastRemaining, commanderColorsOf(me(g.state)));
     if (pick === undefined) return false;
     chain.picked = true;
     stores.prompt.setState({ autoPay: 'paying' });
@@ -517,15 +526,24 @@ export function wireAutoManaSolver(stores: Stores, actions: AutoManaActions): ()
     solve();
   });
 
-  let lastAuto = stores.game.getState().autoMana;
-  const unsubGame = stores.game.subscribe(g => {
-    if (g.autoMana === lastAuto) return;
-    lastAuto = g.autoMana;
-    if (g.autoMana) { chain = undefined; solve(); }              // fresh chance — the player asked
-    else if (stores.prompt.getState().autoPay !== undefined) {
-      stores.prompt.setState({ autoPay: undefined });            // §6: re-renders manual immediately
+  let lastEnabled = enabled();
+  const onToggle = (): void => {
+    const now = enabled();
+    if (now === lastEnabled) return;
+    lastEnabled = now;
+    if (!now) {
+      if (stores.prompt.getState().autoPay !== undefined) {
+        stores.prompt.setState({ autoPay: undefined });          // §6: re-renders manual immediately
+      }
+    } else if (stores.prompt.getState().inflight) {              // an answered ask gets no second one
+      if (chain?.stood === true) chain = undefined;              // ...but the next one gets a fresh chance
+    } else {
+      chain = undefined;                                         // fresh chance — the player asked
+      solve();
     }
-  });
+  };
+  const unsubGame = stores.game.subscribe(onToggle);
+  const unsubControls = stores.controls.subscribe(onToggle);
 
-  return () => { unsubPrompt(); unsubGame(); };
+  return () => { unsubPrompt(); unsubGame(); unsubControls(); };
 }
