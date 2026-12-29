@@ -1,0 +1,342 @@
+// A CardPose on the 3D table: the face lies on the felt, turned to its controller, with
+// its halo and glow under it and a flash over it. The badges stand up to the camera and
+// keep the pose's own turn, never the facing, so they read from my seat on any card.
+// All of it is blended, and drawn in the painter's order (`renderOrder`).
+
+import { FlatMaterial, Mesh3D, type Container3D, type PlaneGeometry } from '@pixi/3d';
+import { Container, Graphics, Rectangle, Sprite, Text, Texture, type Renderer } from 'pixi.js';
+import type { Point, Rect, Size } from '../../layout/types';
+import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
+import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
+import { FREE_TREE } from '../free';
+import { FLAT, labelRect, rasterLabel, standTile, type UprightView } from './surfaces';
+
+/** Where a card's face lies: its center, its turn about the table's up axis (clockwise
+ *  as seen from above, like a pose's rotation) and its extent. */
+export function cardTransform3d(
+  pose: CardPose,
+): { x: number; y: number; z: number; yaw: number; sx: number; sz: number } {
+  return {
+    x: pose.x,
+    y: 0,
+    // `lift` is a slide on the table, not a height (see tableToWorld3d).
+    z: pose.y - pose.lift,
+    yaw: pose.rotation + pose.facing,
+    sx: pose.texture.width * pose.scale * pose.stretch.x,
+    sz: pose.texture.height * pose.scale * pose.stretch.y,
+  };
+}
+
+/** A corner of the card's footprint in table coordinates, −1 or 1 on each axis (0 for the
+ *  middle), as I see it: a half turn does not change it. */
+function footprintPoint(pose: CardPose, size: Size, corner: Point): Point {
+  const x = corner.x * size.w * pose.scale * pose.stretch.x / 2;
+  const y = corner.y * size.h * pose.scale * pose.stretch.y / 2;
+  const off = turned({ x, y }, pose.rotation);
+  return { x: pose.x + off.x, y: pose.y - pose.lift + off.y };
+}
+
+/** Where the P/T hangs: the viewer's bottom right of the footprint, whichever way the
+ *  card faces. `size` is its texture's. */
+export function chromeAnchor(pose: CardPose, size: Size): Point {
+  return footprintPoint(pose, size, { x: 1, y: 1 });
+}
+
+function turned({ x, y }: Point, angle: number): Point {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  return { x: x * cos - y * sin, y: x * sin + y * cos };
+}
+
+// ── pictures shared between cards ────────────────────────────────────────────
+
+/** A display object as a picture. `rect` is where it lies in the object's own units. */
+export interface Baked { texture: Texture; rect: Rect }
+/** `resolution` is in device px per unit. The caller owns the texture. */
+export type Bake = (target: Container, resolution: number) => Baked;
+
+/** Renders at one texture px per device px, on whole pixels, with a clear one all round so
+ *  that the edges stay soft. The caller destroys `target`, whose texts are replaced. */
+export function bakePicture(renderer: Renderer, target: Container, resolution: number): Baked {
+  const holder = new Container({ scale: resolution, children: [target] });
+  const outer = new Container({ children: [holder] });
+  const labels = textsIn(target).map(text => asPicture(text, resolution, outer));
+  const b = outer.getLocalBounds();
+  const x = Math.floor(b.x) - 1, y = Math.floor(b.y) - 1;
+  const w = Math.ceil(b.x + b.width) + 1 - x, h = Math.ceil(b.y + b.height) + 1 - y;
+  const texture = renderer.generateTexture({ target: outer, frame: new Rectangle(x, y, w, h), resolution: 1 });
+  holder.removeChild(target);
+  outer.destroy({ children: true });
+  for (const label of labels) label.destroy(true);
+  return { texture, rect: { x: x / resolution, y: y / resolution, w: w / resolution, h: h / resolution } };
+}
+
+function textsIn(node: Container): Text[] {
+  return node instanceof Text ? [node] : node.children.flatMap(textsIn);
+}
+
+/** Put a sprite with the text's image, as the furniture's labels are rastered, in its
+ *  place, on whole px of `picture`. Returns the image. */
+function asPicture(text: Text, resolution: number, picture: Container): Texture {
+  const texture = rasterLabel(text, resolution);
+  const parent = text.parent!;
+  const rect = labelRect(text.position, text.anchor,
+    { w: texture.width / resolution, h: texture.height / resolution }, text.style.padding);
+  const at = picture.toLocal(rect, parent);
+  const sprite = new Sprite({ texture, scale: 1 / resolution });
+  sprite.position.copyFrom(parent.toLocal({ x: Math.round(at.x), y: Math.round(at.y) }, picture));
+  // Not `replaceChild`, which would give it the text's own transform.
+  parent.addChildAt(sprite, parent.getChildIndex(text));
+  text.destroy();
+  return texture;
+}
+
+interface Shared extends Baked { name: string; resolution: number; users: number }
+
+/** Every "1/1" on the table is one picture, freed with the last card that shows it. */
+export class SharedBakes {
+  private readonly made = new Map<string, Shared>();
+  constructor(private readonly bake: Bake) {}
+
+  take(name: string, resolution: number, make: () => Container): Shared {
+    let shared = this.made.get(keyOf(name, resolution));
+    if (shared === undefined) {
+      const target = make();
+      shared = { ...this.bake(target, resolution), name, resolution, users: 0 };
+      target.destroy(FREE_TREE);
+      this.made.set(keyOf(name, resolution), shared);
+    }
+    shared.users += 1;
+    return shared;
+  }
+
+  release(shared: Shared): void {
+    shared.users -= 1;
+    if (shared.users > 0) return;
+    this.made.delete(keyOf(shared.name, shared.resolution));
+    shared.texture.destroy(true);
+  }
+}
+
+const keyOf = (name: string, resolution: number): string => `${name}@${resolution}`;
+
+/** The raster resolution for a picture drawn at `scale` device px per unit: at least that,
+ *  and in steps, so cards at slightly different depths can share one. */
+export function rasterStep(scale: number): number {
+  return 2 ** (Math.ceil(Math.log2(scale) * 4 - 1e-6) / 4);
+}
+
+// ── one card ─────────────────────────────────────────────────────────────────
+
+/** Places in the painter's order that each card takes up. */
+export const CARD_STRIDE = 8;
+const PLACE = { glow: 0, halo: 1, face: 2, flash: 3, badges: 4 } as const;
+
+/** A tile with a material of its own, and the shared picture on it if it has one. */
+class Piece {
+  readonly material: FlatMaterial;
+  readonly tile: Mesh3D;
+  private shared?: Shared;
+
+  constructor(parent: Container3D, geometry: PlaneGeometry, private readonly place: number, texture: Texture = Texture.WHITE) {
+    this.material = new FlatMaterial({ baseColorTexture: texture, alphaMode: 'blend' });
+    this.tile = new Mesh3D({ geometry, material: this.material, rotation: FLAT, parent });
+  }
+
+  order(base: number): void { this.tile.renderOrder = base + this.place; }
+
+  paint(color: number, alpha: number): void {
+    this.material.baseColor = color;
+    this.material.alpha = alpha;
+  }
+
+  /** `name` tells the pictures apart. A picture already shown is only made again, for a
+   *  new `resolution`, when `sharpen` says so. */
+  show(
+    bakes: SharedBakes, name: string, resolution: number, sharpen: boolean, make: () => Container,
+  ): Rect {
+    const old = this.shared;
+    if (old?.name === name && (!sharpen || old.resolution === resolution)) return old.rect;
+    this.shared = bakes.take(name, resolution, make);
+    this.material.textures.baseColor = this.shared.texture;
+    if (old !== undefined) bakes.release(old);
+    return this.shared.rect;
+  }
+
+  destroy(bakes: SharedBakes): void {
+    this.tile.destroy();
+    this.material.destroy();
+    if (this.shared !== undefined) bakes.release(this.shared);
+  }
+}
+
+export class CardView3D {
+  private readonly face: Piece;
+  // Made when first needed, then hidden while not.
+  private glow?: Piece;
+  private halo?: Piece;
+  private flash?: Piece;
+  private chrome?: CardChrome;
+  private badges: { badge: Badge; piece: Piece }[] = [];
+  private base = 0;
+  private pose: CardPose;
+
+  constructor(
+    private readonly parent: Container3D,
+    private readonly geometry: PlaneGeometry,
+    private readonly bakes: SharedBakes,
+    pose: CardPose,
+  ) {
+    this.pose = pose;
+    this.face = new Piece(parent, geometry, PLACE.face, pose.texture);
+  }
+
+  /** What the face shows. The cache may not destroy it before the next `apply`. */
+  get texture(): Texture { return this.pose.texture; }
+
+  /** Take `CARD_STRIDE` places in the painter's order from `base` up. */
+  order(base: number): void {
+    this.base = base;
+    for (const piece of this.pieces()) piece.order(base);
+  }
+
+  /** Raster what was last drawn again for the size it is on the screen now. Worth it once
+   *  the card and the camera are at rest; until then the old pictures are stretched. */
+  sharpen(world: UprightView): void { this.apply(this.pose, world, true); }
+
+  apply(pose: CardPose, world: UprightView, sharpen = false): void {
+    this.pose = pose;
+    const { texture, alpha, fade, flash } = pose;
+    const { material } = this.face;
+    if (material.textures.baseColor !== texture) material.textures.baseColor = texture;
+    this.face.paint(pose.tint, alpha * fade);
+    const at = cardTransform3d(pose);
+    lay(this.face.tile, at, at.sx, at.sz);
+
+    // screen px per texture px, as the 2D view has it
+    const scale = pose.scale * world.scaleAt({ x: at.x, y: at.z });
+    const step = rasterStep(scale * world.resolution);
+    const around = (piece: Piece, name: string, make: () => Container): void => {
+      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`, step, sharpen, make);
+      lay(piece.tile, at, w * pose.scale * pose.stretch.x, h * pose.scale * pose.stretch.y);
+    };
+
+    // The thinnest a line may get is in screen px, so it depends on the raster.
+    const px = world.resolution / step;
+    if (pose.glow !== undefined) {
+      this.glow ??= this.piece(PLACE.glow);
+      around(this.glow, 'glow', () => glowShape(texture, px));
+      this.glow.paint(pose.glow.color, pose.glow.amount * alpha);
+    }
+    show(this.glow, pose.glow !== undefined);
+
+    const { highlight } = pose;
+    if (highlight !== undefined) {
+      const { width, pulse, fill } = highlight;
+      this.halo ??= this.piece(PLACE.halo);
+      around(this.halo, `halo:${width}:${pulse}:${fill}`, () => haloShape(highlight, texture, px));
+      this.halo.paint(highlight.color, alpha);
+    }
+    show(this.halo, highlight !== undefined);
+
+    if (flash > 0) {
+      this.flash ??= this.piece(PLACE.flash);
+      lay(this.flash.tile, at, at.sx, at.sz);
+      this.flash.paint(0xffffff, 0.7 * flash * alpha);
+    }
+    show(this.flash, flash > 0);
+
+    this.applyBadges(pose, world, scale, sharpen);
+  }
+
+  private applyBadges(pose: CardPose, world: UprightView, scale: number, sharpen: boolean): void {
+    // At rest a badge is drawn pixel for pixel, as its text is a few px tall. Cards in one
+    // row are at one scale, so they still share.
+    const exact = scale * world.resolution;
+    const resolution = sharpen ? Math.round(exact * 1000) / 1000 : rasterStep(exact);
+    const snap = (v: number): number =>
+      (sharpen && pose.rotation === 0 ? Math.round(v * world.resolution) / world.resolution : v);
+    const size = { w: pose.texture.width, h: pose.texture.height };
+    if (pose.chrome !== this.chrome) {
+      this.chrome = pose.chrome;
+      const old = this.badges;
+      this.badges = badges(pose.chrome, size.w, size.h)
+        .map((badge, i) => ({ badge, piece: old[i]?.piece ?? this.piece(PLACE.badges + i) }));
+      for (const { piece } of old.slice(this.badges.length)) piece.destroy(this.bakes);
+    }
+    for (const { badge, piece } of this.badges) {
+      const { corner } = badge;
+      const rect = piece.show(this.bakes, badge.key, resolution, sharpen, badge.make);
+      piece.paint(0xffffff, pose.alpha * pose.fade);
+      // From its corner of the card on the table, in screen px and in the pose's turn.
+      const pin = world.toScreen(corner.x === 1 && corner.y === 1
+        ? chromeAnchor(pose, size) : footprintPoint(pose, size, corner));
+      const off = turned({
+        x: (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale,
+        y: (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale,
+      }, pose.rotation);
+      const w = rect.w * scale, h = rect.h * scale;
+      const center = {
+        x: snap(pin.x + off.x - w / 2) + w / 2,
+        y: snap(pin.y + off.y - h / 2) + h / 2,
+      };
+      standTile(piece.tile, center, { w, h }, world, pose.rotation);
+    }
+  }
+
+  private piece(place: number): Piece {
+    const piece = new Piece(this.parent, this.geometry, place);
+    piece.order(this.base);
+    return piece;
+  }
+
+  private *pieces(): Iterable<Piece> {
+    yield this.face;
+    for (const piece of [this.glow, this.halo, this.flash]) if (piece !== undefined) yield piece;
+    for (const { piece } of this.badges) yield piece;
+  }
+
+  destroy(): void {
+    for (const piece of this.pieces()) piece.destroy(this.bakes);
+  }
+}
+
+/** Lay a tile on the felt at a card's center, in its turn. */
+function lay(tile: Mesh3D, { x, y, z, yaw }: ReturnType<typeof cardTransform3d>, w: number, d: number): void {
+  tile.position.set(x, y, z);
+  tile.rotation.set(FLAT.x, 0, -yaw);   // about its own up, which turns the other way
+  tile.scale.set(w, d, 1);
+}
+
+function show(piece: Piece | undefined, visible: boolean): void {
+  if (piece !== undefined) piece.tile.visible = visible;
+}
+
+// ── the halo and the glow, white, to be tinted ───────────────────────────────
+// As CardView2D draws them, around a face of `size` centered on 0,0. `px` is a screen
+// px in the shape's own units.
+
+function rim(size: Size, pad: number): [number, number, number, number] {
+  const w = size.w * (1 + 2 * pad), h = size.h * (1 + 2 * pad);
+  return [-w / 2, -h / 2, w, h];
+}
+
+function haloShape({ width, pulse, fill }: HighlightSpec, { width: w, height: h }: Texture, px: number): Container {
+  const g = new Graphics();
+  const size = { w, h };
+  if (fill > 0) g.rect(...rim(size, RING_BANDS[1]!.pad * width)).fill({ color: 0xffffff, alpha: fill });
+  for (const b of RING_BANDS) {
+    g.rect(...rim(size, b.pad * width))
+      .stroke({ width: Math.max(px, w * b.width * width), color: 0xffffff, alpha: Math.min(1, b.alpha * pulse) });
+  }
+  return g;
+}
+
+function glowShape({ width: w, height: h }: Texture, px: number): Container {
+  const g = new Graphics();
+  const { outer, inner } = CAST_GLOW;
+  const size = { w, h };
+  g.rect(...rim(size, outer.pad)).stroke({ width: Math.max(outer.min * px, outer.width), color: 0xffffff, alpha: outer.alpha });
+  g.rect(...rim(size, inner.pad)).fill({ color: 0xffffff, alpha: inner.fill });
+  g.rect(...rim(size, inner.pad)).stroke({ width: Math.max(inner.min * px, inner.width), color: 0xffffff, alpha: inner.alpha });
+  return g;
+}

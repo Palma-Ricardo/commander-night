@@ -19,6 +19,7 @@ import type {
   Card, CombatGroup, CommandObject, GameState, Id, Permanent, Player, Spot,
 } from '@night/core';
 import { clampToQuadrant, defaultSlot, LANDS, SPELLS, spotToWorld } from './board-rect';
+import { cardFacing } from './facing';
 import type { ActorPlacement, PlacedActor, Point, Rect, Transform } from './types';
 
 // ── the fixed world ──────────────────────────────────────────────────────────
@@ -352,6 +353,8 @@ interface AttachIndex {
   byHost: ReadonlyMap<Id, Permanent[]>;
   nested: ReadonlySet<Id>;
   onPlayer: ReadonlyMap<Id, Permanent[]>;
+  /** Which way a permanent is drawn facing; always 0 for the 2D table. */
+  facingOf(id: Id): number;
 }
 
 /** Whether `p`'s host chain ends somewhere — corrupt state could hand us a cycle
@@ -370,7 +373,7 @@ function chainTerminates(p: Permanent, perms: ReadonlyMap<Id, Permanent>): boole
   }
 }
 
-function attachIndex(state: GameState): AttachIndex {
+function attachIndex(state: GameState, facingOf: (id: Id) => number): AttachIndex {
   const perms = new Map<Id, Permanent>();
   for (const pl of state.players) for (const p of pl.battlefield) perms.set(p.id, p);
   const playerIds = new Set(state.players.map(p => p.id));
@@ -397,7 +400,7 @@ function attachIndex(state: GameState): AttachIndex {
       nested.add(p.id);
     }
   }
-  return { byHost, nested, onPlayer };
+  return { byHost, nested, onPlayer, facingOf };
 }
 
 /** Emit everything attached to `host` (recursively — an aura can enchant an aura),
@@ -405,14 +408,15 @@ function attachIndex(state: GameState): AttachIndex {
  *  peek further past the host's top edge, in the host's own rotated frame, so a
  *  tapped or lane-tilted host carries its kit along at the same angle. Emitted
  *  deepest-first and always *before* the host, so the host renders over them and
- *  every attachment shows exactly its name bar. */
+ *  every attachment shows exactly its name bar. `facing` is the turn the cluster is
+ *  drawn with on top of `t`: its top edge is where that puts it. */
 function placeAttachments(
-  seat: SeatLayout, host: Permanent, t: Transform, att: AttachIndex, out: PlacedActor[],
+  seat: SeatLayout, host: Permanent, t: Transform, facing: number, att: AttachIndex, out: PlacedActor[],
 ): void {
   const kids = att.byHost.get(host.id);
   if (kids === undefined) return;
-  const cos = Math.cos(t.rotation);
-  const sin = Math.sin(t.rotation);
+  const cos = Math.cos(t.rotation + facing);
+  const sin = Math.sin(t.rotation + facing);
   // The peek is "just past the host's name bar", so it is a fraction of the host,
   // not a fixed distance: on a small land row (#12) a constant step would shove an
   // aura a whole card clear of what it enchants.
@@ -427,7 +431,7 @@ function placeAttachments(
       rotation: t.rotation,      // the cluster turns as one — the host's tap owns the angle
       scale: t.scale,
     };
-    placeAttachments(seat, kid, kt, att, out);
+    placeAttachments(seat, kid, kt, facing, att, out);
     place(out, kid.id, kid, kid.id, {
       ...kt,
       zone: 'battlefield',
@@ -447,7 +451,7 @@ function placeAttachments(
 function placePermanent(
   seat: SeatLayout, perm: Permanent, t: Transform, att: AttachIndex, out: PlacedActor[],
 ): void {
-  placeAttachments(seat, perm, t, att, out);
+  placeAttachments(seat, perm, t, att.facingOf(perm.id), att, out);
   place(out, perm.id, perm, perm.id, {
     ...t,
     zone: 'battlefield',
@@ -746,15 +750,19 @@ function layoutOpponentHand(seat: SeatLayout, out: PlacedActor[]): void {
  *  `spots` is where the battlefield cards lie (protocol §10.2).
  *  The stack is *not* here: it moved to the screen-space layer (`layoutScreen`, a
  *  right-edge pile) so it never hides behind the felt's perspective and shares a
- *  layer with the hand for the cast animation (T4). */
-export function layoutWorld(state: GameState, spots: Readonly<Record<Id, Spot>>): PlacedActor[] {
+ *  layer with the hand for the cast animation (T4).
+ *  `faced`: the cards will be drawn facing their controllers (layout/facing.ts), as the
+ *  3D table does. Placements carry no facing; it only moves the attachments. */
+export function layoutWorld(
+  state: GameState, spots: Readonly<Record<Id, Spot>>, faced = false,
+): PlacedActor[] {
   const out: PlacedActor[] = [];
   const me = state.me.playerId;
   const seats = seatLayouts(state);
 
   // Combat is computed first (the board must withhold the fighters) but appended
   // last, so combatants render above the rows they stepped out of.
-  const att = attachIndex(state);
+  const att = attachIndex(state, id => (faced ? cardFacing(state, seats, id) : 0));
   const combatants: PlacedActor[] = [];
   const inCombat = layoutCombat(state, seats, att, combatants);
 

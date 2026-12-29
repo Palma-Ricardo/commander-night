@@ -6,7 +6,6 @@ import { Container, Graphics, PerspectiveMesh, Texture, type TextureSource } fro
 import {
   depthScaleAt, samePreset, screenToWorld, worldToScreen, type CameraPreset,
 } from '../../camera/camera';
-import { WORLD } from '../../layout/world';
 import type { Point, Size } from '../../layout/types';
 import type { FurnitureModel, FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels } from '../../scene/FurnitureLabels';
@@ -14,7 +13,8 @@ import type { CardPose } from '../card-pose';
 import { CardView2D } from '../CardView2D';
 import { Effects } from '../Effects';
 import { FREE_TREE } from '../free';
-import { pickCard, pointInQuad, type Quad } from './geometry';
+import { CardOrder, feltQuad } from './card-order';
+import type { Quad } from './geometry';
 import type { WorldHit, WorldRenderer } from './WorldRenderer';
 
 export class World2D implements WorldRenderer {
@@ -33,9 +33,7 @@ export class World2D implements WorldRenderer {
   private shapeSpecs: readonly FurnitureShape[] = [];
   private readonly worldActors = new Container();
   private readonly cards = new Map<string, CardView2D>();
-  private readonly quads = new Map<string, Quad>();
-  /** Bottom to top: every card in `cards`, and any the scene has ordered but not put. */
-  private order: readonly string[] = [];
+  private readonly order = new CardOrder();
   // The placards are furniture too, but in a layer of their own above the cards:
   // a diagonal attacker stands on the table center, and no card may hide a life total.
   private readonly placardLayer = new Container();
@@ -59,23 +57,16 @@ export class World2D implements WorldRenderer {
   // ── cards ────────────────────────────────────────────────────────────────────
 
   putCard(key: string, pose: CardPose): void {
-    let card = this.cards.get(key);
-    if (card === undefined) {
-      card = new CardView2D(pose.texture);
-      this.cards.set(key, card);
-      this.insert(key, card);
-    }
+    const had = this.cards.get(key);
+    const card = had ?? new CardView2D(pose.texture);
     card.apply(pose, this);
-    this.quads.set(key, card.corners);
-  }
-
-  /** A new card goes under the next one above it in the order, or on top of them all. */
-  private insert(key: string, { view }: CardView2D): void {
-    const at = this.order.indexOf(key);
-    if (at === -1) this.order = [...this.order, key];
-    const next = at === -1 ? undefined : this.order.slice(at + 1).find(k => this.cards.has(k));
-    if (next === undefined) this.worldActors.addChild(view);
-    else this.worldActors.addChildAt(view, this.worldActors.getChildIndex(this.cards.get(next)!.view));
+    this.order.put(key, card.corners);
+    if (had !== undefined) return;
+    // A new card goes under the next one above it in the order, or on top of them all.
+    const above = this.order.above(key);
+    if (above === undefined) this.worldActors.addChild(card.view);
+    else this.worldActors.addChildAt(card.view, this.worldActors.getChildIndex(this.cards.get(above)!.view));
+    this.cards.set(key, card);
   }
 
   removeCard(key: string): void {
@@ -83,26 +74,19 @@ export class World2D implements WorldRenderer {
     if (card === undefined) return;
     card.destroy();
     this.cards.delete(key);
-    this.quads.delete(key);
-    this.order = this.order.filter(k => k !== key);
+    this.order.remove(key);
   }
 
   setCardOrder(keys: readonly string[]): void {
-    const named = new Set(keys);
-    this.order = [...this.order.filter(k => !named.has(k) && this.cards.has(k)), ...keys];
+    this.order.set(keys);
     for (const key of keys) {
       const card = this.cards.get(key);
       if (card !== undefined) this.worldActors.addChild(card.view);   // re-appending moves it to the top
     }
   }
 
-  cardQuad(key: string): Quad | undefined { return this.quads.get(key); }
-
-  pick(screen: Point): WorldHit | undefined {
-    const key = pickCard(screen, this.order, this.quads);
-    if (key !== undefined) return { kind: 'card', key };
-    return pointInQuad(screen, this.feltQuad()) ? { kind: 'felt', at: this.toWorld(screen) } : undefined;
-  }
+  cardQuad(key: string): Quad | undefined { return this.order.quad(key); }
+  pick(screen: Point): WorldHit | undefined { return this.order.pick(screen, this); }
 
   // ── the camera ───────────────────────────────────────────────────────────────
 
@@ -143,18 +127,9 @@ export class World2D implements WorldRenderer {
     this.effects.render(this);
   }
 
-  /** The table's four corners, projected: the trapezoid that makes it read as leaning
-   *  back (T4). */
-  private feltQuad(): Quad {
-    return [
-      this.toScreen({ x: 0, y: 0 }), this.toScreen({ x: WORLD.w, y: 0 }),
-      this.toScreen({ x: WORLD.w, y: WORLD.h }), this.toScreen({ x: 0, y: WORLD.h }),
-    ];
-  }
-
-  /** Map the felt texture onto it. */
+  /** Map the felt texture onto the table's four corners. */
   private placeFelt(): void {
-    const [tl, tr, br, bl] = this.feltQuad();
+    const [tl, tr, br, bl] = feltQuad(this);
     this.feltMesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
   }
 

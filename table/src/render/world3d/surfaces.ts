@@ -1,6 +1,7 @@
-// What lies flat on the 3D table: the felt, the furniture's shapes and its text. All of
-// it is in the felt's own plane, so the painter's order (`ORDER`, through `renderOrder`)
-// decides what covers what, not depth: blended surfaces write none.
+// The tiles the 3D table is made of. The felt and the furniture's shapes lie in the
+// felt's plane; text stands on it, square to the camera, so it is as easy to read as on
+// the 2D table. The painter's order (`ORDER`, through `renderOrder`) decides what covers
+// what, not depth: blended surfaces write none.
 
 import { FlatMaterial, Mesh3D, PlaneGeometry, type Container3D } from '@pixi/3d';
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
@@ -14,7 +15,7 @@ import { FREE_TREE } from '../free';
 /** Where each layer starts in the painter's order. */
 export const ORDER = { felt: 0, furniture: 100, cards: 1000, placards: 100000 } as const;
 
-const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
+export const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
 
 /** Where a shape's rect lies on the table: its center and its extent. */
 export function shapeTransform(
@@ -47,21 +48,55 @@ export function labelRect(anchor: Point, origin: Point, image: Size, padding: nu
   };
 }
 
-/** A label's image, rastered as Pixi rasters a `Text` on the 2D table. Its own canvas is
- *  shared and wiped after each upload; this one is kept, so the texture can always be
- *  uploaded again. The caller owns it. */
+// Text drawn at 4 to 8 px loses its shape to the font rasterizer's own pixel fitting. So
+// below its full size it is drawn this much larger and reduced, which keeps the shapes but
+// thins the strokes; a second, fainter pass makes up for that. Chosen by eye.
+const REDUCE = 4;
+const SECOND_PASS = 0.5;
+
+/** A label's image at `resolution` device px per text px, rastered by Pixi's `Text`. Its
+ *  own canvas is shared and wiped after each upload; this one is kept, so the texture can
+ *  always be uploaded again. The caller owns it. */
 export function rasterLabel(text: Text, resolution: number): Texture {
+  const reduce = resolution < 1 ? REDUCE : 1;
   const { canvasAndContext, frame } = CanvasTextGenerator.getCanvasAndContext({
-    text: text.text, style: text.style, resolution,
+    text: text.text, style: text.style, resolution: resolution * reduce,
   });
   const canvas = document.createElement('canvas');
-  canvas.width = frame.width;
-  canvas.height = frame.height;
+  canvas.width = Math.ceil(frame.width / reduce);
+  canvas.height = Math.ceil(frame.height / reduce);
   const ctx = canvas.getContext('2d', CPU_CANVAS);
   if (ctx === null) throw new Error('no 2d context');
-  ctx.drawImage(canvasAndContext.canvas as HTMLCanvasElement, 0, 0);
+  ctx.imageSmoothingQuality = 'high';
+  const { width: w, height: h } = frame;
+  for (const alpha of reduce === 1 ? [1] : [1, SECOND_PASS]) {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(canvasAndContext.canvas as HTMLCanvasElement, 0, 0, w, h, 0, 0, w / reduce, h / reduce);
+  }
   CanvasTextGenerator.returnCanvasAndContext(canvasAndContext);
-  return new Texture({ source: new CanvasSource({ resource: canvas, resolution }) });
+  // Sized in device px. Given `resolution`, which is any fraction here, the source would
+  // round its way to another size, resize the canvas to that and so wipe it.
+  return new Texture({ source: new CanvasSource({ resource: canvas }) });
+}
+
+/** The camera as standing tiles need it. */
+export interface UprightView extends Projector {
+  toWorld(screen: Point): Point;
+  /** The preset's lean, in radians. */
+  readonly tilt: number;
+  /** Device px per screen px. */
+  readonly resolution: number;
+}
+
+/** Stand a tile up square to the camera, `size` screen px large around `center` on the
+ *  screen. The camera never yaws or rolls, so a tile parallel to its picture plane is
+ *  drawn at one scale all over: that of the table point it is centered on. */
+export function standTile(tile: Mesh3D, center: Point, size: Size, view: UprightView, rotation = 0): void {
+  const at = view.toWorld(center);
+  const scale = view.scaleAt(at);
+  tile.position.set(at.x, 0, at.y);
+  tile.rotation.set(view.tilt - Math.PI / 2, 0, -rotation);
+  tile.scale.set(size.w / scale, size.h / scale, 1);
 }
 
 /** One picture or color lying on the table. Every tile shares the unit `geometry`. */
@@ -80,6 +115,8 @@ function placeTile(tile: Mesh3D, rect: Rect, renderOrder: number): void {
   tile.renderOrder = renderOrder;
 }
 
+interface Label { tile: Mesh3D; material: FlatMaterial; texture: Texture; resolution: number; styleKey: string }
+
 /** The furniture on one side of the cards: its shapes, with its labels over them. */
 export class SurfaceLayer {
   private shapes: readonly FurnitureShape[] = [];
@@ -90,25 +127,26 @@ export class SurfaceLayer {
   // The 2D table's own labels, never shown: they fit the names and say when a text has
   // to be rastered again.
   private readonly texts = new FurnitureLabels();
-  private readonly labels = new Map<Text, { tile: Mesh3D; material: FlatMaterial; texture: Texture; styleKey: string }>();
+  private specs: readonly { spec: KeyedLabelSpec; node: Text }[] = [];
+  private readonly labels = new Map<Text, Label>();
 
   /** `base` is where the layer starts in the painter's order. */
   constructor(
     private readonly parent: Container3D,
     private readonly geometry: PlaneGeometry,
-    private readonly raster: (text: Text) => Texture,
+    private readonly raster: (text: Text, resolution: number) => Texture,
     private readonly base: number,
     private readonly depthTest: boolean,
   ) {}
 
-  /** The shapes are laid by the next `drawShapes`, the labels at once. */
+  /** Shown by the next `draw`; what is no longer named goes at once. */
   set(shapes: readonly FurnitureShape[], labels: readonly KeyedLabelSpec[]): void {
     this.shapes = shapes;
     this.texts.begin();
-    const named = labels.map(spec => ({ spec, node: this.texts.put(spec.key, spec).node }));
+    this.specs = labels.map(spec => ({ spec, node: this.texts.put(spec.key, spec).node }));
     this.texts.end();
 
-    const kept = new Set(named.map(n => n.node));
+    const kept = new Set(this.specs.map(n => n.node));
     for (const [node, label] of this.labels) {
       if (kept.has(node)) continue;
       label.tile.destroy();
@@ -116,34 +154,49 @@ export class SurfaceLayer {
       label.texture.destroy(true);
       this.labels.delete(node);
     }
-    // Labels never cover one another, so they share a place: over every shape.
-    for (const { spec, node } of named) this.putLabel(spec, node, this.base + 2 * shapes.length);
   }
 
-  private putLabel(spec: KeyedLabelSpec, node: Text, renderOrder: number): void {
+  /** Draw it all for the camera `view` stands for. At rest (`sharp`) every label is
+   *  rastered at the size it has on the screen and put on whole pixels; while the camera
+   *  moves, the images it has are stretched. */
+  draw(view: UprightView, sharp: boolean): void {
+    this.drawShapes(view);
+    for (const { spec, node } of this.specs) this.drawLabel(spec, node, view, sharp);
+  }
+
+  private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean): void {
     let label = this.labels.get(node);
     if (label !== undefined) label.tile.visible = node.visible;
     if (!node.visible) return;
+    const scale = view.scaleAt(spec.anchor);   // screen px per text px
+    const resolution = scale * view.resolution;
     if (label === undefined) {
-      const texture = this.raster(node);
+      const texture = this.raster(node, resolution);
       const material = this.material({ baseColorTexture: texture });
       const tile = new Mesh3D({ geometry: this.geometry, material, rotation: FLAT, parent: this.parent });
-      label = { tile, material, texture, styleKey: node.styleKey };
+      label = { tile, material, texture, resolution, styleKey: node.styleKey };
       this.labels.set(node, label);
-    } else if (label.styleKey !== node.styleKey) {
+    } else if (label.styleKey !== node.styleKey || (sharp && label.resolution !== resolution)) {
       const old = label.texture;
-      label.texture = this.raster(node);
+      label.texture = this.raster(node, resolution);
       label.material.textures.baseColor = label.texture;
+      label.resolution = resolution;
       label.styleKey = node.styleKey;
       old.destroy(true);
     }
-    const { width: w, height: h } = label.texture;
-    placeTile(label.tile, labelRect(spec.anchor, { x: spec.ax, y: spec.ay }, { w, h }, node.style.padding), renderOrder);
+    const stretch = scale / label.resolution;   // screen px per px of the image
+    const size = { w: label.texture.width * stretch, h: label.texture.height * stretch };
+    const { x, y } = labelRect(
+      view.toScreen(spec.anchor), { x: spec.ax, y: spec.ay }, size, node.style.padding * scale);
+    const snap = (v: number): number => (sharp ? Math.round(v * view.resolution) / view.resolution : v);
+    standTile(label.tile, { x: snap(x) + size.w / 2, y: snap(y) + size.h / 2 }, size, view);
+    // Labels never cover one another, so they share a place: over every shape.
+    label.tile.renderOrder = this.base + 2 * this.shapes.length;
   }
 
-  /** Lay the shapes for the camera `project` goes by. They are painted on the table, so a
-   *  line narrows with distance, but never below one pixel. */
-  drawShapes(project: Projector): void {
+  /** The shapes are painted on the table, so a line narrows with distance, but never
+   *  below one pixel. */
+  private drawShapes(project: Projector): void {
     let used = 0;
     const lay = (rect: Rect, { color, alpha }: { color: number; alpha: number }, order: number): void => {
       const paint = this.paint(color, alpha);

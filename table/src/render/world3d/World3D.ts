@@ -17,10 +17,12 @@ import type { FurnitureModel } from '../../scene/furniture';
 import type { CardPose } from '../card-pose';
 import { Effects } from '../Effects';
 import { FREE_TREE } from '../free';
-import { cardQuad, pickCard, pointInQuad, type Quad } from '../world/geometry';
+import { CardOrder } from '../world/card-order';
+import { cardQuad, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
 import { camera3d } from './camera3d';
-import { layTile, ORDER, SurfaceLayer } from './surfaces';
+import { CARD_STRIDE, CardView3D, SharedBakes, type Bake } from './cards';
+import { layTile, ORDER, SurfaceLayer, type UprightView } from './surfaces';
 
 /** The table lies about 1100 to 2000 units from the eye, at every preset. */
 const NEAR = 100;
@@ -29,13 +31,17 @@ const FAR = 5000;
 export interface World3DTextures {
   /** Makes the felt texture, when the table is first laid; it is ours to free. */
   bakeFelt(): Texture;
-  /** Makes a label's image, ours to free too. */
-  labelTexture(text: Text): Texture;
+  /** Makes a label's image at so many device px per text px, ours to free too. */
+  labelTexture(text: Text, resolution: number): Texture;
+  /** Makes a picture of a badge or a halo. */
+  bake: Bake;
+  /** The canvas's device px per screen px now. */
+  resolution(): number;
 }
 
 const defaultView = (): View3D => new View3D({ autoResize: true, toneMapping: 'none' });
 
-export class World3D implements WorldRenderer {
+export class World3D implements WorldRenderer, UprightView {
   readonly view = new Container();
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
   readonly effects = new Effects();
@@ -45,15 +51,22 @@ export class World3D implements WorldRenderer {
   private readonly furniture: SurfaceLayer;
   /** Above the cards whatever their height, so no card can hide a life total. */
   private readonly placards: SurfaceLayer;
-  // Cards are not drawn yet, but the scene's questions about them are answered.
-  private readonly cards = new Map<string, Texture>();
-  private readonly quads = new Map<string, Quad>();
-  /** Bottom to top: every card in `cards`, and any the scene has ordered but not put. */
-  private order: readonly string[] = [];
+  private readonly cards = new Map<string, CardView3D>();
+  private readonly order = new CardOrder();
+  private readonly bakes: SharedBakes;
+  /** Cards drawn since their badges were last made sharp, and those of them drawn since
+   *  the last frame, which may still be on the move. */
+  private readonly unsharp = new Set<string>();
+  private readonly justPut = new Set<string>();
   private preset: CameraPreset = { x: 0, y: 0, scale: 1, tilt: 0 };
   private viewport: Size = { w: 1, h: 1 };
   /** The camera or the furniture has changed since the last `frame`. */
   private stale = true;
+  /** The camera has moved since the last frame that took time. */
+  private moved = true;
+  /** The labels are rastered for the camera as it is. */
+  private sharp = false;
+  private pixelRatio: number;
 
   /** Throws when the 3D view cannot be made, having made nothing else. */
   constructor(private readonly textures: World3DTextures, makeView: () => View3D = defaultView) {
@@ -61,7 +74,9 @@ export class World3D implements WorldRenderer {
     const { camera, root } = this.view3d;
     camera.near = NEAR;
     camera.far = FAR;
-    const raster = (text: Text): Texture => textures.labelTexture(text);
+    this.pixelRatio = textures.resolution();
+    this.bakes = new SharedBakes((target, resolution) => textures.bake(target, resolution));
+    const raster = (text: Text, resolution: number): Texture => textures.labelTexture(text, resolution);
     this.furniture = new SurfaceLayer(root, this.tile, raster, ORDER.furniture, true);
     this.placards = new SurfaceLayer(root, this.tile, raster, ORDER.placards, false);
     this.view.addChild(this.view3d, this.effects.worldFx);
@@ -70,29 +85,41 @@ export class World3D implements WorldRenderer {
   // ── cards ────────────────────────────────────────────────────────────────────
 
   putCard(key: string, pose: CardPose): void {
-    if (!this.order.includes(key)) this.order = [...this.order, key];
-    this.cards.set(key, pose.texture);
-    this.quads.set(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, this));
+    this.order.put(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, this));
+    let card = this.cards.get(key);
+    if (card === undefined) {
+      card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);
+      this.cards.set(key, card);
+      card.order(this.placeOf(key));
+    }
+    card.apply(pose, this);
+    this.unsharp.add(key);
+    this.justPut.add(key);
   }
 
   removeCard(key: string): void {
-    if (!this.cards.delete(key)) return;
-    this.quads.delete(key);
-    this.order = this.order.filter(k => k !== key);
+    const card = this.cards.get(key);
+    if (card === undefined) return;
+    card.destroy();
+    this.cards.delete(key);
+    this.unsharp.delete(key);
+    this.order.remove(key);
+    this.applyOrder();
   }
 
   setCardOrder(keys: readonly string[]): void {
-    const named = new Set(keys);
-    this.order = [...this.order.filter(k => !named.has(k) && this.cards.has(k)), ...keys];
+    this.order.set(keys);
+    this.applyOrder();
   }
 
-  cardQuad(key: string): Quad | undefined { return this.quads.get(key); }
-
-  pick(screen: Point): WorldHit | undefined {
-    const key = pickCard(screen, this.order, this.quads);
-    if (key !== undefined) return { kind: 'card', key };
-    return pointInQuad(screen, this.feltQuad()) ? { kind: 'felt', at: this.toWorld(screen) } : undefined;
+  private applyOrder(): void {
+    for (const [key, card] of this.cards) card.order(this.placeOf(key));
   }
+
+  private placeOf(key: string): number { return ORDER.cards + CARD_STRIDE * this.order.indexOf(key); }
+
+  cardQuad(key: string): Quad | undefined { return this.order.quad(key); }
+  pick(screen: Point): WorldHit | undefined { return this.order.pick(screen, this); }
 
   // ── the camera ───────────────────────────────────────────────────────────────
 
@@ -101,19 +128,15 @@ export class World3D implements WorldRenderer {
     this.preset = preset;
     this.viewport = viewport;
     this.stale = true;
+    this.moved = true;
+    this.sharp = false;
   }
 
   toScreen(p: Point): Point { return worldToScreen(this.preset, p); }
   scaleAt(p: Point): number { return this.preset.scale * depthScaleAt(this.preset, p); }
   toWorld(screen: Point): Point { return screenToWorld(this.preset, screen); }
-
-  /** The table's four corners on the screen. */
-  private feltQuad(): Quad {
-    return [
-      this.toScreen({ x: 0, y: 0 }), this.toScreen({ x: WORLD.w, y: 0 }),
-      this.toScreen({ x: WORLD.w, y: WORLD.h }), this.toScreen({ x: 0, y: WORLD.h }),
-    ];
-  }
+  get tilt(): number { return this.preset.tilt; }
+  get resolution(): number { return this.pixelRatio; }
 
   private aimCamera(): void {
     const { position, target, fovY, viewOffset } = camera3d(this.preset, this.viewport);
@@ -140,24 +163,45 @@ export class World3D implements WorldRenderer {
 
   frame(dtMs: number): void {
     this.effects.update(dtMs);
+    if (dtMs > 0) this.sharpen();
     if (this.stale) {
       this.stale = false;
       this.aimCamera();
-      this.furniture.drawShapes(this);
-      this.placards.drawShapes(this);
+      this.furniture.draw(this, this.sharp);
+      this.placards.draw(this, this.sharp);
     }
     this.effects.render(this);
+  }
+
+  /** Raster the text again for the size it now has, once a frame has passed in which the
+   *  camera, or for a badge its card, stood still. Not on every frame of a move. */
+  private sharpen(): void {
+    const ratio = this.textures.resolution();
+    if (ratio !== this.pixelRatio) {
+      this.pixelRatio = ratio;
+      this.sharp = false;
+      for (const key of this.cards.keys()) this.unsharp.add(key);
+    }
+    if (!this.moved && !this.sharp) this.sharp = this.stale = true;
+    this.moved = false;
+    for (const key of this.unsharp) {
+      if (this.justPut.has(key)) continue;
+      this.cards.get(key)?.sharpen(this);
+      this.unsharp.delete(key);
+    }
+    this.justPut.clear();
   }
 
   // ── lifetime ─────────────────────────────────────────────────────────────────
 
   *texturesInUse(): Iterable<TextureSource> {
     yield* this.effects.sources();
-    for (const texture of this.cards.values()) yield texture.source;
+    for (const card of this.cards.values()) yield card.texture.source;
   }
 
   destroy(): void {
     this.effects.clear();
+    for (const card of this.cards.values()) card.destroy();
     this.cards.clear();
     this.view.destroy(FREE_TREE);   // and the 3D scene in it
     this.furniture.destroy();

@@ -3,7 +3,7 @@
 // cannot start. What it looks like is checked in a browser (scripts/shoot.mjs).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { View3D, type Mesh3D } from '@pixi/3d';
+import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
 import { RendererType, Text, Texture, TextureSource, type Application, type Renderer } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import type { Point, Size } from '../src/layout/types';
@@ -39,6 +39,8 @@ function mount() {
       labels.push({ text: text.text, texture });
       return texture;
     },
+    bake: () => ({ texture: image(8, 8), rect: { x: -4, y: -4, w: 8, h: 8 } }),
+    resolution: () => 1,
   }, () => view3d);
   world.setCamera(camera(TABLE_VIEW, VP), VP);
   /** What is drawn, bottom to top. */
@@ -138,6 +140,28 @@ describe('World3D', () => {
     expect(drawn()).toHaveLength(3);
     expect(labels.map(l => l.text)).toEqual(['Ann', 'Bo']);   // Ann is not rastered again
     expect(labels.map(l => l.texture.destroyed)).toEqual([false, true]);
+  });
+
+  it('rasters a label again when its text changes, and frees the old image', () => {
+    const { world, drawn, labels } = mount();
+    const life = (text: string): void => {
+      world.setFurniture(model({ placardLabels: [label('life', text)] }));
+      world.frame(0);
+    };
+    life('40');
+    life('39');
+    expect(labels.map(l => l.text)).toEqual(['40', '39']);
+    expect(labels.map(l => l.texture.destroyed)).toEqual([true, false]);
+    const meshes = drawn();
+    expect(meshes).toHaveLength(2);   // the felt and the one label
+    expect((meshes[1]!.material as FlatMaterial).textures.baseColor).toBe(labels[1]!.texture);
+  });
+
+  it('rasters a label with a maxWidth shortened to fit', () => {
+    const { world, labels } = mount();
+    world.setFurniture(model({ labels: [label('who', 'Muldrotha, the Gravetide', { maxWidth: 80 })] }));
+    world.frame(0);
+    expect(labels.map(l => l.text)).toEqual(['Muldrotha']);
   });
 
   it('answers for cards as the 2D world does', () => {

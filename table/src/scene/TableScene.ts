@@ -37,9 +37,10 @@ import { World2D } from '../render/world/World2D';
 import type { WorldHit, WorldRenderer } from '../render/world/WorldRenderer';
 import { startApp, startWorld3D, type RendererKind } from '../render/world3d/load';
 import {
-  layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, WORLD, type PileZone,
+  layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
 import { worldToSpot } from '../layout/board-rect';
+import { cardFacing, seatFacing } from '../layout/facing';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
@@ -361,6 +362,7 @@ export class TableScene implements DirectorSink {
       if (world !== undefined) {
         this.world = world;
         this.renderer = '3d';
+        this.textures.mipmaps = true;
       }
     }
     this.world ??= new World2D(() => bakeFelt(this.app.renderer));
@@ -514,7 +516,7 @@ export class TableScene implements DirectorSink {
 
   private relayBoard(durationMs: number): void {
     if (this.shownState === undefined) return;
-    for (const { key, placement: p } of layoutWorld(this.shownState, this.tableSpots())) {
+    for (const { key, placement: p } of layoutWorld(this.shownState, this.tableSpots(), this.renderer === '3d')) {
       const actor = this.actors.get(key);
       if (actor === undefined || p.zone !== 'battlefield') continue;
       if (actor.placement.x === p.x && actor.placement.y === p.y) continue;
@@ -536,7 +538,8 @@ export class TableScene implements DirectorSink {
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
     const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
-      this.handFan.offset, this.shownHandOrder(), this.stackShown);
+      this.handFan.offset, this.shownHandOrder(), this.stackShown, this.renderer === '3d');
+    const seats = seatLayouts(to);
     const preset = this.director.cameraPreset();          // §6.2: camera at start
     this.world.setCamera(preset, size);
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
@@ -611,6 +614,7 @@ export class TableScene implements DirectorSink {
         actor.snapTo(p.placement);
       }
       actor.alpha = this.dimAlpha(p.space, p.placement, focusedId);
+      actor.facing = facingOf(p, to, seats);
     }
     this.orderFelt(onFelt);
 
@@ -2715,6 +2719,15 @@ function carouselCard(e: CarouselEntry): Card {
 /** Whether a screen-space point falls inside a projected actor's bounding box. */
 function anchorContains(b: ScreenAnchor, p: Point): boolean {
   return p.x >= b.left && p.x <= b.left + b.width && p.y >= b.top && p.y <= b.top + b.height;
+}
+
+/** Which way a placed card faces on the 3D table. A card in a pile or a hand there
+ *  faces the seat it belongs to; one off the table faces me. */
+function facingOf({ space, objectId, placement }: PlacedActor, state: GameState, seats: readonly SeatLayout[]): number {
+  if (space === 'screen') return 0;
+  if (placement.zone === 'battlefield' && objectId !== undefined) return cardFacing(state, seats, objectId);
+  const seat = seats.find(s => s.player.id === placement.ownerId);
+  return seat === undefined ? 0 : seatFacing(seat);
 }
 
 /** The upward bow of a move's path (design §9), in the actor's own-space units

@@ -38,7 +38,9 @@ export function resolveRenderer(search: string): RendererKind | Promise<Renderer
 /** A running Pixi app for the asked renderer, and the renderer it can still be. The 3D
  *  library registers a loader for its backend, a chunk of its own, and `init` fails with
  *  it: so then (with a warning) the app starts over without loaders. Pixi has none itself,
- *  and what else that option skips was loaded by the first try. `makeApp` is for tests. */
+ *  and what else that option skips was loaded by the first try. `makeApp` is for tests.
+ *  An `init` that fails after it made a WebGL context leaves that context alive: Pixi has
+ *  not assigned `app.renderer` yet, so there is nothing here to destroy it through. */
 export async function startApp(
   options: Partial<ApplicationOptions>, renderer: RendererKind, makeApp = (): Application => new Application(),
 ): Promise<{ app: Application; renderer: RendererKind }> {
@@ -60,10 +62,13 @@ export async function startApp(
 export async function startWorld3D(renderer: Renderer, makeView?: () => View3D): Promise<WorldRenderer | undefined> {
   try {
     if (!canDraw3d(renderer)) throw new Error('it needs WebGL 2 or WebGPU');
-    const [{ World3D }, { rasterLabel }] = await Promise.all([import('./World3D'), import('./surfaces')]);
+    const [{ World3D }, { rasterLabel }, { bakePicture }] =
+      await Promise.all([import('./World3D'), import('./surfaces'), import('./cards')]);
     return new World3D({
       bakeFelt: () => bakeFelt(renderer),
-      labelTexture: text => rasterLabel(text, renderer.resolution),
+      labelTexture: rasterLabel,
+      bake: (target, resolution) => bakePicture(renderer, target, resolution),
+      resolution: () => renderer.resolution,
     }, makeView);
   } catch (err) {
     console.warn('[3d] could not start the 3D table, using the 2D one', err);

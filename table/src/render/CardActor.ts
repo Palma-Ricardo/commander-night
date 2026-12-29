@@ -105,6 +105,7 @@ export class CardActor {
   private hoverAmt = 0;        // 0..1 hand hover-lift (eases toward hoverTarget)
   private hoverTarget = 0;     // the scene sets this: 1 while a hand card is pointed at
   private opacity = 1;
+  private turn = 0;
   private offersClick = false;
   // What `render` draws may differ from what it last drew. Every mutator raises
   // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
@@ -168,6 +169,14 @@ export class CardActor {
     if (alpha === this.opacity) return;
     this.opacity = alpha;
     if (this.view2d !== undefined) this.view2d.view.alpha = alpha;
+    this.stale = true;
+  }
+
+  /** Which way the card faces on the 3D table: 0, or half a turn. */
+  get facing(): number { return this.turn; }
+  set facing(facing: number) {
+    if (facing === this.turn) return;
+    this.turn = facing;
     this.stale = true;
   }
 
@@ -466,7 +475,7 @@ export class CardActor {
       y: this.current.y + this.lungeVec.y * punch,
       rotation: this.current.rotation + this.spin + this.mortis * DEATH_TIP
         + ease(this.pendingTapAmt) * TAP_ANGLE,
-      facing: 0,
+      facing: this.turn,
       scale: hover.scale,
       restScale: this.current.scale,
       // `arc` bows the path up mid-tween

@@ -43,7 +43,7 @@ export interface CardPose {
   x: number; y: number;
   /** Tap, tilt and tip-over, radians. */
   rotation: number;
-  /** 0 or Math.PI: which way the card faces. Always 0 for now; ignored in 2D. */
+  /** 0 or Math.PI: which way the card faces, on top of `rotation`. Ignored in 2D. */
   facing: number;
   /** Scale the face is drawn at, hover growth included. */
   scale: number;
