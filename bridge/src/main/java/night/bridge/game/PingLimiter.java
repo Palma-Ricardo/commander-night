@@ -4,13 +4,15 @@ import java.time.Duration;
 import java.util.function.LongSupplier;
 
 /**
- * Token bucket for one seat's table pings (protocol §10.1). Not thread-safe:
- * the seat's pump thread owns it.
+ * Token bucket for one seat's table pings (protocol §10.1) or its live card moves
+ * (§10.2). Not thread-safe: the seat's pump thread owns it.
  */
 final class PingLimiter {
 
     static final int BURST = 4;
     static final Duration REFILL = Duration.ofMillis(750);
+    static final int MOVE_BURST = 20;
+    static final Duration MOVE_REFILL = Duration.ofMillis(40);
 
     private final int burst;
     private final long refillNanos;

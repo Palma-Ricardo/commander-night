@@ -37,7 +37,7 @@ import java.util.function.Supplier;
 /**
  * The bridge's HTTP/WS face: {@code /ws} (protocol v1) and {@code /healthz}
  * (design §12). Jetty threads never touch bridge state — they decode and
- * route: {@code lobby.*} to the lobby executor, {@code game.*}, chat and pings
+ * route: {@code lobby.*} to the lobby executor, {@code game.*}, chat and {@code table.*}
  * to the target seat pump (design §4); replies go out through each connection's own send
  * queue.
  */
@@ -124,8 +124,8 @@ public final class WsEndpoint {
      * exist, and the command id must be new (protocol §14 idempotency — a
      * replayed id re-sends the recorded reply, a duplicate racing its
      * original is dropped). The reply consumer records into the cache on the
-     * owning executor, whichever one that is. {@code table.ping} passes only
-     * the first gate (§10.1).
+     * owning executor, whichever one that is. {@code table.ping} and {@code
+     * table.move} pass only the first gate (§10.1, §10.2).
      */
     private void command(Conn conn, ClientMsg cmd) {
         String userId = conn.userId();
@@ -136,6 +136,14 @@ public final class WsEndpoint {
         if (cmd instanceof TablePing ping) {
             // no idempotency record: ping spam must not evict real command replies
             tablePing(userId, ping, conn::send);
+            return;
+        }
+        if (cmd instanceof TableMove move) {
+            // nor must a drag's stream of moves
+            SeatPump pump = pumpFor(userId, move.id(), move.gameId(), conn::send);
+            if (pump != null) {
+                pump.move(move, conn::send);
+            }
             return;
         }
         IdemCache cache = registry.idemFor(userId);
@@ -188,10 +196,16 @@ public final class WsEndpoint {
                     pump.chatSend(c, reply);
                 }
             }
+            case TableTidy c -> {
+                SeatPump pump = pumpFor(userId, c.id(), c.gameId(), reply);
+                if (pump != null) {
+                    pump.tidy(c, reply);
+                }
+            }
             case TablePing ignored -> // handled above, before the idempotency gate
                     throw new IllegalStateException("table.ping must not reach the idempotent command switch");
-            case TableMove c -> reply.accept(Err.re(c.id(), ErrorCode.BAD_MESSAGE, "not supported yet"));
-            case TableTidy c -> reply.accept(Err.re(c.id(), ErrorCode.BAD_MESSAGE, "not supported yet"));
+            case TableMove ignored -> // likewise
+                    throw new IllegalStateException("table.move must not reach the idempotent command switch");
             // Exhaustive over ClientMsg: a new command type fails to compile
             // here until it is routed to its owning executor (design §4).
         }

@@ -140,6 +140,13 @@ class CodecTest {
     }
 
     @Test
+    void tableTidyNeedsAGameId() {
+        ok("{\"t\":\"table.tidy\",\"id\":\"c1\",\"gameId\":\"g1\"}");
+        assertEquals("c1", bad("{\"t\":\"table.tidy\",\"id\":\"c1\",\"gameId\":null}").re());
+        assertEquals("c1", bad("{\"t\":\"table.tidy\",\"id\":\"c1\"}").re());
+    }
+
+    @Test
     void missingRequiredFieldsAreBad() {
         assertEquals("c1", bad("""
                 {"t":"session.hello","id":"c1"}""").re());          // no v

@@ -356,6 +356,28 @@ class WsEndpointTest {
     }
 
     @Test
+    void movesSkipTheIdempotencyCacheAndTidyUsesIt() throws Exception {
+        Client c = Client.connect();
+        hello(c, "h1");
+        String move = "{\"t\":\"table.move\",\"id\":\"m1\",\"gameId\":\"%s\",\"card\":\"c1\",\"u\":0.5,\"v\":0.5,\"final\":true}";
+        String tidy = "{\"t\":\"table.tidy\",\"id\":\"t1\",\"gameId\":\"%s\"}";
+        // the reply names the game, which tells a fresh answer from a replayed one
+        assertUnknownGame(c, move.formatted("nope"), "m1", "nope");
+        assertUnknownGame(c, move.formatted("other"), "m1", "other");
+        assertUnknownGame(c, tidy.formatted("nope"), "t1", "nope");
+        assertUnknownGame(c, tidy.formatted("other"), "t1", "nope");
+        c.close();
+    }
+
+    private static void assertUnknownGame(Client c, String frame, String re, String game) throws Exception {
+        c.send(frame);
+        JsonNode e = c.next();
+        assertEquals("UNKNOWN_GAME", e.get("code").asText());
+        assertEquals(re, e.get("re").asText());
+        assertEquals("unknown game " + game, e.get("message").asText());
+    }
+
+    @Test
     void healthzReportsUpAndXmageState() throws Exception {
         HttpResponse<String> res = HttpClient.newHttpClient().send(
                 HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/healthz")).build(),

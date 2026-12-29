@@ -13,6 +13,7 @@ import mage.view.UserRequestMessage;
 import night.bridge.net.ClientSink;
 import night.bridge.proto.Ack;
 import night.bridge.proto.Answer;
+import night.bridge.proto.CardSpot;
 import night.bridge.proto.Err;
 import night.bridge.proto.ErrorCode;
 import night.bridge.proto.GameAction;
@@ -24,10 +25,16 @@ import night.bridge.proto.LogEntry;
 import night.bridge.proto.PingTarget;
 import night.bridge.proto.PromptDone;
 import night.bridge.proto.ServerMsg;
+import night.bridge.proto.StateKeyframe;
+import night.bridge.proto.TableLayoutMsg;
+import night.bridge.proto.TableMove;
 import night.bridge.proto.TablePing;
 import night.bridge.proto.TablePinged;
+import night.bridge.proto.TablePlaced;
+import night.bridge.proto.TableTidy;
 import night.bridge.proto.event.GameEvent;
 import night.bridge.proto.state.GameState;
+import night.bridge.proto.state.Permanent;
 import night.bridge.proto.state.Player;
 import night.bridge.sync.StateStore;
 import night.bridge.translate.EventDeriver;
@@ -48,8 +55,10 @@ import org.slf4j.MDC;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -65,9 +74,11 @@ import java.util.function.LongSupplier;
  * enqueued from other threads; everything runs in order on the pump.
  *
  * <p>Emit order per design §7: state first (patch or keyframe), then the
- * prompt that referenced it. Positional dialogs pass through the FSM's
- * replay interception ({@link PromptFsm#onDialog}) before presentation;
- * out-of-band USER_REQUEST_DIALOGs are deferred while a replay is in flight.
+ * prompt that referenced it. A permanent's spot goes out before the patch that
+ * shows it, and a keyframe is followed by the whole layout (protocol §10.2).
+ * Positional dialogs pass through the FSM's replay interception ({@link
+ * PromptFsm#onDialog}) before presentation; out-of-band USER_REQUEST_DIALOGs
+ * are deferred while a replay is in flight.
  */
 public final class SeatPump implements AutoCloseable {
 
@@ -81,6 +92,8 @@ public final class SeatPump implements AutoCloseable {
     private final ClientSink sink;
     private final GameCoordinator coordinator;
     private final StateStore store;
+    /** The game's card positions, shared by every seat's pump and locked internally. */
+    private final TableSpots spots;
     private final BooleanSupplier keyframesOnly;
     private final Deque<LogEntry> logRing = new ArrayDeque<>();
     private final int logRingCapacity;
@@ -99,6 +112,9 @@ public final class SeatPump implements AutoCloseable {
 
     // Pump-thread state — no other thread reads or writes these.
     private final PingLimiter pings;
+    private final PingLimiter liveMoves;
+    /** The spot this seat's client last heard for each card (protocol §10.2). */
+    private final Map<String, CardSpot> told = new HashMap<>();
     private UUID gameId;
     private UUID playerId;
     private String gameIdStr;
@@ -144,7 +160,9 @@ public final class SeatPump implements AutoCloseable {
         this.backfillSend = backfillSend;
         this.store = new StateStore(keyframeEvery);
         this.keyframesOnly = keyframesOnly;
+        this.spots = coordinator.spots();
         this.pings = new PingLimiter(PingLimiter.BURST, PingLimiter.REFILL, nanoClock);
+        this.liveMoves = new PingLimiter(PingLimiter.MOVE_BURST, PingLimiter.MOVE_REFILL, nanoClock);
     }
 
     /** Attach a bridge-hosted AI driver; browser seats keep {@link SeatDriver#NONE}. */
@@ -294,7 +312,7 @@ public final class SeatPump implements AutoCloseable {
         enqueueCmd(cmd.id(), reply, () -> {
             reply.accept(new Ack(cmd.id()));
             if (gameIdStr != null) {
-                store.forceKeyframe(gameIdStr).ifPresent(sink::send);
+                store.forceKeyframe(gameIdStr).ifPresent(this::sendState);
             }
         });
     }
@@ -344,10 +362,143 @@ public final class SeatPump implements AutoCloseable {
         });
     }
 
+    /**
+     * Jetty-thread entry: this seat drags or drops one of its cards (protocol §10.2). Never
+     * reaches XMage. A valid move is always acked; a live one over the limit is then dropped,
+     * while a final one always applies and costs no token.
+     */
+    public void move(TableMove cmd, Consumer<ServerMsg> reply) {
+        enqueueCmd(cmd.id(), reply, () -> {
+            if (playerId == null) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.UNKNOWN_GAME, "the game has not started"));
+                return;
+            }
+            // negated range test, so NaN is refused too
+            if (!(cmd.u() >= 0 && cmd.u() <= 1) || !(cmd.v() >= 0 && cmd.v() <= 1)) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE, "move u and v must be in [0,1]"));
+                return;
+            }
+            List<Permanent> mine = ownBattlefield();
+            if (mine.stream().noneMatch(p -> p.id().equals(cmd.card()) && p.attachedTo() == null)) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE,
+                        "card " + cmd.card() + " is not an unattached permanent you control"));
+                return;
+            }
+            reply.accept(new Ack(cmd.id()));
+            if (!cmd.final_() && !liveMoves.tryAcquire()) {
+                return;
+            }
+            String me = playerId.toString();
+            Optional<CardSpot> moved = spots.move(me, cmd.card(), cmd.u(), cmd.v());
+            if (moved.isEmpty()) {
+                // another seat's view has put the card elsewhere; this seat's view decides here
+                announceDefaults(spots.ensure(me, perms(mine)));
+                tellSpots();
+                moved = spots.move(me, cmd.card(), cmd.u(), cmd.v());
+            }
+            moved.ifPresent(spot -> coordinator.broadcastMoved(
+                    new TablePlaced(gameIdStr, List.of(spot), me, cmd.final_() ? null : true)));
+        });
+    }
+
+    /** Jetty-thread entry: lay this seat's cards out on the default grid again (protocol §10.2). */
+    public void tidy(TableTidy cmd, Consumer<ServerMsg> reply) {
+        enqueueCmd(cmd.id(), reply, () -> {
+            if (playerId == null) {
+                reply.accept(Err.re(cmd.id(), ErrorCode.UNKNOWN_GAME, "the game has not started"));
+                return;
+            }
+            reply.accept(new Ack(cmd.id()));
+            String me = playerId.toString();
+            List<CardSpot> tidied = spots.tidy(me, perms(ownBattlefield()));
+            if (!tidied.isEmpty()) {
+                coordinator.broadcastMoved(new TablePlaced(gameIdStr, tidied, me, null));
+            }
+        });
+    }
+
+    private List<Permanent> ownBattlefield() {
+        return lastState == null ? List.of() : lastState.players().stream()
+                .filter(p -> p.id().equals(playerId.toString()))
+                .findFirst().map(Player::battlefield).orElse(List.of());
+    }
+
+    private static List<TableSpots.Perm> perms(List<Permanent> battlefield) {
+        return battlefield.stream()
+                .map(p -> new TableSpots.Perm(p.id(), p.types(), p.attachedTo() != null)).toList();
+    }
+
+    /** Tells the other seats about spots this pump just assigned. */
+    private void announceDefaults(List<CardSpot> assigned) {
+        if (!assigned.isEmpty()) {
+            coordinator.broadcastDefaults(new TablePlaced(gameIdStr, assigned, null, null), this);
+        }
+    }
+
+    /** Tells this seat the spot of every permanent in its state that it has not heard, or heard differently. */
+    private void tellSpots() {
+        List<CardSpot> news = new ArrayList<>();
+        for (Player player : lastState.players()) {
+            for (Permanent permanent : player.battlefield()) {
+                if (permanent.attachedTo() == null) {
+                    spots.spot(permanent.id())
+                            .filter(spot -> !spot.equals(told.get(spot.card())))
+                            .ifPresent(news::add);
+                }
+            }
+        }
+        sendPlaced(new TablePlaced(gameIdStr, news, null, null));
+    }
+
+    /**
+     * Another pump's news, or this seat's own move coming back. A default this seat already
+     * heard is skipped. A player's move is not: a drop usually lands where the last live move
+     * left the card, and clients need it to end the drag. Either way a spot is skipped when the
+     * seat already heard a newer one from the table, so late relays never move a card back.
+     */
+    private void relayPlaced(TablePlaced msg) {
+        List<CardSpot> news = new ArrayList<>();
+        for (CardSpot spot : msg.spots()) {
+            CardSpot known = told.get(spot.card());
+            boolean skip = spot.equals(known)
+                    ? msg.by() == null
+                    : known != null && spots.spot(spot.card()).filter(known::equals).isPresent();
+            if (!skip) {
+                news.add(spot);
+            }
+        }
+        sendPlaced(new TablePlaced(msg.gameId(), news, msg.by(), msg.live()));
+    }
+
+    private void sendPlaced(TablePlaced msg) {
+        if (msg.spots().isEmpty()) {
+            return;
+        }
+        msg.spots().forEach(spot -> told.put(spot.card(), spot));
+        sink.send(msg);
+    }
+
+    /** Every state goes out through here: a keyframe is followed by the whole layout (protocol §10.2). */
+    private void sendState(ServerMsg state) {
+        sink.send(state);
+        if (state instanceof StateKeyframe) {
+            List<CardSpot> layout = spots.snapshot();
+            told.clear();
+            layout.forEach(spot -> told.put(spot.card(), spot));
+            sink.send(new TableLayoutMsg(gameIdStr, layout));
+        }
+    }
+
     /** Send {@code msg} to this seat from its own thread; dropped once torn down. */
     void deliver(ServerMsg msg) {
         try {
-            exec.execute(() -> sink.send(msg));
+            exec.execute(() -> {
+                if (msg instanceof TablePlaced placed) {
+                    relayPlaced(placed);
+                } else {
+                    sink.send(msg);
+                }
+            });
         } catch (RejectedExecutionException e) {
             log.debug("{} after teardown — dropped", msg.getClass().getSimpleName());
         }
@@ -454,7 +605,7 @@ public final class SeatPump implements AutoCloseable {
      * answered, and promptDone lands when the replay resolves.
      */
     private void regroundBrowser() {
-        store.forceKeyframe(gameIdStr).ifPresent(sink::send);
+        store.forceKeyframe(gameIdStr).ifPresent(this::sendState);
         if (fsm != null && fsm.pending() != null && !fsm.replaying()) {
             sink.send(fsm.pending().withSeq(store.nextSeq()));
         }
@@ -522,7 +673,7 @@ public final class SeatPump implements AutoCloseable {
             return; // resume raced startMatch — the first callbacks will paint state
         }
         if (over) {
-            store.forceKeyframe(gameIdStr).ifPresent(sink::send);
+            store.forceKeyframe(gameIdStr).ifPresent(this::sendState);
             if (gameOverMsg != null) {
                 sink.send(gameOverMsg); // original seq — history, like the backfill below
             }
@@ -772,7 +923,15 @@ public final class SeatPump implements AutoCloseable {
             // hold the lines for the update that actually carries their state.
             pendingLog.clear();
         }
-        msgs.forEach(sink::send);
+        List<CardSpot> assigned = new ArrayList<>();
+        for (Player player : lastState.players()) {
+            assigned.addAll(spots.ensure(player.id(), perms(player.battlefield())));
+        }
+        announceDefaults(assigned);
+        if (msgs.isEmpty() || !(msgs.getFirst() instanceof StateKeyframe)) {
+            tellSpots();
+        }
+        msgs.forEach(this::sendState);
     }
 
     /** Every positional dialog flows through the FSM's replay interception (§8). */
@@ -999,9 +1158,9 @@ public final class SeatPump implements AutoCloseable {
             // (keyframesOnly=true, so update() emits at most one keyframe)
             List<ServerMsg> finals = store.update(gameIdStr, lastState, true);
             if (finals.isEmpty()) {
-                store.forceKeyframe(gameIdStr).ifPresent(sink::send);
+                store.forceKeyframe(gameIdStr).ifPresent(this::sendState);
             } else {
-                finals.forEach(sink::send);
+                finals.forEach(this::sendState);
             }
         }
         if (fsm != null && fsm.pending() != null) {
