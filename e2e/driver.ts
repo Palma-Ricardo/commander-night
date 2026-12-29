@@ -128,7 +128,7 @@ export function attachConsole(page: Page, label: string): string[] {
     // Card art is cosmetic by design (§9: an unresolved image falls back to the
     // text frame), and a network that can't reach Scryfall emits one CORS error
     // per card — hundreds of lines that bury the one that matters.
-    if (IMAGE_NOISE.test(`${msg.text()} ${msg.location().url}`)) return;
+    if (IMAGE_NOISE.test(msg.text()) || SCRYFALL_URL.test(msg.location().url)) return;
     console.log(`[${label}/console ${type}] ${msg.text()}`);
     if (type === 'error') errors.push(msg.text());
   });
@@ -140,6 +140,9 @@ export function attachConsole(page: Page, label: string): string[] {
 }
 
 const IMAGE_NOISE = /scryfall|ERR_FAILED|ERR_NETWORK_CHANGED|Access to fetch|WebGL|GL Driver/i;
+/** "Failed to load resource" names its URL only as the message's location. By
+ *  host, or an error raised in a source file of ours named scryfall would match. */
+const SCRYFALL_URL = /^https?:\/\/([^/]+\.)?scryfall\.(com|io)\//;
 
 /** The board is up: the game store holds a state with all four seats (the board
  *  itself is drawn on the canvas, so there is no DOM to probe). */
