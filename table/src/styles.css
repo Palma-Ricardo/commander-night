@@ -295,6 +295,7 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
   max-height: 75dvh; overflow-y: auto; font-size: 0.85rem; text-align: left;
 }
 .settings-pop label { display: flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+.settings-pop input[type='range'] { flex: 1; }
 .settings-pop h4 {
   margin: 0.3rem 0 0; padding-top: 0.45rem; border-top: 1px solid var(--border);
   font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);

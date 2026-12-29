@@ -1,0 +1,29 @@
+// What to play and how loud. The audio library stays behind `SoundPlayer`
+// (pixi-player.ts), so this runs in node.
+
+import { soundCues, type SoundCue } from '@night/core';
+import type { GameStoreState } from '@night/core/stores/game';
+import { nextVariant } from './variants';
+
+export interface SoundPlayer { play(name: string, volume: number): void }
+
+export function createSoundBoard(player: SoundPlayer) {
+  const counters = new Map<string, number>();
+  let volume = 1;
+  let muted = false;
+  return {
+    play(cue: SoundCue | 'ping'): void {
+      if (!muted) player.play(nextVariant(cue, counters), volume);
+    },
+    setVolume(v: number): void { volume = v; },
+    setMuted(m: boolean): void { muted = m; },
+  };
+}
+
+/** The cues for a paint of the game store. None on the first paint after mount,
+ *  which shows events that are already past, nor for a keyframe, which is a new
+ *  baseline (join, resume, resync) rather than a transition. */
+export function paintCues(game: GameStoreState, firstPaint: boolean): SoundCue[] {
+  if (firstPaint || !game.lastAppliedWasPatch || game.state === undefined) return [];
+  return soundCues(game.lastEvents, game.state);
+}

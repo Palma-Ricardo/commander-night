@@ -4,6 +4,7 @@
 // interaction callbacks into the shared @night/core logic:
 //
 //  • game store  → director.present(state, events)   (T2, gated on applied seq)
+//  • sound board ← patch events and pings (audio/)
 //  • prompt store → scene.setPrompt(...)             (T3 board affordances + §6.4/§14)
 //  • scene click  → interact.objectClick(prompt, id) (the same router the DOM uses)
 //  • scene hover  → the hover store, anchored to the live actor (§9/§10)
@@ -23,6 +24,8 @@ import { hoverCard, hideHover, hoverStore, zoomPreview } from './hover';
 import { setCameraHud } from './camera-store';
 import { closeInspect, inspectCard } from './inspect-store';
 import { followPings } from './pings';
+import { pixiPlayer } from '../audio/pixi-player';
+import { createSoundBoard, paintCues } from '../audio/sound-board';
 
 export function TableCanvas(): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -73,6 +76,15 @@ export function TableCanvas(): React.JSX.Element {
       // into a store so the compass minimap + override badge track it (§7.3).
       scene.onCameraView = (view, following) => setCameraHud(view, following);
 
+      const sounds = createSoundBoard(pixiPlayer);
+      const syncSounds = (): void => {
+        const { volume, muted } = appStores.settings.getState();
+        sounds.setVolume(volume);
+        sounds.setMuted(muted);
+      };
+      syncSounds();
+      unsubs.push(appStores.settings.subscribe(syncSounds));
+
       // The director (§6.3) diffs consecutive states itself, so hand it the
       // authoritative state + the advisory events that rode on the transition
       // into it (game store `lastEvents`); it decides animate-vs-snap. Gate on
@@ -80,11 +92,15 @@ export function TableCanvas(): React.JSX.Element {
       // (game.over, the upstream-notice banner) that carry the same state and
       // now-stale events — presenting those would replay the last animation.
       let lastSeq = Number.NEGATIVE_INFINITY;
+      let firstPaint = true;
       const paint = (): void => {
         const g = appStores.game.getState();
         if (g.state === undefined || g.lastAppliedSeq === lastSeq) return;
         lastSeq = g.lastAppliedSeq;
         scene.present(g.state, g.lastEvents);
+        // Not the director's juice: reduced motion skips that, not sound.
+        paintCues(g, firstPaint).forEach(sounds.play);
+        firstPaint = false;
       };
       paint();
       unsubs.push(appStores.game.subscribe(paint));
@@ -104,7 +120,9 @@ export function TableCanvas(): React.JSX.Element {
       // Every seat's pings, our own echo included (protocol §10.1).
       unsubs.push(followPings(appStores.pings, ping => {
         const { state } = appStores.game.getState();
-        if (state !== undefined) scene.showPing(ping, state);
+        if (state === undefined) return;
+        scene.showPing(ping, state);
+        sounds.play('ping');
       }));
 
       observer = new ResizeObserver(() => scene.resize());
