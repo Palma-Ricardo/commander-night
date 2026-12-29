@@ -374,6 +374,39 @@ describe('wireAutoManaSolver', () => {
     expect(stores.prompt.getState().autoPay).toBeUndefined();
   });
 
+  it('stands aside in Full Control', () => {
+    stores.controls.setState({ fullControlLatched: true });
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    expect(sent).toEqual([]);
+    expect(stores.prompt.getState().autoPay).toBeUndefined();
+  });
+
+  it('releasing Full Control mid-ask solves the current ask', () => {
+    stores.controls.setState({ fullControlHeld: true });
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    expect(sent).toEqual([]);
+    stores.controls.setState({ fullControlHeld: false });
+    expect(sent).toEqual([{ kind: 'tap', promptId: 70, what: 'forest' }]);
+  });
+
+  it('entering Full Control mid-payment clears the paying badge immediately', () => {
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    stores.controls.setState({ fullControlHeld: true });
+    expect(stores.prompt.getState().autoPay).toBeUndefined();
+  });
+
+  it('a Full Control tap while our answer is inflight does not click again', () => {
+    route(keyframe(1, [forest]), ctx);
+    route(ask(70, '{G}', ['forest'], 2), ctx);
+    stores.prompt.setState({ inflight: true });
+    stores.controls.setState({ fullControlHeld: true });
+    stores.controls.setState({ fullControlHeld: false });
+    expect(sent).toHaveLength(1);
+  });
+
   it('a non-payMana prompt ends the chain; the next payMana chain starts fresh', () => {
     route(keyframe(1, [forest]), ctx);
     route(ask(70, '{U}', ['forest'], 2), ctx);              // stands down
