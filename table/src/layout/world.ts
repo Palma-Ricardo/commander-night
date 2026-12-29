@@ -92,15 +92,14 @@ const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate 
 const INNER_GAP = 20;            // pile column → board rows
 export const HAND_GAP = 20;      // nameplate → opponent hand fan
 const LAND_GAP = 10;             // clear gap between the (tapped-aware) land row and the nameplate
-// The seat-chip strip (commander damage, counters) hangs on the rail side of the
+// The seat-chip strip (energy and other counters) hangs on the rail side of the
 // plate — TableScene draws it 18 tall, 2 clear — so the band reserves it whether
-// or not a seat has chips today: a plate that moved when someone's commander
-// connected would be worse than a plate one row further in.
+// or not a seat has chips today: a plate that moved when someone got
+// a counter would be worse than a plate one row further in.
 const CHIP_ROOM = 22;
 
-// h matches the held-fan (see OPP_HAND_SCALE). The width carries the mockup's
-// three-part plate — turn mark, the life total at glance size, and the player
-// over their commander. A long commander name is cut to fit (`maxWidth`).
+// h matches the held-fan (see OPP_HAND_SCALE). The width carries the turn
+// mark and the player over their commander; life is on the placard. A long commander name is cut to fit (`maxWidth`).
 export const NAMEPLATE = { w: 200, h: 63 } as const;
 /** A seat's life placard, in its quadrant's corner at the table center. It fits
  *  the two zones already kept clear there: SEAM_MARGIN and CORNER_CLEAR. */
@@ -299,7 +298,7 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   // Nameplate + the opponent's held fan share the band at the outer vertical edge,
   // inboard of the pile column (§7.2 ".plate"). It hugs the rail — a nameplate is
   // short, so inset it by its *own* half-height, not a pile's, or the rail carries
-  // a dead band (reviewed 2026-07-23) — plus room for the commander-damage chip
+  // a dead band (reviewed 2026-07-23) — plus room for the counter chip
   // strip, which hangs off its rail side and is what actually reaches furthest
   // out. The fan sits beside the nameplate.
   const bandY = outerEdge - out * (EDGE_MARGIN + CHIP_ROOM + NAMEPLATE.h / 2);

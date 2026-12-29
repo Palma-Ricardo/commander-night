@@ -1,18 +1,17 @@
-// Which state the nameplates and seat chips are drawn from. A prompt lands moments
+// Which state the nameplates and placards are drawn from. A prompt lands moments
 // after the state it belongs to, while the table is still easing into that state,
 // and redraws the furniture: it must redraw the state being eased *into*. Nothing
 // redraws furniture when the ease finishes, so an older state would stay up.
 
 import { describe, expect, it } from 'vitest';
-import type { Text } from 'pixi.js';
 import type { CombatGroup, GameState, PromptStoreState } from '@night/core';
 import { mkPlayer, mkState } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
 
-const incomingOn = ({ inner }: ReturnType<typeof mountScene>): string[] =>
-  inner.furnitureLabels.view.children.map(n => (n as Text).text).filter(t => t.includes('incoming'));
+const incomingOn = ({ scene }: ReturnType<typeof mountScene>): string[] =>
+  scene.scene().placards.flatMap(p => p.chips).filter(t => t.startsWith('⚔'));
 
 // You attack Ana with two 2/2s, declared one at a time as XMage does.
 const you = mkPlayer('p1', 'You', { human: true, creatures: 2, lands: 0, handSize: 0 });
@@ -44,9 +43,9 @@ describe('the incoming damage chip', () => {
     for (const n of [1, 2]) {
       t.scene.present(attacking(n), [{ k: 'attack', attackerIds: [attackers[n - 1]!], defenderId: 'p2' }]);
       t.scene.setPrompt(declareAsk(n + 1, attackers.slice(0, n)));
-      expect(incomingOn(t)).toEqual([`⚔ ${2 * n} incoming`]);
+      expect(incomingOn(t)).toEqual([`⚔ ${2 * n}`]);
       t.settle();
-      expect(incomingOn(t)).toEqual([`⚔ ${2 * n} incoming`]);
+      expect(incomingOn(t)).toEqual([`⚔ ${2 * n}`]);
     }
   });
 
@@ -56,6 +55,6 @@ describe('the incoming damage chip', () => {
     t.scene.present(attacking(2), [{ k: 'attack', attackerIds: [attackers[1]!], defenderId: 'p2' }]);
     t.scene.resize();
     t.settle();
-    expect(incomingOn(t)).toEqual(['⚔ 4 incoming']);
+    expect(incomingOn(t)).toEqual(['⚔ 4']);
   });
 });

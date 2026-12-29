@@ -19,20 +19,20 @@ import {
 } from 'pixi.js';
 import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
 import type {
-  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver, Spot, Step, Verb,
-  Zone,
+  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, Player, SceneActor, ScryfallResolver,
+  Spot, Step, Verb, Zone,
 } from '@night/core';
 import { moveInOrder, orderHand } from '@night/core/state/hand-order';
 import { quickTapSources } from '@night/core/state/quicktap';
 import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer } from '@night/core/state/selectors';
-import { seatColor } from '@night/core/state/seat-colors';
+import { seatColor, seatColorNumber } from '@night/core/state/seat-colors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
 import { CardTextures, identityColor, type Tier } from '../render/textures';
 import { loadManaPips } from '../render/manaPips';
 import { Effects } from '../render/Effects';
 import {
-  layoutWorld, NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
+  layoutWorld, NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, PLACARD, RAIL,
   opponentHandHalfWidth, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
 import { worldToSpot } from '../layout/board-rect';
@@ -44,7 +44,7 @@ import {
   camera, samePreset, worldToScreen, screenToWorld, depthScaleAt, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import { Director, type DirectorSink } from './Director';
-import { FurnitureLabels, labelWidth } from './FurnitureLabels';
+import { FurnitureLabels, labelWidth, type FurnitureLabel } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
@@ -94,16 +94,22 @@ const INK = 0xeae5d8;          // --ink
 const INK_2 = 0xa6b0a9;        // --ink-2
 const INK_3 = 0x6c7871;        // --ink-3
 const DIM_ALPHA = 0.72;
-// Commander-damage plate chips (§6): a cold red pill per attacking commander.
+// Danger chips: incoming damage, poison, and a commander whose owner is unknown.
 const DANGER = 0xd2452f;       // --danger
 const DMG_INK = 0xffd9d2;
 const DMG_FILL = 0x7a2318;
 const DMG_EDGE = DANGER;
 const HIT_FILL = 0x3b1a12;     // a nameplate taking unblocked damage
 const HIT_FILL_LO = 0x23100b;
+const PALE_CHIP_INK = 0x1a1a1a;   // on a yellow or white seat's commander-damage chip
 const PLATE_CMDR_INK = 0xa98f5e;  // the mockup's `.cm` — brass gone quiet, under the name
 const PLATE_PAD = 13;             // plate edge → its first mark
 const PLATE_MARK_GUTTER = 17;     // …and the slot the active-player bead sits in, lit or not
+
+const PLACARD_PAD = 8;            // placard edge → life, and → the last chip
+const PLACARD_LIFE_GAP = 8;       // life → the first chip
+const PLACARD_CHIP_GAP = 4;
+const PLACARD_CHIP_H = 24;
 
 // Table geometry, in world px. The felt is *inlaid* into a wooden rail (the
 // mockup's `--rail: 40px` against its 1664-wide world; ours is 2400 wide, so this
@@ -135,11 +141,12 @@ function feather(
 }
 
 // Player-counter chips (#26): the common counters get a glyph; anything else
-// shows its own name. Poison renders in the danger tone (10 = dead).
+// shows its own name. Poison is on the placard.
 const COUNTER_ICON: Record<string, string> = {
-  poison: '☠ poison', energy: '⚡ energy', experience: '✦ xp',
+  energy: '⚡ energy', experience: '✦ xp',
 };
-interface SeatChip { key: string; label: string; tone: 'danger' | 'note' }
+interface SeatChip { key: string; label: string }
+interface PlacardChip { key: string; label: string; fill: number; edge?: number; ink: number }
 const HAND_RECENTRE_MS = 200;   // the fan slides (not snaps) when the log opens/closes
 const HOVER_GRACE_MS = 140;     // let the pointer cross the gap from a card to its preview
 // Wheel zoom on the raised hand card (Alt+wheel, #13). The ceiling is a hover
@@ -234,6 +241,12 @@ export class TableScene implements DirectorSink {
   // by game so a rematch does not inherit the last one's seats.
   private readonly commanderMemo = new Map<Id, string[]>();
   private commanderMemoGame?: Id;
+  // Whose commander each card is, from the command zones seen this game, and how
+  // many each player has: what colors and names the commander-damage chips.
+  private readonly commanderOwners = new Map<Id, Id>();
+  private readonly commanderCounts = new Map<Id, number>();
+  /** What each placard shows, as of the last furniture refresh. */
+  private placards: NightScene['placards'] = [];
   private readonly worldActors = new Container();
   private readonly screenActors = new Container();  // fixed (the hand + the stack pile)
   private readonly actors = new Map<string, CardActor>();
@@ -1107,17 +1120,17 @@ export class TableScene implements DirectorSink {
     return { x: a.placement.x, y: a.placement.y };
   }
 
-  /** A seat's world anchor (its nameplate centre) — the target for life/damage
+  /** A seat's world anchor (its placard's centre) — the target for life/damage
    *  numbers, mana pips, and combat arrows aimed at a player. */
   private seatPoint(playerId: Id | undefined, state: GameState): Point | undefined {
     if (playerId === undefined) return undefined;
     const seat = seatLayouts(state).find(s => s.player.id === playerId);
     if (seat === undefined) return undefined;
-    return { x: seat.nameplate.x + NAMEPLATE.w / 2, y: seat.nameplate.y + NAMEPLATE.h / 2 };
+    return { x: seat.placard.x + PLACARD.w / 2, y: seat.placard.y + PLACARD.h / 2 };
   }
 
   /** §9 combat damage: everyone punching `targetId` lunges at it — an attacker
-   *  hits the defending player's nameplate, or falls just short into the blocker
+   *  hits the defending player's placard, or falls just short into the blocker
    *  that stopped it; a blocker punches back at its attacker (the pair clash
    *  head-on when they trade). The lunge is a render-only there-and-back on the
    *  actor. Returns the time until the strike lands, so the caller can put the
@@ -1132,9 +1145,9 @@ export class TableScene implements DirectorSink {
       else if (g.blockerIds.includes(targetId)) punchers.push(...g.attackerIds);
       else if (g.attackerIds.includes(targetId)) punchers.push(...g.blockerIds);
     }
-    // Fall short of a card so the faces meet edge-on; a nameplate is flat, so the
+    // Fall short of a card so the faces meet edge-on; a placard is flat, so the
     // punch stops at its rim and reads as rapping the plate itself.
-    const stopShort = isPlayer ? NAMEPLATE.h / 2 + 14 : 58;
+    const stopShort = isPlayer ? PLACARD.h / 2 + 14 : 58;
     let impact = 0;
     for (const id of punchers) {
       const actor = this.actorByObject(id, 'battlefield');
@@ -1193,7 +1206,7 @@ export class TableScene implements DirectorSink {
   }
 
   /** The on-screen point of a stack item's target: a live actor's projected centre
-   *  (permanent or another stack card), else a player's projected nameplate. */
+   *  (permanent or another stack card), else a player's projected placard. */
   private targetAnchor(id: Id, state: GameState, preset: CameraPreset): Point | undefined {
     const actor = this.actorByObject(id);
     if (actor !== undefined) return centreOf(actor.bounds());
@@ -2112,10 +2125,11 @@ export class TableScene implements DirectorSink {
   /** What a point-drag release landed on, as an id the shared affordance/intent
    *  layer can judge (§5.1: "a nameplate, quadrant, or planeswalker/battle" —
    *  §5.3 blockers: the attacking creature). Precedence: an actor that is a
-   *  live candidate of the pending chooseTargets → a nameplate's player → any
-   *  other actor hit → the quadrant's seat. The legality check stays with
-   *  pointTarget/the intent buffer — an off-target drop records an intent that
-   *  expires harmlessly. */
+   *  live candidate of the pending chooseTargets → a nameplate's or placard's
+   *  player → any other actor hit → the quadrant's seat. Cards can lie on a placard
+   *  (spots reach the seam); one there wins unless that player is a candidate.
+   *  The legality check stays with pointTarget/the intent buffer — an off-target
+   *  drop records an intent that expires harmlessly. */
   private dropTargetAt(p: Point, sourceId: Id): Id | undefined {
     const pending = this.currentPrompt?.pending;
     const candidates = pending?.kind === 'chooseTargets' ? new Set(pending.candidates) : undefined;
@@ -2131,8 +2145,9 @@ export class TableScene implements DirectorSink {
       const w = screenToWorld(this.director.cameraPreset(), p);
       const seats = seatLayouts(state);
       for (const seat of seats) {
-        const plate: Rect = { x: seat.nameplate.x, y: seat.nameplate.y, w: NAMEPLATE.w, h: NAMEPLATE.h };
-        if (rectContains(plate, w)) return seat.player.id;
+        const { id } = seat.player;
+        if (rectContains(seat.nameplate, w)) return id;
+        if (rectContains(seat.placard, w) && (anyHit === undefined || candidates?.has(id) === true)) return id;
       }
       if (anyHit !== undefined) return anyHit;
       const seat = seats.find(s => rectContains(s.quadrant, w));
@@ -2301,17 +2316,17 @@ export class TableScene implements DirectorSink {
     // worldLayer is identity now — the tap arrives in screen space; unproject it
     // through the live camera (perspective included) to hit-test the quadrants.
     const local = screenToWorld(this.director.cameraPreset(), { x: e.global.x, y: e.global.y });
-    // §5.2: a nameplate is a click target while its player is a chooseTargets
-    // candidate ("Select defender", targeted removal at a player). Plates are
-    // furniture (eventMode none), so the tap falls through to the felt — catch
-    // it here before the camera-focus read. Precise on purpose: only the plate
-    // answers on a plain tap; the forgiving whole-quadrant drop belongs to the
+    // §5.2: a nameplate or placard is a click target while its player is a
+    // chooseTargets candidate ("Select defender", targeted removal at a player).
+    // Plates are furniture (eventMode none), so the tap falls through to the felt —
+    // catch it here before the camera-focus read. Precise on purpose: only the
+    // plates answer on a plain tap; the forgiving whole-quadrant drop belongs to the
     // drag release (dropTargetAt).
     const pending = this.currentPrompt?.pending;
     if (pending?.kind === 'chooseTargets' && this.currentPrompt?.inflight !== true) {
       for (const seat of seatLayouts(state)) {
-        const plate: Rect = { x: seat.nameplate.x, y: seat.nameplate.y, w: NAMEPLATE.w, h: NAMEPLATE.h };
-        if (rectContains(plate, local) && pending.candidates.includes(seat.player.id)) {
+        const onPlate = rectContains(seat.nameplate, local) || rectContains(seat.placard, local);
+        if (onPlate && pending.candidates.includes(seat.player.id)) {
           this.onObjectClick?.(seat.player.id);
           return;
         }
@@ -2359,7 +2374,7 @@ export class TableScene implements DirectorSink {
   }
 
   /** Draw a ping's ripple in the pinger's seat color. A card with no place on the
-   *  felt (a spell on the stack, or one already gone) ripples on their nameplate.
+   *  felt (a spell on the stack, or one already gone) ripples on their placard.
    *  Information, not juice, so reduced motion does not silence it. Nothing in a
    *  hidden tab: the ticker is stopped there, so ripples would pile up and all
    *  play at once on return. */
@@ -2385,7 +2400,7 @@ export class TableScene implements DirectorSink {
    *  tracks the live stack and never outlives its reason (the spell resolves off the
    *  stack → its target drops out → the lens returns to the pin/follow). Screen-space
    *  objects (your hand) are always visible; only felt anchors — a permanent's
-   *  placement or a targeted player's nameplate — contribute points. */
+   *  placement or a targeted player's placard — contribute points. */
   private syncCameraFocus(state: GameState | undefined): void {
     const pts: Point[] = [];
     const prompt = this.currentPrompt;
@@ -2593,12 +2608,19 @@ export class TableScene implements DirectorSink {
    *  which are kept between refreshes and only re-rastered when they change. */
   private drawFurniture(state: GameState): void {
     this.shapeSpecs = [];
+    this.placards = [];
     this.furnitureLabels.begin();
     this.rememberCommanders(state);
     this.repaint = true;
     for (const seat of seatLayouts(state)) {
+      const mine = seat.player.id === state.me.playerId;
+      this.shapeSpecs.push({
+        rect: seat.mat,
+        stroke: { width: mine ? 4 : 3, color: seatColorNumber(state, seat.player.id), alpha: mine ? 1 : 0.75 },
+      });
       this.drawPiles(seat);
       this.drawNameplate(seat, state);
+      this.drawPlacard(seat, state);
       this.drawHandCount(seat, state.me.playerId);
     }
     this.furnitureLabels.end();
@@ -2677,12 +2699,19 @@ export class TableScene implements DirectorSink {
   private rememberCommanders(state: GameState): void {
     if (this.commanderMemoGame !== state.gameId) {
       this.commanderMemo.clear();
+      this.commanderOwners.clear();
+      this.commanderCounts.clear();
       this.commanderMemoGame = state.gameId;
     }
     for (const p of state.players) {
       const seen = this.commanderMemo.get(p.id) ?? [];
       for (const name of commanderNames(p)) if (!seen.includes(name)) seen.push(name);
       if (seen.length > 0) this.commanderMemo.set(p.id, seen);
+      for (const c of p.commandZone) {
+        if (c.kind !== 'commander' || this.commanderOwners.has(c.id)) continue;
+        this.commanderOwners.set(c.id, p.id);
+        this.commanderCounts.set(p.id, (this.commanderCounts.get(p.id) ?? 0) + 1);
+      }
     }
   }
 
@@ -2691,13 +2720,9 @@ export class TableScene implements DirectorSink {
     const p = seat.player;
     const box = seat.nameplate;
     // §9 attack: the defending player carries the state directly — the plate turns
-    // to danger with the incoming unblocked damage on it (the chalk arrow on the
-    // felt can be occluded by cards).
-    const incoming = incomingUnblockedDamage(state, p.id);
-    // §5.2 T8: while this player is a chooseTargets candidate the plate rings
-    // like any candidate card (selected = in the multi-pick scratch) — it is
-    // clickable (felt tap) and a drag-release target, so it must look like one.
-    const target = this.plateTarget(p.id);
+    // to danger while unblocked damage is coming (the chalk arrow on the felt can
+    // be occluded by cards). The amount is on the placard.
+    const hit = incomingUnblockedDamage(state, p.id) > 0;
     // The plate is engraved brass, so it is lit from above: a lighter band over a
     // darker one, with the seam of light at the top edge (the mockup's
     // `linear-gradient(180deg, …)` — a keystoned quad can't carry a real gradient,
@@ -2705,7 +2730,6 @@ export class TableScene implements DirectorSink {
     // brighter with the bright-brass edge, which is how the mockup says "this seat
     // is you" without a label (#3).
     const mine = p.id === state.me.playerId;
-    const hit = incoming > 0;
     const face = hit ? HIT_FILL : mine ? OWN_FILL : BRASS_FILL;
     const faceLo = hit ? HIT_FILL_LO : mine ? OWN_FILL_LO : BRASS_FILL_LO;
     const plate = { x: box.x, y: box.y, w: n.w, h: n.h };
@@ -2716,17 +2740,13 @@ export class TableScene implements DirectorSink {
     });
     this.shapeSpecs.push({
       rect: plate,
-      stroke: target !== undefined
-        ? { width: target.selected ? 4 : 2.5, color: HL_TARGET, alpha: 1 }
-        : hit
-          ? { width: 2, color: DANGER, alpha: 1 }
-          : { width: 1.5, color: mine ? BRASS : BRASS_DIM, alpha: 1 },
+      stroke: this.alertStroke(p.id, hit) ?? { width: 1.5, color: mine ? BRASS : BRASS_DIM, alpha: 1 },
     });
-    const dead = p.flags?.dead === true || p.flags?.left === true;
+    const dead = isOut(p);
     // The plate reads left to right exactly as the mockup's does (§7.2 ".plate"):
-    // a turn mark, the life total at glance size, then who they are over what they
-    // are playing. The turn mark's gutter is reserved whether or not it is lit, so
-    // the plate does not reflow every time the turn passes.
+    // a turn mark, then who they are over what they are playing. The turn mark's
+    // gutter is reserved whether or not it is lit, so the plate does not reflow
+    // every time the turn passes.
     const cy = box.y + n.h / 2;
     if (state.turn.activePlayerId === p.id) {
       // Whose turn it is, on the seat itself — the ribbon says it in words, but the
@@ -2740,20 +2760,8 @@ export class TableScene implements DirectorSink {
         ax: 0.5, ay: 0.5, anchor: { x: box.x + PLATE_PAD + 6, y: cy },
       });
     }
-    // Life is the number you glance at across the table, so it is the big, bright
-    // thing on the plate — bright brass, as the mockup's `.life` does.
-    const lifeX = box.x + PLATE_PAD + PLATE_MARK_GUTTER;
-    const life = this.furnitureLabels.put(`${p.id}:life`, {
-      text: `${p.life}`,
-      style: {
-        fontFamily: 'Georgia, serif', fontSize: 34,
-        fill: hit ? DMG_INK : dead ? 0x8a8375 : BRASS_HI, fontWeight: '700',
-      },
-      ax: 0, ay: 0.5, anchor: { x: lifeX, y: cy },
-    });
-    // The name/commander column starts past whatever life actually measured (a
-    // three-digit total is a real thing) and owns the rest of the plate.
-    const whoX = lifeX + labelWidth(life.node) + 11;
+    // The name/commander column owns the rest of the plate.
+    const whoX = box.x + PLATE_PAD + PLATE_MARK_GUTTER;
     const whoRoom = box.x + n.w - PLATE_PAD - whoX;
     const commander = this.commanderMemo.get(p.id)?.join(' & ');
     this.furnitureLabels.put(`${p.id}:name`, {
@@ -2774,29 +2782,105 @@ export class TableScene implements DirectorSink {
         maxWidth: whoRoom,
       });
     }
-    const chips: SeatChip[] = commanderDamageRows(state, p).map(row => {
-      const short = (row.commander.split(/[ ,]/)[0] ?? row.commander).slice(0, 6);
-      return { key: `cmdr:${row.commander}`, label: `⚔ ${short} ${row.amount}`, tone: 'danger' as const };
-    });
-    if (incoming > 0) chips.unshift({ key: 'incoming', label: `⚔ ${incoming} incoming`, tone: 'danger' });
-    // Player counters (§6: poison, energy, experience, …) — visible where the
-    // player is, not buried in a panel (#26). Poison kills, so it reads as danger.
-    for (const c of p.counters ?? []) {
-      const icon = COUNTER_ICON[c.name.toLowerCase()] ?? c.name;
-      chips.push({ key: `counter:${c.name}`, label: `${icon} ${c.count}`, tone: c.name.toLowerCase() === 'poison' ? 'danger' : 'note' });
-    }
-    this.drawSeatChips(seat, chips);
+    // Player counters (§6: energy, experience, …) — visible where the player is,
+    // not buried in a panel (#26). Poison kills, so it is on the placard.
+    this.drawSeatChips(seat, (p.counters ?? []).filter(c => !isPoison(c)).map(c => ({
+      key: `counter:${c.name}`, label: `${COUNTER_ICON[c.name.toLowerCase()] ?? c.name} ${c.count}`,
+    })));
   }
 
-  /** Seat chips — commander damage per attacking commander (§6), the
-   *  incoming-unblocked-damage danger chip during combat (§9), and player
-   *  counters (#26) — so lethal (and energy) creeps up where the victim reads
-   *  it, without tracing a combat arrow. Laid in a strip on the *rail side* of
-   *  the plate (below a near seat, above a far seat), centred under it: the old
-   *  strip ran off the right of the plate, straight under an opponent's inboard
-   *  hand fan, which hid it (reviewed 2026-07-23). Chip boxes keystone; their
-   *  text billboards. Danger chips are the cold red pills; note chips read in
-   *  the plate's own brass so they never cry wolf. */
+  /** The seat's life and what kills it — incoming damage, commander damage per
+   *  commander in its owner's color (§6), poison — on a plate at the table
+   *  center, so the four totals read together (E3b §6.3). Life sits at the seam
+   *  end and the chips run outward from it; those that do not fit are counted in
+   *  a last `+N`. */
+  private drawPlacard(seat: SeatLayout, state: GameState): void {
+    const p = seat.player;
+    const box = seat.placard;
+    const incoming = incomingUnblockedDamage(state, p.id);
+    this.shapeSpecs.push({
+      rect: box,
+      fill: { color: BRASS_FILL_LO, alpha: 1 },
+      stroke: this.alertStroke(p.id, incoming > 0)
+        ?? { width: 2, color: seatColorNumber(state, p.id), alpha: 1 },
+    });
+
+    const cy = box.y + box.h / 2;
+    const seamAtRight = seat.corner.left;
+    // A distance from the seam end, as a table x.
+    const at = (d: number): number => (seamAtRight ? box.x + box.w - d : box.x + d);
+    const life = this.furnitureLabels.put(`${p.id}:life`, {
+      text: `${p.life}`,
+      style: {
+        fontFamily: 'Georgia, serif', fontSize: 30, fontWeight: '700',
+        fill: incoming > 0 ? DMG_INK : isOut(p) ? 0x8a8375 : BRASS_HI,
+      },
+      ax: seamAtRight ? 1 : 0, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy },
+    });
+
+    // A chip is measured by putting its label; the ones not chosen are then hidden.
+    const measured: (PlacardChip & { item: FurnitureLabel; w: number })[] = [];
+    const put = (chip: PlacardChip) => {
+      const label = this.furnitureLabels.put(`${p.id}:placard:${chip.key}`, {
+        text: chip.label,
+        style: { fontFamily: 'ui-monospace, monospace', fontSize: 16, fill: chip.ink, fontWeight: '700' },
+        ax: 0.5, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy },
+      });
+      const placed = { ...chip, item: label, w: Math.round(labelWidth(label.node)) + 10 };
+      measured.push(placed);
+      return placed;
+    };
+    const all = this.placardChips(p, state, incoming).map(put);
+    const start = PLACARD_PAD + labelWidth(life.node) + PLACARD_LIFE_GAP;
+    const fits = (chips: { w: number }[]): boolean =>
+      start + chips.reduce((sum, c) => sum + c.w, 0) + PLACARD_CHIP_GAP * (chips.length - 1) <= box.w - PLACARD_PAD;
+    let chips = all;
+    for (let kept = all.length - 1; kept >= 0 && !fits(chips); kept--) {
+      const label = `+${all.length - kept}`;
+      const more = put({ key: label, label, fill: BRASS_FILL, edge: BRASS, ink: INK });
+      chips = [...all.slice(0, kept), more];
+    }
+    for (const c of measured) c.item.node.visible = chips.includes(c);
+
+    let d = start;
+    for (const c of chips) {
+      const x = seamAtRight ? at(d + c.w) : at(d);
+      this.shapeSpecs.push({
+        rect: { x, y: cy - PLACARD_CHIP_H / 2, w: c.w, h: PLACARD_CHIP_H },
+        fill: { color: c.fill, alpha: 1 },
+        ...(c.edge !== undefined && { stroke: { width: 1, color: c.edge, alpha: 1 } }),
+      });
+      c.item.anchor = { x: x + c.w / 2, y: cy };
+      d += c.w + PLACARD_CHIP_GAP;
+    }
+    this.placards.push({ playerId: p.id, rect: box, life: p.life, chips: chips.map(c => c.label) });
+  }
+
+  private placardChips(p: Player, state: GameState, incoming: number): PlacardChip[] {
+    const danger = { fill: DMG_FILL, edge: DMG_EDGE, ink: DMG_INK };
+    const chips: PlacardChip[] = [];
+    if (incoming > 0) chips.push({ key: 'incoming', label: `⚔ ${incoming}`, ...danger });
+    for (const row of commanderDamageRows(state, p, this.commanderOwners)) {
+      const { ownerId } = row;
+      const key = `cmdr:${row.commanderId}`;
+      if (ownerId === undefined) { chips.push({ key, label: `${row.amount}`, ...danger }); continue; }
+      const fill = seatColorNumber(state, ownerId);
+      const named = (this.commanderCounts.get(ownerId) ?? 0) > 1;
+      chips.push({
+        key, label: named ? `${row.commander.slice(0, 3)} ${row.amount}` : `${row.amount}`,
+        fill, ink: isPale(fill) ? PALE_CHIP_INK : INK,
+      });
+    }
+    for (const c of p.counters ?? []) {
+      if (isPoison(c)) chips.push({ key: 'poison', label: `☠ ${c.count}`, ...danger });
+    }
+    return chips;
+  }
+
+  /** Player counters (#26), in a strip on the *rail side* of the plate (below a
+   *  near seat, above a far seat), centred under it: a strip running off the right
+   *  of the plate went straight under an opponent's inboard hand fan, which hid it
+   *  (reviewed 2026-07-23). Chip boxes keystone; their text billboards. */
   private drawSeatChips(seat: SeatLayout, chips_: SeatChip[]): void {
     if (chips_.length === 0) return;
     const h = 18;
@@ -2804,24 +2888,21 @@ export class TableScene implements DirectorSink {
     const centerX = seat.nameplate.x + NAMEPLATE.w / 2;
     const cy = seat.bandY + seat.out * (NAMEPLATE.h / 2 + h / 2 + 2);
     // The strip is centred, so a chip's x waits on every chip's measured width.
-    const chips = chips_.map(({ key, label, tone }) => {
+    const chips = chips_.map(({ key, label }) => {
       const item = this.furnitureLabels.put(`${seat.player.id}:chip:${key}`, {
         text: label,
-        style: {
-          fontFamily: 'ui-monospace, monospace', fontSize: 13,
-          fill: tone === 'danger' ? DMG_INK : INK, fontWeight: '700',
-        },
+        style: { fontFamily: 'ui-monospace, monospace', fontSize: 13, fill: INK, fontWeight: '700' },
         ax: 0, ay: 0.5, anchor: { x: centerX, y: cy },
       });
-      return { item, tone, w: Math.round(labelWidth(item.node)) + 12 };
+      return { item, w: Math.round(labelWidth(item.node)) + 12 };
     });
     const totalW = chips.reduce((s, c) => s + c.w, 0) + gap * (chips.length - 1);
     let x = centerX - totalW / 2;
     for (const chip of chips) {
       this.shapeSpecs.push({
         rect: { x, y: cy - h / 2, w: chip.w, h },
-        fill: { color: chip.tone === 'danger' ? DMG_FILL : BRASS_FILL, alpha: 1 },
-        stroke: { width: 1, color: chip.tone === 'danger' ? DMG_EDGE : BRASS, alpha: 1 },
+        fill: { color: BRASS_FILL, alpha: 1 },
+        stroke: { width: 1, color: BRASS, alpha: 1 },
       });
       chip.item.anchor = { x: x + 6, y: cy };
       x += chip.w + gap;
@@ -2846,6 +2927,7 @@ export class TableScene implements DirectorSink {
     const preset = this.director?.cameraPreset() ?? camera({ kind: 'table' }, this.size);
     return {
       actors,
+      placards: this.placards,
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {
@@ -2855,7 +2937,17 @@ export class TableScene implements DirectorSink {
     };
   }
 
-  /** Whether a player's nameplate rings as a chooseTargets candidate (§5.2),
+  /** The stroke that takes over the edge of a player's nameplate and placard: the
+   *  target ring while they are a chooseTargets candidate (§5.2 T8 — both are
+   *  clickable and drag-release targets, so they must look like one; heavier once
+   *  picked), else danger while they are being hit. */
+  private alertStroke(playerId: Id, hit: boolean): FurnitureShape['stroke'] {
+    const target = this.plateTarget(playerId);
+    if (target !== undefined) return { width: target.selected ? 4 : 2.5, color: HL_TARGET, alpha: 1 };
+    return hit ? { width: 2, color: DANGER, alpha: 1 } : undefined;
+  }
+
+  /** Whether a player's plates ring as a chooseTargets candidate (§5.2),
    *  and whether the multi-pick scratch already holds them. */
   private plateTarget(playerId: Id): { selected: boolean } | undefined {
     const prompt = this.currentPrompt;
@@ -2876,7 +2968,7 @@ export class TableScene implements DirectorSink {
       if (a.objectId === undefined || ids.includes(a.objectId)) continue;
       if (isClickable(affordanceFor(prompt, a.objectId))) ids.push(a.objectId);
     }
-    // Player candidates ring on their nameplates (§5.2), which are furniture,
+    // Player candidates ring on their plates (§5.2), which are furniture,
     // not actors — report them too or the no-dead-end poll reads a "Select
     // defender" ask as offering nothing.
     const pending = prompt.pending;
@@ -2913,6 +3005,20 @@ export class TableScene implements DirectorSink {
 /** One of my own hand cards; an opponent's lie on the felt. */
 function isHandCard(a: CardActor): boolean {
   return a.space === 'screen' && a.placement.zone === 'hand';
+}
+
+/** Dead, or gone from the game: their plates go gray. */
+function isOut(p: Player): boolean {
+  return p.flags?.dead === true || p.flags?.left === true;
+}
+
+function isPoison(c: { name: string }): boolean {
+  return c.name.toLowerCase() === 'poison';
+}
+
+/** Whether a fill is light enough to need dark ink. */
+function isPale(color: number): boolean {
+  return 0.299 * (color >> 16) + 0.587 * ((color >> 8) & 0xff) + 0.114 * (color & 0xff) > 160;
 }
 
 /** The centre of an on-screen bounding box (a projected actor face). */

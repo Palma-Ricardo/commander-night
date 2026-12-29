@@ -81,4 +81,4 @@ export { parseJoinHash, inviteUrl } from './deeplink';
 
 // Semantic test harness (§12) — the shared `window.__night` contract
 export { createCoreHarness, installHarness, sceneFromState } from './harness';
-export type { NightHarness, NightSnapshot, NightScene, SceneActor } from './harness';
+export type { NightHarness, NightSnapshot, NightScene, SceneActor, ScenePlacard } from './harness';

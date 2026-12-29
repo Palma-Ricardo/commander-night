@@ -71,6 +71,7 @@ function seat(id: string, name: string, human: boolean, life: number, opts: {
   handSize: number;
   librarySize: number;
   commanderDamage?: Player['commanderDamage'];
+  counters?: Player['counters'];
   manaPool?: Player['manaPool'];
 }): Player {
   return {
@@ -82,12 +83,14 @@ function seat(id: string, name: string, human: boolean, life: number, opts: {
     exile: [],
     commandZone: [opts.commander],
     ...(opts.commanderDamage !== undefined ? { commanderDamage: opts.commanderDamage } : {}),
+    ...(opts.counters !== undefined ? { counters: opts.counters } : {}),
   };
 }
 
-// Two opponents' commanders are hoisted so You can carry commander damage from
-// them (the plate chips, T4): the *same* object must sit in the dealer's command
+// Three commanders are hoisted so players can carry commander damage from them
+// (the placard chips): the *same* object must sit in the dealer's command
 // zone for the name to resolve (commanderDamageRows → objectName).
+const muldrotha = commander('Muldrotha, the Gravetide', 'ecc', '128', ['B', 'G', 'U'], '{3}{B}{G}{U}', ['6', '6']);
 const krenko = commander('Krenko, Mob Boss', 'fdn', '204', ['R'], '{2}{R}{R}', ['3', '3']);
 const martaCmdr = commander('Elenda, the Dusk Rose', 'lcc', '268', ['W', 'B'], '{2}{W}{B}', ['1', '0']);
 
@@ -146,7 +149,7 @@ const GRAVEYARD: Card[] = [
 ];
 
 const you = seat('p1', 'You', true, 34, {
-  commander: commander('Muldrotha, the Gravetide', 'ecc', '128', ['B', 'G', 'U'], '{3}{B}{G}{U}', ['6', '6']),
+  commander: muldrotha,
   battlefield: [
     perm('p1', land('Forest', ['G'])),
     perm('p1', land('Forest', ['G'])),
@@ -205,6 +208,12 @@ const tom = seat('p3', 'Tom', false, 40, {
   // Seventeen held — past OPP_HAND_MAX, so Tom's fan is the elided one (#11): ten
   // backs whose ends dissolve, with the real number beside them in plate ink.
   handSize: 17, librarySize: 74,
+  // Red and yellow chips beside a danger one, for judging the colors together.
+  commanderDamage: [
+    { fromCommanderId: muldrotha.id, amount: 12 },
+    { fromCommanderId: krenko.id, amount: 6 },
+  ],
+  counters: [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }],
 });
 
 const marta = seat('p4', 'Marta', false, 31, {
@@ -216,9 +225,6 @@ const marta = seat('p4', 'Marta', false, 31, {
       { manaCost: '{4}', subtypes: ['Golem'], power: '2', toughness: '2' })),
   ],
   handSize: 3, librarySize: 68,
-  // Marta is a left-corner seat, so her held fan sits to the right of the plate —
-  // right where the commander-damage strip used to run, hiding it. Krenko has been
-  // swinging (the strip now sits on the rail side of the plate, clear of the fan).
   commanderDamage: [{ fromCommanderId: krenko.id, amount: 15 }],
 });
 
