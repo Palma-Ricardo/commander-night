@@ -3238,6 +3238,11 @@ function arcForMove(verb: Verb | undefined, space: ActorSpace, to: Zone | undefi
  *  attack: the defender's plate carries the threat directly). Non-numeric power
  *  ("*") counts as 0 — an understatement beats a NaN. */
 function incomingUnblockedDamage(state: GameState, playerId: Id): number {
+  // The groups stay in state.combat until combat ends, but by these steps the damage
+  // has been dealt. The first-strike step keeps the count: the regular strike is still
+  // to come, and the wire does not say which attackers have hit.
+  const step = state.turn.step;
+  if (step === 'COMBAT_DAMAGE' || step === 'END_COMBAT') return 0;
   let total = 0;
   for (const g of state.combat ?? []) {
     if (g.defenderId !== playerId || g.blocked) continue;

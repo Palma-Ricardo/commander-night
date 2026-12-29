@@ -4,7 +4,9 @@
 // redraws furniture when the ease finishes, so an older state would stay up.
 
 import { describe, expect, it } from 'vitest';
-import type { CombatGroup, GameState, PromptStoreState } from '@night/core';
+import { seatColorNumber, type CombatGroup, type GameState, type PromptStoreState } from '@night/core';
+import type { Rect } from '../src/layout/types';
+import { seatLayouts } from '../src/layout/world';
 import { mkPlayer, mkState } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
 
@@ -56,5 +58,27 @@ describe('the incoming damage chip', () => {
     t.scene.resize();
     t.settle();
     expect(incomingOn(t)).toEqual(['⚔ 4']);
+  });
+
+  // The groups stay in the state until combat ends, past the damage they warn of.
+  const during = (step: GameState['turn']['step']) => {
+    const t = mountScene();
+    const state = attacking(1);
+    state.turn = { ...state.turn, phase: 'COMBAT', step };
+    t.scene.present(state);
+    t.settle();
+    const { placardSpecs } = t.inner as unknown as { placardSpecs: { rect: Rect; stroke?: { color: number } }[] };
+    const { x, y } = seatLayouts(state).find(s => s.player.id === 'p2')!.placard;
+    const edge = placardSpecs.find(s => s.rect.x === x && s.rect.y === y)!.stroke!.color;
+    return { chips: incomingOn(t), danger: edge !== seatColorNumber(state, 'p2') };
+  };
+
+  it('goes, with the danger edge, once the damage is dealt', () => {
+    expect(during('COMBAT_DAMAGE')).toEqual({ chips: [], danger: false });
+    expect(during('END_COMBAT')).toEqual({ chips: [], danger: false });
+  });
+
+  it('stays through first-strike damage: the regular strike is still to come', () => {
+    expect(during('FIRST_COMBAT_DAMAGE')).toEqual({ chips: ['⚔ 2'], danger: true });
   });
 });

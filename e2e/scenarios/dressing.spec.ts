@@ -90,10 +90,8 @@ test('placards show each life; one is attacked by a click on it and counts the d
   await answer(page, { type: 'confirm', value: true }, declared.pending.promptId);
 
   await passUntil(page, async () => (await seat(page, 'AI 1')).life === 37);
-  await expect.poll(async () => {
-    const shown = await placards(page);
-    return Object.fromEntries(Object.entries(shown).map(([name, p]) => [name, p.life]));
-  }, { timeout: STEP_MS }).toEqual({ Hero: 40, 'AI 1': 37, 'AI 2': 40, 'AI 3': 40 });
+  await expect.poll(() => placards(page), { timeout: STEP_MS, message: 'dealt, and no longer on its way' })
+    .toEqual({ Hero: untouched, 'AI 1': { life: 37, chips: [] }, 'AI 2': untouched, 'AI 3': untouched });
 });
 
 test('a rest on a card opens its details, leaving closes them, and Alt needs no rest', async ({ page }) => {
