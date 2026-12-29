@@ -1,0 +1,7 @@
+{
+  "t": "table.placed",
+  "gameId": "g1",
+  "spots": [{ "card": "sig-1", "seat": "p1", "u": 0.25, "v": 0.5 }],
+  "by": "p1",
+  "live": true
+}

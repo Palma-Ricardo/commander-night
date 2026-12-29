@@ -125,6 +125,21 @@ class CodecTest {
     }
 
     @Test
+    void tableMoveNeedsEveryFieldNonNull() {
+        String full = "\"gameId\":\"g1\",\"card\":\"a\",\"u\":0.25,\"v\":0.5,\"final\":false";
+        ok("{\"t\":\"table.move\",\"id\":\"c1\"," + full + "}");
+        for (String field : new String[] {
+                "\"gameId\":\"g1\"", "\"card\":\"a\"", "\"u\":0.25", "\"v\":0.5", "\"final\":false"}) {
+            String name = field.substring(0, field.indexOf(':'));
+            for (String body : new String[] {
+                    full.replace(field, name + ":null"),
+                    full.replace(field, "\"other\":1")}) {
+                assertEquals("c1", bad("{\"t\":\"table.move\",\"id\":\"c1\"," + body + "}").re(), body);
+            }
+        }
+    }
+
+    @Test
     void missingRequiredFieldsAreBad() {
         assertEquals("c1", bad("""
                 {"t":"session.hello","id":"c1"}""").re());          // no v

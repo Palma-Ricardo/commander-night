@@ -43,6 +43,10 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         // table relay
         @JsonSubTypes.Type(value = TablePing.class, name = "table.ping"),
         @JsonSubTypes.Type(value = TablePinged.class, name = "table.pinged"),
+        @JsonSubTypes.Type(value = TableMove.class, name = "table.move"),
+        @JsonSubTypes.Type(value = TableTidy.class, name = "table.tidy"),
+        @JsonSubTypes.Type(value = TableLayoutMsg.class, name = "table.layout"),
+        @JsonSubTypes.Type(value = TablePlaced.class, name = "table.placed"),
 })
 public sealed interface Msg permits ClientMsg, ServerMsg {
 }

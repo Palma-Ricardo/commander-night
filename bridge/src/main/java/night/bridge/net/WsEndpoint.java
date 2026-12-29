@@ -21,7 +21,9 @@ import night.bridge.proto.LobbyReady;
 import night.bridge.proto.LobbyStart;
 import night.bridge.proto.PingTarget;
 import night.bridge.proto.ServerMsg;
+import night.bridge.proto.TableMove;
 import night.bridge.proto.TablePing;
+import night.bridge.proto.TableTidy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -188,6 +190,8 @@ public final class WsEndpoint {
             }
             case TablePing ignored -> // handled above, before the idempotency gate
                     throw new IllegalStateException("table.ping must not reach the idempotent command switch");
+            case TableMove c -> reply.accept(Err.re(c.id(), ErrorCode.BAD_MESSAGE, "not supported yet"));
+            case TableTidy c -> reply.accept(Err.re(c.id(), ErrorCode.BAD_MESSAGE, "not supported yet"));
             // Exhaustive over ClientMsg: a new command type fails to compile
             // here until it is routed to its owning executor (design §4).
         }

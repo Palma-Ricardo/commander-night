@@ -6,7 +6,8 @@ package night.bridge.proto;
  */
 public sealed interface ClientMsg extends Msg
         permits Hello, LobbyCreate, LobbyJoin, LobbyDeck, LobbyReady, LobbyStart,
-        GameAnswer, GameAction, GameResync, ChatSend, TablePing {
+        GameAnswer, GameAction, GameResync, ChatSend, TablePing,
+        TableMove, TableTidy {
 
     String id();
 }
