@@ -63,7 +63,8 @@ export function promptSpreadsStack(prompt: PromptStoreState | undefined, stack: 
 
 /** Whether the pending prompt asks to choose something on the stack: a hidden pile then
  *  shows itself, and the stack tab cannot hide it. Of the prompt kinds, only
- *  chooseTargets has candidates to pick.
+ *  chooseTargets has candidates to pick. An ability may be named by its own id, which
+ *  is not its card's: the card is its source.
  *
  *  Narrower than `promptSpreadsStack` because an ability on the stack has its source
  *  permanent's id. A mana rock with its trigger on the stack is playable at every
@@ -74,5 +75,6 @@ export function promptSpreadsStack(prompt: PromptStoreState | undefined, stack: 
 export function promptWantsStack(prompt: PromptStoreState | undefined, stack: readonly StackItem[]): boolean {
   const pending = prompt?.pending;
   return pending?.kind === 'chooseTargets'
-    && stack.some(({ card }) => card !== undefined && pending.candidates.includes(card.id));
+    && stack.some(({ id, card }) => pending.candidates.includes(id)
+      || (card !== undefined && pending.candidates.includes(card.id)));
 }

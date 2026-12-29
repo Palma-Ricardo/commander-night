@@ -408,8 +408,9 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
 /* ── stack tab (right edge) ──────────────────────────────────────────────── */
 
 /* Upright, to fit the margin beside the pile's front card. Its top is level with that
-   card's: centered above the hand band (handBandHeight), stackFrontHeight tall
-   (layout/screen.ts). On a short window the compass reaches lower than that. */
+   card's: centered above the hand band, a front card tall. `top` restates
+   handBandHeight and stackFrontHeight (layout/screen.ts): change both. On a short
+   window the compass reaches lower than that. */
 .stack-tab {
   position: fixed; right: var(--log-inset); z-index: 14;
   top: max(180px, calc((100vh - max(min(150px, 25vh), min(300px, 22vh)) - min(33vh, 25vw)) / 2));
@@ -418,6 +419,8 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
   background: #101511f2; border: 1px solid var(--border); border-right: none;
   border-radius: 8px 0 0 8px; box-shadow: -6px 0 20px #0006;
 }
+/* Too short to fit above the log's handle on the same edge: stand beside it. */
+@media (max-height: 660px) { .stack-tab { right: var(--rail-w); } }
 .stack-tab:hover:not(:disabled) { border-color: var(--accent); }
 .stack-tab b { margin-inline-start: 0.35rem; color: var(--accent); }
 .stack-tab-pulse {

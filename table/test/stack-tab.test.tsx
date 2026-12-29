@@ -70,6 +70,19 @@ describe('the stack tab', () => {
   });
 });
 
+it('the tab is disabled while a prompt wants an ability by its own id, not its source\'s', () => {
+  const card = mkCard('Wolf', ['CREATURE'], { id: 'wolf' });
+  appStores.game.setState({
+    state: mkState([mkPlayer('p1', 'You')], 'p1', {
+      stack: [{ id: 'howl', controllerId: 'p1', kind: 'ability', text: [], card }],
+    }),
+  });
+  appActions.setSetting('stackHidden', true);
+  ask('howl');
+  expect(props().disabled).toBe(true);
+  expect(text()).toBe('Stack · 1');
+});
+
 it.each([
   ['priority', { kind: 'priority', canPass: true, playable: { shock: [{ kind: 'ability', text: 'Zap' }] } }],
   ['payMana', { kind: 'payMana', remaining: '{1}', sources: ['shock'], canCancel: true }],

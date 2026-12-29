@@ -115,6 +115,19 @@ describe('a prompt with a candidate on the hidden stack', () => {
     expect(t.pile()).toEqual([HIDDEN.x, HIDDEN.x]);
   });
 
+  it('shows the pile for an ability wanted by its own id, not its source\'s', () => {
+    const state = table([]);
+    state.stack = [{ id: 'howl', controllerId: 'p2', kind: 'ability', text: [], card: wolf }];
+    const t = setup(state);
+    t.scene.setPrompt(asking(['howl']));
+    t.settle();
+    expect(t.shown()).toBe(true);
+    expect(t.pile()).toEqual([stackAnchor(VP).x]);
+    t.scene.setPrompt(asking());
+    t.settle();
+    expect(t.pile()).toEqual([HIDDEN.x]);
+  });
+
   it('leaves it hidden when only the board is asked about', () => {
     const t = setup(table([shock]));
     t.scene.setPrompt(asking(['wolf']));

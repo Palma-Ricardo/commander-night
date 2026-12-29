@@ -39,7 +39,8 @@ export function LogPanel({ state }: { state: GameState }) {
   // read it so they sit left of the sidebar (open → its width; collapsed → the
   // slim reopen tab). setLogInset is the *camera* gutter, framing the felt clear
   // of the open panel — 0 when collapsed, so the felt spreads back under the thin
-  // tab; --log-inset is the same number for CSS. Re-measured on resize; retries for the async scene mount.
+  // tab; --log-inset is the same number for CSS. Re-measured on resize; retries for
+  // the async scene mount.
   //
   // Compact (phone): the open log is an *overlay drawer*, not a rail — it reserves
   // nothing, so the felt and the chrome stay where they are underneath it and

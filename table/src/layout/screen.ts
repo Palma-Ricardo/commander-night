@@ -47,7 +47,8 @@ export function isCompactViewport(viewport: Size): boolean {
 
 /** Height of the bottom band reserved for the hand. The camera fits the world
  *  into the viewport *above* this band, so every seat stays clear of the hand
- *  (design §13 exit criterion). Shared with the camera's safe area. */
+ *  (design §13 exit criterion). Shared with the camera's safe area. `.stack-tab` in
+ *  styles.css restates this formula: change both. */
 export function handBandHeight(viewport: Size): number {
   // The 150px floor is a desktop floor: on a 390px-tall landscape phone it ate
   // 40% of the screen. Below ~600px tall it relaxes to a quarter of the height
@@ -263,7 +264,8 @@ const STACK_DEPTH_CAP = 8;           // buried-item falloff saturates here (deep
  *  the top of the stack reads at the same commanding size on every display —
  *  bounded by a quarter of the *width* too, which only bites on a tall-narrow
  *  screen (w < 1.32·h, i.e. a portrait phone), where a third of the height was a
- *  card so wide its gutter left the felt ~70px (mobile §M2). */
+ *  card so wide its gutter left the felt ~70px (mobile §M2). `.stack-tab` in
+ *  styles.css restates this formula: change both. */
 function stackFrontHeight(viewport: Size): number {
   return Math.round(Math.min(viewport.h * 0.33, viewport.w * 0.25));
 }
