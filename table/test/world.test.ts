@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  displaySeats, layoutWorld, OPP_HAND_MAX, opponentHandHalfWidth, RAIL, seatLayouts, seatOfPlayer,
-  seatQuadrantRect, WORLD,
+  CARD_H, displaySeats, HAND_GAP, layoutWorld, MAT_INSET, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
+  PLACARD, PLACARD_GAP, RAIL, seatLayouts, seatOfPlayer, seatQuadrantRect, WORLD,
 } from '../src/layout/world';
 import type { Card, GameState, Id, Permanent, Spot } from '@night/core';
-import { slot, SPELLS, spotToWorld } from '../src/layout/board-rect';
+import { boardRect, slot, SPELLS, spotToWorld } from '../src/layout/board-rect';
 import type { PlacedActor, Point } from '../src/layout/types';
 import { cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
 
@@ -414,6 +414,76 @@ describe('seatLayouts furniture', () => {
         expect(a.x).toBeLessThanOrEqual(quad.x + quad.w + 60);
       }
     });
+  });
+});
+
+describe('table dressing: placards, mats and the nameplate (E3b)', () => {
+  const center: Point = { x: WORLD.w / 2, y: WORLD.h / 2 };
+  const seats = seatLayouts(fourSeats());
+
+  it('puts each placard in its quadrant\u2019s corner at the table center', () => {
+    expect(seats).toHaveLength(4);
+    for (const { placard: p, quadrant: q, corner } of seats) {
+      expect({ w: p.w, h: p.h }).toEqual(PLACARD);
+      expect(p.x).toBeGreaterThanOrEqual(q.x);
+      expect(p.x + p.w).toBeLessThanOrEqual(q.x + q.w);
+      expect(p.y).toBeGreaterThanOrEqual(q.y);
+      expect(p.y + p.h).toBeLessThanOrEqual(q.y + q.h);
+      // the edges facing the two seams
+      expect(corner.left ? center.x - (p.x + p.w) : p.x - center.x).toBe(PLACARD_GAP);
+      expect(corner.bottom ? p.y - center.y : center.y - (p.y + p.h)).toBe(PLACARD_GAP);
+    }
+  });
+
+  it('keeps the four placards apart', () => {
+    for (const [i, a] of seats.entries()) {
+      for (const b of seats.slice(i + 1)) {
+        const { placard: p } = a, { placard: o } = b;
+        expect(p.x < o.x + o.w && o.x < p.x + p.w && p.y < o.y + o.h && o.y < p.y + p.h).toBe(false);
+      }
+    }
+  });
+
+  it('keeps each placard between the seam and the first spell row', () => {
+    for (const seat of seats) {
+      const p = seat.placard;
+      const farEdge = seat.corner.bottom ? p.y + p.h : p.y;
+      const rowEdge = seat.boardTopY - seat.out * (CARD_H / 2);
+      expect(Math.abs(farEdge - center.y)).toBeLessThan(Math.abs(rowEdge - center.y));
+      // the row is on the board, so this is the board's own first row
+      const board = boardRect(seat);
+      expect(seat.boardTopY).toBeGreaterThan(board.y);
+      expect(seat.boardTopY).toBeLessThan(board.y + board.h);
+    }
+  });
+
+  it('fits the two zones kept clear at the center corner', () => {
+    expect(PLACARD.w + PLACARD_GAP).toBeLessThanOrEqual(180);   // CORNER_CLEAR
+    expect(PLACARD.h + PLACARD_GAP).toBeLessThanOrEqual(46);    // SEAM_MARGIN
+  });
+
+  it('insets each mat from its quadrant, so neighbors\u2019 mats are apart', () => {
+    expect(MAT_INSET).toBe(8);
+    for (const { mat, quadrant: q } of seats) {
+      expect(mat).toEqual({ x: q.x + 8, y: q.y + 8, w: q.w - 16, h: q.h - 16 });
+    }
+    const [you, next, across, last] = seats.map(s => s.mat);
+    expect(you!.y - (next!.y + next!.h)).toBe(16);
+    expect(last!.y - (across!.y + across!.h)).toBe(16);
+    expect(last!.x - (you!.x + you!.w)).toBe(16);
+    expect(across!.x - (next!.x + next!.w)).toBe(16);
+  });
+
+  it('has a 200-wide nameplate that an opponent\u2019s fan still clears', () => {
+    expect(NAMEPLATE.w).toBe(200);
+    for (const seat of seats.slice(1)) {
+      const { nameplate: n, handFan } = seat;
+      expect(n.w).toBe(200);
+      const half = opponentHandHalfWidth(seat.player.handSize);
+      expect(half).toBeGreaterThan(0);
+      const gap = seat.corner.left ? handFan.x - half - (n.x + n.w) : n.x - (handFan.x + half);
+      expect(gap).toBeCloseTo(HAND_GAP);
+    }
   });
 });
 
