@@ -260,6 +260,13 @@ describe('board reachability (no-dead-end targets)', () => {
     expect(isBoardReachable(s, 'nobody-knows-this-id')).toBe(false);
   });
 
+  it('an ability on the stack is clickable as itself, not as its source card', () => {
+    const s = state();
+    s.stack = [{ id: 'dies-trigger', kind: 'ability', text: [], card: findObject(s, 'gy-1')! }];
+    expect(isBoardReachable(s, 'dies-trigger')).toBe(true);
+    expect(isBoardReachable(s, 'gy-1')).toBe(false);   // a face pile must still offer it
+  });
+
   it('unreachableCandidates strands exactly the pile/unknown ones, labelled', () => {
     const s = state();
     const stranded = unreachableCandidates(s, ['perm-1', 'gy-1', 'ghost-9']);

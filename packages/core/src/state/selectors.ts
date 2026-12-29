@@ -3,7 +3,7 @@
 // board affordances (§7: all object affordances derive from the pending
 // prompt, never from state). Pure functions — headless-testable, React-free.
 
-import type { Card, GameState, Id, LogEntry, Player, Step } from '../protocol/protocol';
+import type { Card, GameState, Id, LogEntry, Player, StackItem, Step } from '../protocol/protocol';
 import type { PromptStoreState } from '../stores/prompt';
 
 // ── players ──────────────────────────────────────────────────────────────────
@@ -45,6 +45,12 @@ export function findObject(state: GameState, id: Id): Card | undefined {
     if (hit) return hit;
   }
   return undefined;
+}
+
+/** The object a stack item is, as prompts name it: a spell is its card, but an ability
+ *  only shows its source's card and is named by its own id. */
+export function stackObjectId(item: StackItem): Id | undefined {
+  return item.kind === 'ability' ? item.id : item.card?.id;
 }
 
 export function objectName(state: GameState, id: Id): string | undefined {
@@ -223,7 +229,7 @@ export function isBoardReachable(state: GameState, id: Id): boolean {
     if (p.topCard?.id === id) return true;   // revealed library top renders on the pile (§6)
   }
   if (state.me.hand.some(c => c.id === id)) return true;
-  if (state.stack.some(s => s.id === id || s.card?.id === id)) return true;
+  if (state.stack.some(s => s.id === id || stackObjectId(s) === id)) return true;
   for (const w of [...(state.revealed ?? []), ...(state.lookedAt ?? [])]) {
     if (w.cards.some(c => c.id === id)) return true;
   }

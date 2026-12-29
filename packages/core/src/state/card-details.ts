@@ -7,10 +7,11 @@ import { findObject, objectName } from './selectors';
 export interface DetailLine { kind: 'types' | 'stats' | 'counter' | 'status' | 'link'; text: string }
 
 /** Lines in display order, each only when there is something to say; none for
- *  an id the state does not know. */
+ *  an id the state does not know. An ability on the stack gets its source's types. */
 export function cardDetails(state: GameState, objectId: Id): DetailLine[] {
   const card = findObject(state, objectId);
   if (card === undefined) return [];
+  const isAbility = state.stack.some(item => item.id === objectId && item.kind === 'ability');
   const perm = state.players.flatMap(p => p.battlefield).find(p => p.id === objectId);
   const lines: DetailLine[] = [];
   const add = (kind: DetailLine['kind'], text: string) => {
@@ -19,6 +20,7 @@ export function cardDetails(state: GameState, objectId: Id): DetailLine[] {
 
   const types = [...card.supertypes, ...card.types].map(titleCase).join(' ');
   add('types', [types, card.subtypes.join(' ')].filter(part => part !== '').join(' - '));
+  if (isAbility) return lines;   // the rest is about its source
   add('stats', stats(card, perm));
   for (const c of card.counters ?? []) add('counter', `${c.name} ×${c.count}`);
   add('status', statusFlags(card, perm).join(', '));

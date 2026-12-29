@@ -87,6 +87,13 @@ describe('cardDetails', () => {
     ]);
   });
 
+  it('says what an ability\'s source is, but not what has happened to it', () => {
+    const s = table([bears]);
+    s.stack = [{ id: 'howl', kind: 'ability', text: ['Howl'], card: bears }];
+    expect(cardDetails(s, 'howl')).toEqual([{ kind: 'types', text: 'Legendary Creature - Elf Druid' }]);
+    expect(cardDetails(s, 'bears')).toContainEqual({ kind: 'status', text: 'Tapped, Summoning sick' });
+  });
+
   it('is empty for an unknown id', () => {
     expect(cardDetails(table([bears]), 'nope')).toEqual([]);
   });

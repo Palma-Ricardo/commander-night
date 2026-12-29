@@ -12,6 +12,7 @@
 
 import type { createActions } from './net/actions';
 import type { AnswerValue, GameState, Id, Prompt, Zone } from './protocol/protocol';
+import { stackObjectId } from './state/selectors';
 import type { SocketStatus } from './stores/connection';
 import type { Ping } from './stores/pings';
 import type { SpotsState } from './stores/spots';
@@ -298,7 +299,9 @@ function cardsFromState(state: GameState | undefined): NightCard[] {
     for (const c of pl.exile) push(c, 'exile', pl.id);
     for (const c of pl.commandZone) push(c, 'command', pl.id);
   }
-  for (const s of state.stack) if (s.card !== undefined) push(s.card, 'stack', s.controllerId);
+  for (const s of state.stack) {
+    if (s.card !== undefined) push({ ...s.card, id: stackObjectId(s) ?? s.id }, 'stack', s.controllerId);
+  }
   return out;
 }
 
@@ -327,7 +330,7 @@ export function sceneFromState(state: GameState | undefined): NightScene {
     }
   }
 
-  for (const s of state.stack) push(s.id, 'stack', true, s.card?.id, s.controllerId);
+  for (const s of state.stack) push(s.id, 'stack', true, stackObjectId(s), s.controllerId);
 
   return { actors, placards: [], stackShown: true, animating: false };
 }
