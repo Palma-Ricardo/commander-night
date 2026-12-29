@@ -1,0 +1,13 @@
+name: controls-pass-until
+description: >
+  Three Accumulated Knowledge and the mana for all of them. With two on the stack the third can
+  still be cast, so Auto Pass holds and only Pass Until Response keeps passing. Opponents have
+  nothing to do.
+opponents: passive
+seats:
+  hero:
+    battlefield: [Island x6]
+    hand: [Accumulated Knowledge x3]
+  ai1: {}
+  ai2: {}
+  ai3: {}
