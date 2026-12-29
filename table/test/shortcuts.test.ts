@@ -11,6 +11,7 @@ const actions = vi.hoisted(() => ({
   setFullControl: vi.fn(),
   floatAllMana: vi.fn(),
   quickTap: vi.fn(),
+  ping: vi.fn(async () => {}),
 }));
 
 vi.mock('../src/app', async () => {
@@ -19,6 +20,7 @@ vi.mock('../src/app', async () => {
   return { appStores: createStores(memoryKV()), appActions: actions };
 });
 
+import type { PingTarget } from '@night/core';
 import { appStores } from '../src/app';
 import { createKeyHandlers } from '../src/chrome/shortcuts';
 import { demoKeyframe } from '../src/fixtures/keyframe';
@@ -133,6 +135,7 @@ describe('key handlers', () => {
     const scene = {
       focusSeat: vi.fn(), showTable: vi.fn(), scrollHandBy: vi.fn(),
       beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
+      pingTargetAtPointer: vi.fn((): PingTarget | undefined => ({ card: 'c1' })),
     };
     setActiveScene(scene as unknown as TableScene);
     return scene;
@@ -179,6 +182,43 @@ describe('key handlers', () => {
       keys.keyup(ev(key, BODY, mods));
       expect(actions.quickTap.mock.calls).toEqual([[['land1', 'land2']]]);
     });
+
+  it('ping what is under the pointer on Tab, once per press, keeping it from the browser', () => {
+    stubScene();
+    const keys = createKeyHandlers();
+    const [tab, repeat] = [ev('Tab', BODY), ev('Tab', BODY, { repeat: true })];
+    keys.keydown(tab);
+    keys.keydown(repeat);
+    expect(actions.ping.mock.calls).toEqual([[{ card: 'c1' }]]);
+    for (const e of [tab, repeat]) expect(e.preventDefault).toHaveBeenCalled();
+  });
+
+  it('keep Tab from the browser but send nothing with no target under the pointer', () => {
+    stubScene().pingTargetAtPointer.mockReturnValue(undefined);
+    const tab = ev('Tab', BODY);
+    createKeyHandlers().keydown(tab);
+    expect(actions.ping).not.toHaveBeenCalled();
+    expect(tab.preventDefault).toHaveBeenCalled();
+  });
+
+  it('leave Tab to a focused text field', () => {
+    stubScene();
+    const tab = ev('Tab', INPUT);
+    createKeyHandlers().keydown(tab);
+    expect(actions.ping).not.toHaveBeenCalled();
+    expect(tab.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('ping on Tab after the game is over', () => {
+    stubScene();
+    appStores.game.setState({
+      over: {
+        t: 'game.over', seq: 2, gameId: demoKeyframe.state.gameId, winnerPlayerIds: [], reason: 'r', finalState: true,
+      },
+    });
+    createKeyHandlers().keydown(ev('Tab', BODY));
+    expect(actions.ping).toHaveBeenCalledTimes(1);
+  });
 
   it('leave Ctrl+Q alone when Full Control is not held', () => {
     vi.useFakeTimers();

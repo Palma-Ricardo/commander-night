@@ -19,10 +19,11 @@ import {
 } from 'pixi.js';
 import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
 import type {
-  Card, GameEvent, GameState, Id, NightScene, Phase, SceneActor, ScryfallResolver, Step, Verb, Zone,
+  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver, Step, Verb, Zone,
 } from '@night/core';
 import { quickTapSources } from '@night/core/state/quicktap';
 import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer } from '@night/core/state/selectors';
+import { seatColor } from '@night/core/state/seat-colors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
 import { CardTextures, identityColor, type Tier } from '../render/textures';
@@ -32,6 +33,7 @@ import {
   NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
   opponentHandHalfWidth, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
+import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
@@ -56,6 +58,9 @@ import {
   highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
 } from './interaction';
+
+/** Zones whose cards every seat can see, so a ping may name one by id (§10.1). */
+const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(['battlefield', 'stack', 'graveyard', 'exile', 'command']);
 
 // ── the palette (design §7.2, Issues.txt #3) ─────────────────────────────────
 // Lifted from the mockup's `:root` (table-mockup-reference) rather than eyeballed.
@@ -2058,6 +2063,35 @@ export class TableScene implements DirectorSink {
    *  for a DOM prompt surface pinned to its subject (§5.4 chooseAbility). */
   anchorFor(objectId: Id): ScreenAnchor | undefined {
     return this.actorByObject(objectId)?.bounds();
+  }
+
+  /** What a ping from here points at (protocol §10.1): the public card under the
+   *  pointer, else the point on the felt. Undefined over a card in any hand, off
+   *  the felt, and with the pointer off the canvas. */
+  pingTargetAtPointer(): PingTarget | undefined {
+    const pointer = this.pointer;
+    const state = this.director?.presented;
+    if (pointer === undefined || state === undefined) return undefined;
+    const over = this.pointerOverKey !== undefined ? this.actors.get(this.pointerOverKey) : undefined;
+    if (over?.objectId !== undefined && PUBLIC_ZONES.has(over.placement.zone)) return { card: over.objectId };
+    for (const a of this.actors.values()) {
+      // A hand card scrolled out of the fan's window is not there to point at.
+      if (a.placement.zone !== 'hand' || (a.space === 'screen' && a.view.eventMode === 'none')) continue;
+      // `hitBounds` reads a hand card's position as screen px: your own hand only.
+      if (anchorContains(a.space === 'screen' ? a.hitBounds() : a.bounds(), pointer)) return undefined;
+    }
+    return worldToSeatPoint(seatLayouts(state), screenToWorld(this.director.cameraPreset(), pointer));
+  }
+
+  /** Draw a ping's ripple in the pinger's seat color. A card with no place on the
+   *  felt (a spell on the stack, or one already gone) ripples on their nameplate.
+   *  Information, not juice, so reduced motion does not silence it. */
+  showPing(ping: Ping, state: GameState): void {
+    const { target } = ping;
+    const world = 'card' in target
+      ? this.worldPointOf(target.card) ?? this.seatPoint(ping.playerId, state)
+      : seatPointToWorld(seatLayouts(state), target);
+    if (world !== undefined) this.effects.pingRipple(world, seatColor(state, ping.playerId));
   }
 
   /** §14: keep everything that must be seen in shot — pull back to the whole table

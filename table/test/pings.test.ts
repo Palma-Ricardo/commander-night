@@ -1,0 +1,151 @@
+// Pings on the table side: what the pointer is on, where a ripple is drawn, and
+// which entries of the pings store still need drawing.
+
+import { createPingsStore, seatColor, type Ping, type PingTarget } from '@night/core';
+import { describe, expect, it, vi } from 'vitest';
+import { worldToScreen } from '../src/camera/camera';
+import { followPings } from '../src/chrome/pings';
+import { seatPointToWorld } from '../src/layout/seat-point';
+import { NAMEPLATE, seatLayouts, WORLD } from '../src/layout/world';
+import type { Point } from '../src/layout/types';
+import type { CardActor } from '../src/render/CardActor';
+import type { Effects } from '../src/render/Effects';
+import { fourSeats, mkCard } from './helpers';
+import { mountScene, standInCanvas } from './scene-harness';
+
+standInCanvas();
+
+const SEAT_POINT: PingTarget = { seat: 'p2', u: 0.4, v: 0.6 };
+const ping = (n: number, target: PingTarget = SEAT_POINT): Ping => ({ n, playerId: 'p3', target });
+
+function table() {
+  const state = fourSeats();
+  state.stack = [{ id: 's1', controllerId: 'p2', kind: 'spell', text: [], card: mkCard('Shock', ['INSTANT'], { id: 'shock' }) }];
+  state.players[1]!.topCard = mkCard('Known Top', ['SORCERY'], { id: 'top' });
+  const m = mountScene();
+  const { scene } = m;
+  scene.present(state, []);
+  m.settle();
+  const inner = m.inner as unknown as {
+    pointer?: Point; effects: Effects; actors: Map<string, CardActor>;
+    director: typeof m.inner.director;
+    handleActorOver(a: CardActor, e: unknown): void;
+  };
+  const toScreen = (p: Point) => worldToScreen(inner.director.cameraPreset(), p);
+  /** Rest the pointer on an actor, as Pixi would report it. */
+  const hover = (a: CardActor): void => {
+    const b = a.bounds();
+    inner.pointer = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    inner.handleActorOver(a, { pointerType: 'mouse', buttons: 0 });
+  };
+  const actor = (find: (a: CardActor) => boolean) => [...inner.actors.values()].find(find)!;
+  return { state, scene, inner, toScreen, hover, actor };
+}
+
+describe('pingTargetAtPointer', () => {
+  it.each(['battlefield', 'graveyard', 'exile', 'command', 'stack'])('names a card in the %s zone', zone => {
+    const t = table();
+    const a = t.actor(x => x.placement.zone === zone);
+    t.hover(a);
+    expect(t.scene.pingTargetAtPointer()).toEqual({ card: a.objectId });
+  });
+
+  it.each(['p1', 'p2'])('is nothing over a card in the hand of %s', owner => {
+    const t = table();
+    t.hover(t.actor(a => a.placement.zone === 'hand'
+      && (owner === 'p1' ? a.space === 'screen' : a.placement.ownerId === owner)));
+    expect(t.scene.pingTargetAtPointer()).toBeUndefined();
+  });
+
+  it('is the felt point over a revealed library card, never its id', () => {
+    const t = table();
+    t.hover(t.actor(a => a.objectId === 'top'));
+    expect(t.scene.pingTargetAtPointer()).toMatchObject({ seat: 'p2' });
+  });
+
+  it('is the seat-relative point over bare felt', () => {
+    const t = table();
+    t.inner.pointer = t.toScreen(seatPointToWorld(seatLayouts(t.state), { seat: 'p2', u: 0.02, v: 0.02 })!);
+    const target = t.scene.pingTargetAtPointer() as { seat: string; u: number; v: number };
+    expect(target.seat).toBe('p2');
+    expect(target.u).toBeCloseTo(0.02, 6);
+    expect(target.v).toBeCloseTo(0.02, 6);
+  });
+
+  it('is nothing on the rail or with the pointer off the canvas', () => {
+    const t = table();
+    t.inner.pointer = t.toScreen({ x: WORLD.w / 2, y: 10 });
+    expect(t.scene.pingTargetAtPointer()).toBeUndefined();
+    t.inner.pointer = undefined;
+    expect(t.scene.pingTargetAtPointer()).toBeUndefined();
+  });
+});
+
+describe('showPing', () => {
+  const shown = (target: (t: ReturnType<typeof table>) => PingTarget, playerId = 'p3') => {
+    const t = table();
+    const ripple = vi.spyOn(t.inner.effects, 'pingRipple');
+    t.scene.showPing({ n: 1, playerId, target: target(t) }, t.state);
+    return { ...t, calls: ripple.mock.calls };
+  };
+
+  it('ripples on the card, in the color of the pinger', () => {
+    const { calls, state, actor } = shown(t => ({ card: t.state.players[1]!.battlefield[0]!.id }));
+    const { x, y } = actor(a => a.objectId === state.players[1]!.battlefield[0]!.id).placement;
+    expect(calls).toEqual([[{ x, y }, seatColor(state, 'p3')]]);
+  });
+
+  it('ripples on the table point', () => {
+    const { calls, state } = shown(() => SEAT_POINT);
+    expect(calls).toEqual([[seatPointToWorld(seatLayouts(state), SEAT_POINT as never), seatColor(state, 'p3')]]);
+  });
+
+  it('ripples on the plate of the pinger for a card with no place on the felt', () => {
+    const { calls, state } = shown(() => ({ card: 'gone' }));
+    const plate = seatLayouts(state).find(s => s.player.id === 'p3')!.nameplate;
+    expect(calls).toEqual([[
+      { x: plate.x + NAMEPLATE.w / 2, y: plate.y + NAMEPLATE.h / 2 }, seatColor(state, 'p3'),
+    ]]);
+  });
+
+  it('draws nothing for a seat that is not at the table', () => {
+    expect(shown(() => ({ seat: 'nobody', u: 0, v: 0 })).calls).toEqual([]);
+  });
+
+  it('leaves no effect behind once the ripple has run', () => {
+    const { inner } = shown(() => SEAT_POINT);
+    expect(inner.effects.active).toBe(true);
+    for (let i = 0; i < 100; i++) inner.director.tick(16);
+    expect(inner.effects.active).toBe(false);
+  });
+});
+
+describe('followPings', () => {
+  const follow = (...before: Ping[]) => {
+    const store = createPingsStore();
+    store.setState({ pings: before, count: before.length });
+    const drawn: number[] = [];
+    const stop = followPings(store, p => drawn.push(p.n));
+    const push = (n: number) => store.setState(s => ({ pings: [...s.pings, ping(n)].slice(-16), count: n }));
+    return { store, drawn, stop, push };
+  };
+
+  it('skips what was there before it, then draws each ping once', () => {
+    const f = follow(ping(1), ping(2));
+    f.push(3);
+    f.push(4);
+    f.store.setState({ count: 4 });   // a change that adds none
+    expect(f.drawn).toEqual([3, 4]);
+    f.stop();
+    f.push(5);
+    expect(f.drawn).toEqual([3, 4]);
+  });
+
+  it('starts over when a new game resets the count', () => {
+    const f = follow(ping(1), ping(2));
+    f.store.setState({ pings: [], count: 0 });
+    f.push(1);
+    f.push(2);
+    expect(f.drawn).toEqual([1, 2]);
+  });
+});

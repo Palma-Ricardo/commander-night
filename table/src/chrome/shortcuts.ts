@@ -9,6 +9,8 @@
 //  • Game shortcuts — the shared pure resolver (state/shortcuts.ts): Space pass,
 //    Enter primary or Pass Until Response, Shift+Enter/F4/F6 skips, Z takes a cast back,
 //    L phase strip, A all-attack, Esc decline a declinable prompt.
+//  • Tab — ping the card or table point under the pointer (protocol §10.1), also
+//    after the game is over, when the resolver above answers nothing.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
@@ -69,6 +71,16 @@ export function createKeyHandlers() {
     if (q({ type: 'up', repeat: false }) === 'quickTapEnd') getActiveScene()?.endQuickTapSelect();
     ctrl = createCtrlTracker();
     q = createQTracker(() => performance.now());
+  };
+
+  /** Kept from the browser on every press, or it would move the focus off the
+   *  table. A held Tab is one ping. */
+  const onTab = (e: KeyboardEvent): void => {
+    if (e.altKey || e.metaKey || (e.ctrlKey && !appStores.controls.getState().fullControlHeld)) return;
+    if (appStores.game.getState().state === undefined) return;
+    e.preventDefault();
+    const target = e.repeat ? undefined : getActiveScene()?.pingTargetAtPointer();
+    if (target !== undefined) void appActions.ping(target).catch(err => console.warn('[ping]', err));
   };
 
   const onShortcut = (e: KeyboardEvent) => {
@@ -149,7 +161,8 @@ export function createKeyHandlers() {
           qTimer = setTimeout(() => onQ(q({ type: 'down', repeat: true })), Q_HOLD_MS + 10);
         }
       }
-      onShortcut(e);
+      if (e.key === 'Tab') onTab(e);
+      else onShortcut(e);
     },
     keyup(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }

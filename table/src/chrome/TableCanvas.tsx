@@ -22,6 +22,7 @@ import { objectClick } from './interact';
 import { hoverCard, hideHover, hoverStore, zoomPreview } from './hover';
 import { setCameraHud } from './camera-store';
 import { closeInspect, inspectCard } from './inspect-store';
+import { followPings } from './pings';
 
 export function TableCanvas(): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -99,6 +100,12 @@ export function TableCanvas(): React.JSX.Element {
       const syncTaps = (): void => scene.setPendingTaps(pendingTaps(appStores.controls.getState()));
       syncTaps();
       unsubs.push(appStores.controls.subscribe(syncTaps));
+
+      // Every seat's pings, our own echo included (protocol §10.1).
+      unsubs.push(followPings(appStores.pings, ping => {
+        const { state } = appStores.game.getState();
+        if (state !== undefined) scene.showPing(ping, state);
+      }));
 
       observer = new ResizeObserver(() => scene.resize());
       observer.observe(host);
