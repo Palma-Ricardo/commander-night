@@ -5,6 +5,9 @@
 //
 // Nobody answers a prompt, so the game stands still at its opening asks and the
 // table under the pointer is the same from one step to the next.
+//
+// Each run leaves its game stranded on one of XMage's 10 game threads, as
+// two-browser does: restart the stack after about ten such runs on one server.
 
 import { expect, test, type Page } from '@playwright/test';
 import type { NightHarness } from '@night/core/harness';
@@ -118,7 +121,7 @@ test('two browsers: pings reach both seats, bursts are limited, chat raises the 
   console.log(`[social] ${settled.length - 1} of ${TABS} pings relayed`);
   expect(settled.length - 1).toBeLessThan(TABS);
   expect(settled.slice(1).every(p => p.playerId === idB)).toBe(true);
-  expect(await pings(pageB)).toEqual(settled);
+  await expect.poll(() => pings(pageB)).toEqual(settled);
 
   expect(errorsA).toEqual([]);
   expect(errorsB).toEqual([]);
