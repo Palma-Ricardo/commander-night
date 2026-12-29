@@ -495,6 +495,20 @@ export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id 
     return null;
   }, at);
 
+/** The middle of a player's life placard, CSS px, as the camera shows it now. Like
+ *  cardUnder it reads the live scene, so it needs the dev server. */
+export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: number }> =>
+  page.evaluate(async id => {
+    const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
+      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+    const scene = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
+    const { worldToScreen } = await import(/* @vite-ignore */ loaded('/src/camera/camera.ts'));
+    const { rect: r } = window.__night!.scene().placards.find(p => p.playerId === id)!;
+    const at = worldToScreen(scene.director.cameraPreset(), { x: r.x + r.w / 2, y: r.y + r.h / 2 });
+    const box = scene.app.canvas.getBoundingClientRect();
+    return { x: at.x + box.left, y: at.y + box.top };
+  }, playerId);
+
 /** Drag a card by its center, `by` CSS px from where it lies, with the real mouse.
  *  `drop: false` leaves the button down. Each step gets a frame of its own, because
  *  the table reads the pointer once per frame. Fails if the press would not reach the
