@@ -27,9 +27,13 @@ export type {
   ResumeAnchor,
   SessionState,
   SettingsState,
+  LastPlaced,
+  Spot,
+  SpotsState,
 } from './stores';
 export { freshGame } from './stores/game';
 export { createPingsStore } from './stores/pings';
+export { createSpotsStore } from './stores/spots';
 export { freshControls, isFullControl } from './stores/controls';
 export { DEFAULT_SETTINGS } from './stores/settings';
 export { browserKV, memoryKV, KEYS } from './stores/storage';

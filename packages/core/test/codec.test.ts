@@ -210,6 +210,29 @@ describe('game.action (client → server)', () => {
   });
 });
 
+describe('table spots (§10.2)', () => {
+  const spot = { card: 'sig-1', seat: 'p1', u: 0.25, v: 0.5 };
+  const frames = (spots: unknown) => [
+    { t: 'table.layout', gameId: 'g1', spots },
+    { t: 'table.placed', gameId: 'g1', spots },
+  ];
+
+  it('rejects a malformed spot in both modes', () => {
+    for (const bad of [{ ...spot, u: '0.5' }, { ...spot, card: 7 }, { card: 'sig-1', u: 0, v: 0 }]) {
+      for (const msg of frames([bad])) {
+        for (const strict of [true, false]) expect(decode(msg, { strict }).ok).toBe(false);
+      }
+    }
+  });
+
+  it('rejects an unknown field in strict mode only', () => {
+    for (const msg of frames([{ ...spot, z: 1 }])) {
+      expect(decode(msg, { strict: true }).ok).toBe(false);
+      expect(decode(msg, { strict: false }).ok).toBe(true);
+    }
+  });
+});
+
 describe('table.pinged target (§10.1)', () => {
   const pinged = (target: unknown) => ({ t: 'table.pinged', gameId: 'g1', playerId: 'p1', target });
 

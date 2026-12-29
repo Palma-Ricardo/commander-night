@@ -466,6 +466,9 @@ const pingTargetC: Check = (v, p, c) => {
   ('card' in v ? pingCardC : pingPointC)(v, p, c);
 };
 
+// §10.2
+const cardSpotC = obj({ req: { card: idc, seat: idc, u: num, v: num } });
+
 const serverChecks: Record<string, Check> = {
   'ack': obj({ req: { t: lit('ack'), re: str } }),
   'error': obj({
@@ -501,6 +504,13 @@ const serverChecks: Record<string, Check> = {
   }),
   'table.pinged': obj({
     req: { t: lit('table.pinged'), gameId: idc, playerId: idc, target: pingTargetC },
+  }),
+  'table.layout': obj({
+    req: { t: lit('table.layout'), gameId: idc, spots: arr(cardSpotC) },
+  }),
+  'table.placed': obj({
+    req: { t: lit('table.placed'), gameId: idc, spots: arr(cardSpotC) },
+    opt: { by: idc, live: bool },
   }),
   'game.over': obj({
     req: { t: lit('game.over'), seq: num, gameId: idc, winnerPlayerIds: arr(idc), reason: str, finalState: lit(true) },

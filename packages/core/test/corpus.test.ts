@@ -22,7 +22,7 @@ const files = fs.readdirSync(samplesDir).filter(f => f.endsWith('.json')).sort()
 const SERVER_TYPES = new Set([
   'session.welcome', 'ack', 'error', 'lobby.state',
   'game.state', 'game.patch', 'game.prompt', 'game.promptDone', 'game.log', 'game.over',
-  'scenario.ready', 'table.pinged',
+  'scenario.ready', 'table.pinged', 'table.layout', 'table.placed',
 ]);
 
 // filename → builder invocation reproducing it. The mint is pinned to the sample's
@@ -49,6 +49,9 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
   'chat.send.json': c => cmd.chatSend(c, { gameId: 'g1', text: 'gg — that Lathril swing was brutal' }),
   'table.ping.card.json': c => cmd.tablePing(c, { gameId: 'g1', target: { card: 'sig-1' } }),
   'table.ping.point.json': c => cmd.tablePing(c, { gameId: 'g1', target: { seat: 'p2', u: 0.25, v: 0.5 } }),
+
+  'table.move.json': c => cmd.tableMove(c, { gameId: 'g1', card: 'sig-1', u: 0.25, v: 0.5, final: true }),
+  'table.tidy.json': c => cmd.tableTidy(c, { gameId: 'g1' }),
 
   'game.answer.confirm.json': c => cmd.gameAnswer(c, {
     gameId: 'g1', promptId: 41, answer: { type: 'confirm', value: false },
@@ -95,8 +98,8 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
 };
 
 describe('conformance corpus', () => {
-  it('holds the complete 62-sample set', () => {
-    expect(files.length).toBe(62);
+  it('holds the complete 66-sample set', () => {
+    expect(files.length).toBe(66);
   });
 
   it('covers every sample in exactly one direction', () => {

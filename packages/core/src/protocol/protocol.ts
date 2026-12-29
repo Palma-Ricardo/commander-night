@@ -384,6 +384,14 @@ export type PingTarget =
 export interface TablePing { t:'table.ping'; id: string; gameId: Id; target: PingTarget }        // client → server
 export interface TablePinged { t:'table.pinged'; gameId: Id; playerId: Id; target: PingTarget }  // server → every seat
 
+// ── §10.2 Table relay: positions ─────────────────────────────────────────────
+
+export type CardSpot = { card: Id; seat: Id; u: number; v: number };              // u, v in [0,1]
+export interface TableMove { t:'table.move'; id: string; gameId: Id; card: Id; u: number; v: number; final: boolean }  // client → server
+export interface TableTidy { t:'table.tidy'; id: string; gameId: Id }                                // client → server
+export interface TableLayoutMsg { t:'table.layout'; gameId: Id; spots: CardSpot[] }                  // server → one seat: the whole table
+export interface TablePlaced { t:'table.placed'; gameId: Id; spots: CardSpot[]; by?: Id; live?: boolean } // server → seat: these cards are now here
+
 // ── §11 Game end ─────────────────────────────────────────────────────────────
 
 export interface GameOver { t:'game.over'; seq: number; gameId: Id;
@@ -405,9 +413,9 @@ export type ErrorCode =
 export type ServerMsg =
   | Welcome | Ack | Err | LobbyState
   | StateKeyframe | StatePatch | Prompt | PromptDone | LogEntry | GameOver | ScenarioReady
-  | TablePinged;
+  | TablePinged | TableLayoutMsg | TablePlaced;
 
 export type ClientMsg =
   | Hello
   | LobbyCreate | LobbyJoin | LobbyDeck | LobbyReady | LobbyStart
-  | Resync | Answer | GameAction | ChatSend | TablePing;
+  | Resync | Answer | GameAction | ChatSend | TablePing | TableMove | TableTidy;

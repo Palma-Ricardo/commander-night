@@ -2,11 +2,12 @@
 // owning store. This module is the single place server events mutate stores;
 // replay (C1+) reuses it to re-drive stores headlessly.
 
-import type { LobbyState, LogEntry, ServerMsg } from '../protocol/protocol';
+import type { CardSpot, Id, LobbyState, LogEntry, ServerMsg } from '../protocol/protocol';
 import { applyKeyframe, applyStatePatch } from '../state/apply';
 import type { Stores } from '../stores';
 import { pushNotice } from '../stores/notices';
 import { emptyScratch, promptKey } from '../stores/prompt';
+import type { Spot } from '../stores/spots';
 import type { PendingCommands } from './pending';
 import type { SessionWriter } from './session';
 
@@ -204,6 +205,29 @@ export function route(msg: ServerMsg, ctx: RouteCtx): void {
       return;
     }
 
+    case 'table.layout': {
+      // the whole table: replaces what we hold, departed cards included
+      if (!inCurrentGame(stores, msg.gameId)) return;
+      stores.spots.setState({ spots: byCard(msg.spots), gameId: msg.gameId });
+      return;
+    }
+
+    case 'table.placed': {
+      // one before our first keyframe is dropped: that keyframe's layout carries it
+      if (!inCurrentGame(stores, msg.gameId)) return;
+      const { spots, lastPlaced } = stores.spots.getState();
+      stores.spots.setState({
+        spots: { ...spots, ...byCard(msg.spots) },
+        lastPlaced: {
+          n: (lastPlaced?.n ?? 0) + 1,
+          cards: msg.spots.map(s => s.card),
+          ...(msg.by === undefined ? {} : { by: msg.by }),
+          live: msg.live === true,
+        },
+      });
+      return;
+    }
+
     case 'game.over': {
       stores.game.setState({ over: msg });
       // The anchor survives game.over: a finished game stays resumable — and
@@ -243,6 +267,10 @@ function adoptSeatIdentity(stores: Stores, lobby: LobbyState): void {
 
 function inCurrentGame(stores: Stores, gameId: string): boolean {
   return stores.game.getState().state?.gameId === gameId;
+}
+
+function byCard(spots: CardSpot[]): Record<Id, Spot> {
+  return Object.fromEntries(spots.map(({ card, ...spot }) => [card, spot]));
 }
 
 function appendLog(stores: Stores, entry: LogEntry): boolean {
