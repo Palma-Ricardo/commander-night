@@ -10,3 +10,8 @@ export function seatColor(state: GameState, playerId: Id): string {
   const seat = state.players.findIndex(p => p.id === playerId);
   return SEAT_COLORS[seat < 0 ? SEAT_COLORS.length - 1 : seat % SEAT_COLORS.length]!;
 }
+
+/** `seatColor` as the number the canvas draws with. */
+export function seatColorNumber(state: GameState, playerId: Id): number {
+  return Number.parseInt(seatColor(state, playerId).slice(1), 16);
+}

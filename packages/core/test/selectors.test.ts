@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { decode } from '../src/protocol/codec';
-import type { GameState, LogEntry, Prompt, StateKeyframe } from '../src/protocol/protocol';
+import type { GameState, LogEntry, Permanent, Prompt, StateKeyframe } from '../src/protocol/protocol';
 import {
-  affordanceFor, combatLines, commanderDamageRows, commanderNames, findObject, isBoardReachable,
+  affordanceFor, combatLines, commanderDamageRows, commanderNames, commanderOwner, findObject, isBoardReachable,
   me, opponents,
   rematchCode, statusLine, targetName, unreachableCandidates,
 } from '../src/state/selectors';
@@ -79,13 +79,66 @@ describe('commander damage (data on the victim, §6)', () => {
     const s = state();
     const victim = s.players.find(p => p.id === 'p2')!;
     expect(commanderDamageRows(s, victim)).toEqual([
-      { commander: 'Lathril, Blade of the Elves', amount: 5 },
+      { commanderId: 'cmd-1', commander: 'Lathril, Blade of the Elves', amount: 5, ownerId: 'p1' },
     ]);
   });
 
   it('empty when absent', () => {
     const s = state();
     expect(commanderDamageRows(s, s.players[0]!)).toEqual([]);
+  });
+});
+
+describe('commander owners (§6)', () => {
+  const victimOf = (s: GameState) => s.players.find(p => p.id === 'p2')!;
+  /** The sample's commander moved from p1's command zone onto a battlefield. */
+  const cast = (s: GameState, controllerId: string) => {
+    const owner = s.players.find(p => p.id === 'p1')!;
+    const card = owner.commandZone[0]!;
+    owner.commandZone = [];
+    const perm: Permanent = { ...card, controllerId, tapped: false, commander: true };
+    s.players.find(p => p.id === controllerId)!.battlefield.push(perm);
+  };
+
+  it('is the player whose command zone holds it', () => {
+    const s = state();
+    s.players[1]!.commandZone = s.players[0]!.commandZone;
+    s.players[0]!.commandZone = [];
+    expect(commanderOwner(s, 'cmd-1')).toBe('p2');
+    expect(commanderDamageRows(s, victimOf(s))[0]).toMatchObject({ commanderId: 'cmd-1', ownerId: 'p2' });
+  });
+
+  it('comes from the battlefield once the commander is cast', () => {
+    const s = state();
+    cast(s, 'p1');
+    expect(commanderOwner(s, 'cmd-1')).toBe('p1');
+    expect(commanderDamageRows(s, victimOf(s))[0]!.ownerId).toBe('p1');
+  });
+
+  it('ignores a battlefield permanent not flagged as a commander', () => {
+    const s = state();
+    expect(commanderOwner(s, 'perm-1')).toBeUndefined();
+  });
+
+  it('falls back to the remembered owner when the commander is nowhere visible', () => {
+    const s = state();
+    s.players[0]!.commandZone = [];
+    expect(commanderDamageRows(s, victimOf(s), new Map([['cmd-1', 'p1']]))[0]!.ownerId).toBe('p1');
+  });
+
+  it('is unknown with no sighting and no memory', () => {
+    const s = state();
+    s.players[0]!.commandZone = [];
+    expect(commanderOwner(s, 'cmd-1')).toBeUndefined();
+    expect(commanderDamageRows(s, victimOf(s))).toEqual([
+      { commanderId: 'cmd-1', commander: 'unknown commander', amount: 5 },
+    ]);
+  });
+
+  it('keeps the remembered owner of a stolen commander', () => {
+    const s = state();
+    cast(s, 'p2');
+    expect(commanderDamageRows(s, victimOf(s), new Map([['cmd-1', 'p1']]))[0]!.ownerId).toBe('p1');
   });
 });
 

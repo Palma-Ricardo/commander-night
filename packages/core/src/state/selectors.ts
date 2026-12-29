@@ -87,7 +87,7 @@ export function stepLabel(step: Step | undefined): string {
 
 // ── commander damage (data lives on the victim, §6) ──────────────────────────
 
-export interface CommanderDamageRow { commander: string; amount: number }
+export interface CommanderDamageRow { commanderId: Id; commander: string; amount: number; ownerId?: Id }
 
 /** The commander(s) this state can see for a player, in the two places a
  *  commander is ever visible as one: the command zone, and the battlefield via
@@ -104,12 +104,34 @@ export function commanderNames(player: Player): string[] {
   return names;
 }
 
-export function commanderDamageRows(state: GameState, victim: Player): CommanderDamageRow[] {
+/** Whose commander an object is, as far as this state shows: the command zone
+ *  holding it, else the flagged permanent. The wire has no owner field, so the
+ *  latter answers with the controller. */
+export function commanderOwner(state: GameState, commanderId: Id): Id | undefined {
+  const home = state.players.find(p => p.commandZone.some(c => c.id === commanderId));
+  if (home !== undefined) return home.id;
+  for (const p of state.players) {
+    const perm = p.battlefield.find(c => c.id === commanderId && c.commander === true);
+    if (perm !== undefined) return perm.controllerId;
+  }
+  return undefined;
+}
+
+/** `knownOwners` is the caller's memory of earlier states, and wins: it still
+ *  answers for a hidden commander, and keeps a stolen one with its owner. */
+export function commanderDamageRows(
+  state: GameState, victim: Player, knownOwners?: ReadonlyMap<Id, Id>,
+): CommanderDamageRow[] {
   return (victim.commanderDamage ?? [])
-    .map(cd => ({
-      commander: objectName(state, cd.fromCommanderId) ?? 'unknown commander',
-      amount: cd.amount,
-    }))
+    .map(cd => {
+      const ownerId = knownOwners?.get(cd.fromCommanderId) ?? commanderOwner(state, cd.fromCommanderId);
+      return {
+        commanderId: cd.fromCommanderId,
+        commander: objectName(state, cd.fromCommanderId) ?? 'unknown commander',
+        amount: cd.amount,
+        ...(ownerId !== undefined && { ownerId }),
+      };
+    })
     .sort((a, b) => b.amount - a.amount);
 }
 

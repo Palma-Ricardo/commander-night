@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../src/protocol/protocol';
-import { SEAT_COLORS, seatColor } from '../src/state/seat-colors';
+import { SEAT_COLORS, seatColor, seatColorNumber } from '../src/state/seat-colors';
 
 const table = (me: string, ids: string[]) =>
   ({ me: { playerId: me }, players: ids.map(id => ({ id })) }) as unknown as GameState;
@@ -23,5 +23,13 @@ describe('seatColor', () => {
 
   it('gives an unknown id the last color', () => {
     expect(seatColor(table('p1', ids), 'nobody')).toBe('#f2f2f2');
+  });
+});
+
+describe('seatColorNumber', () => {
+  it('is the same color as a number', () => {
+    const s = table('p1', ['p1', 'p2']);
+    expect(seatColorNumber(s, 'p1')).toBe(0xe5484d);
+    expect(seatColorNumber(s, 'nobody')).toBe(0xf2f2f2);
   });
 });
