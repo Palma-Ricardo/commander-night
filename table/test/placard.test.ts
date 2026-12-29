@@ -2,9 +2,10 @@
 // at the table center that carries life and what kills a player.
 
 import { seatColorNumber, type GameState, type Id, type Player, type PromptStoreState } from '@night/core';
-import type { Text } from 'pixi.js';
+import 'pixi.js/events';   // the hit-test methods, which the browser build adds by itself
+import { EventBoundary, type Container, type Text } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
-import { worldToScreen } from '../src/camera/camera';
+import { screenToWorld, worldToScreen } from '../src/camera/camera';
 import { seatLayouts, type SeatLayout } from '../src/layout/world';
 import type { Point, Rect } from '../src/layout/types';
 import type { Effects } from '../src/render/Effects';
@@ -19,14 +20,18 @@ const DARK_INK = 0x1a1a1a;
 
 interface Shape { rect: Rect; fill?: { color: number }; stroke?: { width: number; color: number; alpha: number } }
 
+interface Labels { view: Container; entries: Map<string, { node: Text; anchor: Point }> }
+
 function table(state: GameState, prompt?: PromptStoreState) {
   const t = mountScene();
   t.scene.present(state, []);
   if (prompt !== undefined) t.scene.setPrompt(prompt);
   t.settle();
   const inner = t.inner as unknown as {
-    shapeSpecs: Shape[]; effects: Effects; actors: typeof t.inner.actors; director: typeof t.inner.director;
-    furnitureLabels: { entries: Map<string, { node: Text; anchor: Point }> };
+    shapeSpecs: Shape[]; placardSpecs: Shape[]; effects: Effects; actors: typeof t.inner.actors; director: typeof t.inner.director;
+    furnitureLabels: Labels; placardLabels: Labels;
+    worldLayer: Container; worldActors: Container; placardLayer: Container; placardShapes: Container;
+    handleActorTap(a: unknown, e: unknown): void;
     handleFeltTap(e: unknown): void;
     dropTargetAt(p: Point, sourceId: Id): Id | undefined;
   };
@@ -34,13 +39,12 @@ function table(state: GameState, prompt?: PromptStoreState) {
   const toScreen = (p: Point): Point => worldToScreen(inner.director.cameraPreset(), p);
   return {
     ...t, inner, seat, toScreen,
-    label: (key: string) => inner.furnitureLabels.entries.get(key),
+    label: (key: string) => inner.placardLabels.entries.get(key),
     placard: (id: Id) => t.scene.scene().placards.find(p => p.playerId === id)!,
     /** The shapes drawn on a seat's placard, the plate itself included. */
     shapesOn: (id: Id) => {
       const p = seat(id).placard;
-      return inner.shapeSpecs.filter(({ rect: r }) => r.w <= p.w
-        && r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
+      return inner.placardSpecs.filter(({ rect: r }) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
     },
     tap: (p: Point) => inner.handleFeltTap({ global: toScreen(p) }),
   };
@@ -163,7 +167,7 @@ describe('the placards', () => {
     expect(chips.at(-1)).toBe(`+${5 - (chips.length - 1)}`);
     const box = t.seat('p2').placard;
     const shapes = t.shapesOn('p2');
-    expect(shapes).toHaveLength(1 + chips.length);
+    expect(shapes).toHaveLength(2 + chips.length);   // under attack, the plate has two strokes
     for (const { rect: r } of shapes) {
       expect(r.x).toBeGreaterThanOrEqual(box.x);
       expect(r.x + r.w).toBeLessThanOrEqual(box.x + box.w);
@@ -171,7 +175,7 @@ describe('the placards', () => {
       expect(r.y + r.h).toBeLessThanOrEqual(box.y + box.h);
     }
     // the texts on show are life and those chips, each once
-    const texts = [...t.inner.furnitureLabels.entries.values()]
+    const texts = [...t.inner.placardLabels.entries.values()]
       .filter(({ node, anchor: a }) => node.visible
         && a.x >= box.x && a.x <= box.x + box.w && a.y >= box.y && a.y <= box.y + box.h)
       .map(e => e.node.text);
@@ -203,7 +207,7 @@ describe('the placards', () => {
     expect(t.seat('p2').corner.left).not.toBe(t.seat('p4').corner.left);
   });
 
-  it('take the danger and target strokes in place of the seat color', () => {
+  it('ring in the state\u2019s color, heavier than the nameplate, around the seat color', () => {
     const state = seated();
     const attacker = mkPerm('p1', mkCreature());
     state.players[0]!.battlefield.push(attacker);
@@ -211,11 +215,65 @@ describe('the placards', () => {
     const t = table(state, targeting('p3'));
     const plateOf = (id: Id): Shape => t.inner.shapeSpecs.filter(s => s.rect.x === t.seat(id).nameplate.x
       && s.rect.y === t.seat(id).nameplate.y && s.stroke !== undefined).at(-1)!;
-    expect(t.shapesOn('p2')[0]!.stroke).toEqual(plateOf('p2').stroke);
-    expect(t.shapesOn('p3')[0]!.stroke).toEqual(plateOf('p3').stroke);
-    expect(t.shapesOn('p2')[0]!.stroke!.color).not.toBe(t.shapesOn('p3')[0]!.stroke!.color);
+    const expectRing = (id: Id, width: number): void => {
+      const [plate, seat] = t.shapesOn(id);
+      expect(plate!.stroke).toEqual({ ...plateOf(id).stroke, width });
+      expect(seat!.stroke).toEqual({ width: 2, color: seatColorNumber(state, id), alpha: 1 });
+      // a dark gap is left between the two strokes
+      expect(seat!.rect.x - 1 - (plate!.rect.x + width / 2)).toBe(1);
+    };
+    expectRing('p2', 3.5);
+    expectRing('p3', 4);
     t.scene.setPrompt({ ...targeting('p3'), selected: ['p3'] });
-    expect(t.shapesOn('p3')[0]!.stroke!.width).toBe(4);
+    expectRing('p3', 5);
+  });
+});
+
+/** My attacker aims diagonally across the table, so it stands on the placards. */
+function crowded() {
+  const state = seated();
+  const across = seatLayouts(state).find(s => s.display === 2)!.player.id;
+  const attacker = mkPerm('p1', { ...mkCreature('Diagonal'), id: 'diagonal' });
+  state.players[0]!.battlefield.push(attacker);
+  state.combat = [{ attackerIds: ['diagonal'], defenderId: across, blockerIds: [], blocked: false }];
+  return { state };
+}
+
+describe('the placard layer', () => {
+  it('is above the cards on the felt and below the effects', () => {
+    const { inner } = table(crowded().state);
+    const order = (c: Container): number => inner.worldLayer.getChildIndex(c);
+    expect(inner.actors.get('diagonal')!.view.parent).toBe(inner.worldActors);
+    expect(inner.placardShapes.parent).toBe(inner.placardLayer);
+    expect(inner.placardLabels.view.parent).toBe(inner.placardLayer);
+    expect(order(inner.placardLayer)).toBeGreaterThan(order(inner.worldActors));
+    expect(order(inner.placardLayer)).toBeLessThan(order(inner.effects.worldFx));
+    // the other furniture stays under the cards
+    expect(order(inner.furnitureLabels.view)).toBeLessThan(order(inner.worldActors));
+  });
+
+  it('lets a press through to the card under it, until a prompt wants its player', () => {
+    const { state } = crowded();
+    const t = table(state);
+    const onObjectClick = vi.fn();
+    Object.assign(t.scene, { onObjectClick });
+    const card = t.inner.actors.get('diagonal')!;
+    const b = card.bounds();
+    const at = middle({ x: b.left, y: b.top, w: b.width, h: b.height });
+    const world = screenToWorld(t.inner.director.cameraPreset(), at);
+    const under = seatLayouts(state).find(({ placard: r }) =>
+      world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
+    expect(under).toBeDefined();
+    expect(new EventBoundary(t.inner.worldLayer).hitTest(at.x, at.y) === card.view).toBe(true);
+
+    const tap = (): void => { t.inner.handleActorTap(card, { global: at, pointerType: 'mouse' }); };
+    t.scene.setPrompt(targeting('diagonal'));
+    tap();
+    expect(t.inner.dropTargetAt(at, 'x')).toBe('diagonal');
+    t.scene.setPrompt(targeting('diagonal', under.player.id));
+    tap();
+    expect(t.inner.dropTargetAt(at, 'x')).toBe(under.player.id);
+    expect(onObjectClick.mock.calls).toEqual([['diagonal'], [under.player.id]]);
   });
 });
 
@@ -225,7 +283,7 @@ describe('the nameplate', () => {
       p2: { ...hitBy(['cmd-1', 7]), counters: [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }] },
     }));
     const { nameplate: n } = t.seat('p2');
-    const near = [...t.inner.furnitureLabels.entries]
+    const near = [...t.inner.furnitureLabels.entries, ...t.inner.placardLabels.entries]
       .filter(([, e]) => e.anchor.x >= n.x && e.anchor.x <= n.x + n.w && Math.abs(e.anchor.y - middle(n).y) < 60)
       .map(([key, e]) => [key, e.node.text]);
     expect(near.map(([key]) => key)).not.toContain('p2:life');
@@ -252,7 +310,7 @@ describe('a player as a target', () => {
     expect(t.inner.dropTargetAt(t.toScreen(middle(t.seat('p3')[place])), 'x')).toBe('p3');
   });
 
-  it('gives way to a card lying on the placard, unless the player is a candidate', () => {
+  it('gives a drag release on the placard to a card under it, unless the player is a candidate', () => {
     const state = seated();
     const t = table(state);
     const p = t.toScreen(middle(t.seat('p3').placard));

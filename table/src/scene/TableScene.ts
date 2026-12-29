@@ -110,6 +110,9 @@ const PLACARD_PAD = 8;            // placard edge → life, and → the last chi
 const PLACARD_LIFE_GAP = 8;       // life → the first chip
 const PLACARD_CHIP_GAP = 4;
 const PLACARD_CHIP_H = 24;
+// How heavy the edge of a plate gets while its player can be picked, is, or is hit.
+const PLATE_ALERT = { target: 2.5, picked: 4, danger: 2 };
+const PLACARD_ALERT = { target: 4, picked: 5, danger: 3.5 };
 
 // Table geometry, in world px. The felt is *inlaid* into a wooden rail (the
 // mockup's `--rail: 40px` against its 1664-wide world; ours is 2400 wide, so this
@@ -234,6 +237,12 @@ export class TableScene implements DirectorSink {
   private readonly furnitureShapes = new Graphics();
   private readonly furnitureLabels = new FurnitureLabels();
   private shapeSpecs: FurnitureShape[] = [];
+  // The placards are furniture too, but in a layer of their own above the cards:
+  // a diagonal attacker stands on the table center, and no card may hide a life total.
+  private readonly placardLayer = new Container();
+  private readonly placardShapes = new Graphics();
+  private readonly placardLabels = new FurnitureLabels();
+  private placardSpecs: FurnitureShape[] = [];
   // Who each seat's commander is, accumulated over the game (§7.2 ".cm"). The
   // wire shows a commander in the command zone or flagged on the battlefield
   // (§6 `commander`) but nowhere else, so a memo is what carries the plate's
@@ -452,16 +461,9 @@ export class TableScene implements DirectorSink {
     // projected world corners each frame, so the whole surface keystones (T4). A
     // fine vertex grid keeps the felt's gradients smooth under the projection.
     this.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 20, verticesY: 20 });
-    // Furniture shapes + text draw above the felt, below the cards; neither eats
-    // pointer events so a tap on bare felt still reaches the felt mesh below.
-    this.furnitureShapes.eventMode = 'none';
-    this.furnitureLabels.view.eventMode = 'none';
     this.stackTethers.eventMode = 'none';   // arrows never eat a click
     this.dragLine.eventMode = 'none';
-    // Effects: worldFx keystones among the actors (it self-projects), screenFx is a
-    // fixed overlay on top of everything (vignette, phase ribbon).
-    this.worldLayer.addChild(this.feltMesh, this.furnitureShapes, this.furnitureLabels.view,
-      this.worldActors, this.effects.worldFx);
+    this.stackWorldLayer();
     // Tethers sit above the felt/world actors (so an arrowhead lands visibly on a
     // target permanent) but below the screen cards (so the pile stays readable and
     // the arrow reads as emerging from beneath the top card).
@@ -815,6 +817,21 @@ export class TableScene implements DirectorSink {
     }
   }
 
+  /** Everything on the felt, bottom to top. */
+  private stackWorldLayer(): void {
+    // No furniture eats pointer events: a tap on it still reaches the felt mesh, or
+    // the card a placard lies over.
+    this.furnitureShapes.eventMode = 'none';
+    this.furnitureLabels.view.eventMode = 'none';
+    this.placardLayer.eventMode = 'none';
+    this.placardLayer.addChild(this.placardShapes, this.placardLabels.view);
+    // Effects: worldFx keystones above the actors (it self-projects) and above the
+    // placards, which pips and arrows end on; screenFx is a fixed overlay on top of
+    // everything (vignette, phase ribbon).
+    this.worldLayer.addChild(this.feltMesh, this.furnitureShapes, this.furnitureLabels.view,
+      this.worldActors, this.placardLayer, this.effects.worldFx);
+  }
+
   /** Map the felt texture onto the four projected world corners — the trapezoid
    *  that makes the table read as leaning back (T4). */
   private updateFeltMesh(preset: CameraPreset): void {
@@ -829,20 +846,10 @@ export class TableScene implements DirectorSink {
    *  felt) and billboard each text label upright at its projected anchor, depth-
    *  scaled so far seats read smaller. Runs on every paint. */
   private projectFurniture(preset: CameraPreset): void {
-    const g = this.furnitureShapes.clear();
-    for (const s of this.shapeSpecs) {
-      const { x, y, w, h } = s.rect;
-      const a = worldToScreen(preset, { x, y });
-      const b = worldToScreen(preset, { x: x + w, y });
-      const c = worldToScreen(preset, { x: x + w, y: y + h });
-      const d = worldToScreen(preset, { x, y: y + h });
-      const poly = [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y];
-      if (s.fill !== undefined) g.poly(poly).fill(s.fill);
-      if (s.stroke !== undefined) {
-        g.poly(poly).stroke({ ...s.stroke, width: Math.max(1, s.stroke.width * preset.scale) });
-      }
-    }
+    projectShapes(this.furnitureShapes, this.shapeSpecs, preset);
+    projectShapes(this.placardShapes, this.placardSpecs, preset);
     this.furnitureLabels.project(preset);
+    this.placardLabels.project(preset);
   }
 
   private cameraViewKey(): string {
@@ -1483,6 +1490,10 @@ export class TableScene implements DirectorSink {
   private handleActorTap(actor: CardActor, e: FederatedPointerEvent): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
     if (this.quickTapPicked !== undefined) return;
+    // A placard lies over the cards on the felt, so its player is what was clicked.
+    const player = actor.space === 'world' && this.currentPrompt?.inflight !== true
+      ? this.placardCandidateAt(e.global) : undefined;
+    if (player !== undefined) { this.onObjectClick?.(player); return; }
     if (actor.objectId === undefined) return;
     const touch = isTouchPointer(e.pointerType);
     const zone = actor.placement.zone;
@@ -2124,36 +2135,45 @@ export class TableScene implements DirectorSink {
 
   /** What a point-drag release landed on, as an id the shared affordance/intent
    *  layer can judge (§5.1: "a nameplate, quadrant, or planeswalker/battle" —
-   *  §5.3 blockers: the attacking creature). Precedence: an actor that is a
-   *  live candidate of the pending chooseTargets → a nameplate's or placard's
-   *  player → any other actor hit → the quadrant's seat. Cards can lie on a placard
-   *  (spots reach the seam); one there wins unless that player is a candidate.
-   *  The legality check stays with pointTarget/the intent buffer — an off-target
+   *  §5.3 blockers: the attacking creature). Precedence: a live candidate of the
+   *  pending chooseTargets, topmost first (screen card → placard → felt card) → a
+   *  nameplate's player → any other actor hit → the quadrant's seat. The legality check stays with pointTarget/the intent buffer — an off-target
    *  drop records an intent that expires harmlessly. */
   private dropTargetAt(p: Point, sourceId: Id): Id | undefined {
     const pending = this.currentPrompt?.pending;
     const candidates = pending?.kind === 'chooseTargets' ? new Set(pending.candidates) : undefined;
+    const onPlacard = this.placardCandidateAt(p);
     let anyHit: Id | undefined;
     for (const a of this.actors.values()) {
       if (a.objectId === undefined || a.objectId === sourceId) continue;
       if (!anchorContains(a.bounds(), p)) continue;
-      if (candidates?.has(a.objectId) === true) return a.objectId;
+      if (candidates?.has(a.objectId) === true && (onPlacard === undefined || a.space === 'screen')) return a.objectId;
       anyHit ??= a.objectId;
     }
+    if (onPlacard !== undefined) return onPlacard;
     const state = this.director.presented;
     if (state !== undefined) {
       const w = screenToWorld(this.director.cameraPreset(), p);
       const seats = seatLayouts(state);
       for (const seat of seats) {
-        const { id } = seat.player;
-        if (rectContains(seat.nameplate, w)) return id;
-        if (rectContains(seat.placard, w) && (anyHit === undefined || candidates?.has(id) === true)) return id;
+        if (rectContains(seat.nameplate, w)) return seat.player.id;
       }
       if (anyHit !== undefined) return anyHit;
       const seat = seats.find(s => rectContains(s.quadrant, w));
       if (seat !== undefined) return seat.player.id;
     }
     return anyHit;
+  }
+
+  /** The player whose placard is at a screen point, while the pending chooseTargets
+   *  wants them. Any other press on a placard goes to whatever is under it. */
+  private placardCandidateAt(p: Point): Id | undefined {
+    const pending = this.currentPrompt?.pending;
+    const state = this.director.presented;
+    if (pending?.kind !== 'chooseTargets' || state === undefined) return undefined;
+    const w = screenToWorld(this.director.cameraPreset(), p);
+    return seatLayouts(state)
+      .find(s => rectContains(s.placard, w) && pending.candidates.includes(s.player.id))?.player.id;
   }
 
   private handleActorOver(actor: CardActor, e: FederatedPointerEvent): void {
@@ -2609,7 +2629,9 @@ export class TableScene implements DirectorSink {
   private drawFurniture(state: GameState): void {
     this.shapeSpecs = [];
     this.placards = [];
+    this.placardSpecs = [];
     this.furnitureLabels.begin();
+    this.placardLabels.begin();
     this.rememberCommanders(state);
     this.repaint = true;
     for (const seat of seatLayouts(state)) {
@@ -2624,6 +2646,7 @@ export class TableScene implements DirectorSink {
       this.drawHandCount(seat, state.me.playerId);
     }
     this.furnitureLabels.end();
+    this.placardLabels.end();
   }
 
   /** Each seat's pile column (§7.2 ".zones"): a footprint quad (keystoned) under the
@@ -2740,7 +2763,7 @@ export class TableScene implements DirectorSink {
     });
     this.shapeSpecs.push({
       rect: plate,
-      stroke: this.alertStroke(p.id, hit) ?? { width: 1.5, color: mine ? BRASS : BRASS_DIM, alpha: 1 },
+      stroke: this.alertStroke(p.id, hit, PLATE_ALERT) ?? { width: 1.5, color: mine ? BRASS : BRASS_DIM, alpha: 1 },
     });
     const dead = isOut(p);
     // The plate reads left to right exactly as the mockup's does (§7.2 ".plate"):
@@ -2798,18 +2821,23 @@ export class TableScene implements DirectorSink {
     const p = seat.player;
     const box = seat.placard;
     const incoming = incomingUnblockedDamage(state, p.id);
-    this.shapeSpecs.push({
-      rect: box,
-      fill: { color: BRASS_FILL_LO, alpha: 1 },
-      stroke: this.alertStroke(p.id, incoming > 0)
-        ?? { width: 2, color: seatColorNumber(state, p.id), alpha: 1 },
-    });
+    const fill = { color: BRASS_FILL_LO, alpha: 1 };
+    const seatStroke = { width: 2, color: seatColorNumber(state, p.id), alpha: 1 };
+    const alert = this.alertStroke(p.id, incoming > 0, PLACARD_ALERT);
+    this.placardSpecs.push({ rect: box, fill, stroke: alert ?? seatStroke });
+    if (alert !== undefined) {
+      // The seat's own stroke moves inside the alert, past a dark gap: a red seat in
+      // danger, or a blue one targeted, has to read by weight, not by hue.
+      const inset = alert.width / 2 + 1 + seatStroke.width / 2;
+      const rect = { x: box.x + inset, y: box.y + inset, w: box.w - 2 * inset, h: box.h - 2 * inset };
+      this.placardSpecs.push({ rect, stroke: seatStroke });
+    }
 
     const cy = box.y + box.h / 2;
     const seamAtRight = seat.corner.left;
     // A distance from the seam end, as a table x.
     const at = (d: number): number => (seamAtRight ? box.x + box.w - d : box.x + d);
-    const life = this.furnitureLabels.put(`${p.id}:life`, {
+    const life = this.placardLabels.put(`${p.id}:life`, {
       text: `${p.life}`,
       style: {
         fontFamily: 'Georgia, serif', fontSize: 30, fontWeight: '700',
@@ -2821,7 +2849,7 @@ export class TableScene implements DirectorSink {
     // A chip is measured by putting its label; the ones not chosen are then hidden.
     const measured: (PlacardChip & { item: FurnitureLabel; w: number })[] = [];
     const put = (chip: PlacardChip) => {
-      const label = this.furnitureLabels.put(`${p.id}:placard:${chip.key}`, {
+      const label = this.placardLabels.put(`${p.id}:placard:${chip.key}`, {
         text: chip.label,
         style: { fontFamily: 'ui-monospace, monospace', fontSize: 16, fill: chip.ink, fontWeight: '700' },
         ax: 0.5, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy },
@@ -2845,7 +2873,7 @@ export class TableScene implements DirectorSink {
     let d = start;
     for (const c of chips) {
       const x = seamAtRight ? at(d + c.w) : at(d);
-      this.shapeSpecs.push({
+      this.placardSpecs.push({
         rect: { x, y: cy - PLACARD_CHIP_H / 2, w: c.w, h: PLACARD_CHIP_H },
         fill: { color: c.fill, alpha: 1 },
         ...(c.edge !== undefined && { stroke: { width: 1, color: c.edge, alpha: 1 } }),
@@ -2941,10 +2969,10 @@ export class TableScene implements DirectorSink {
    *  target ring while they are a chooseTargets candidate (§5.2 T8 — both are
    *  clickable and drag-release targets, so they must look like one; heavier once
    *  picked), else danger while they are being hit. */
-  private alertStroke(playerId: Id, hit: boolean): FurnitureShape['stroke'] {
+  private alertStroke(playerId: Id, hit: boolean, widths: typeof PLATE_ALERT): FurnitureShape['stroke'] {
     const target = this.plateTarget(playerId);
-    if (target !== undefined) return { width: target.selected ? 4 : 2.5, color: HL_TARGET, alpha: 1 };
-    return hit ? { width: 2, color: DANGER, alpha: 1 } : undefined;
+    if (target !== undefined) return { width: target.selected ? widths.picked : widths.target, color: HL_TARGET, alpha: 1 };
+    return hit ? { width: widths.danger, color: DANGER, alpha: 1 } : undefined;
   }
 
   /** Whether a player's plates ring as a chooseTargets candidate (§5.2),
@@ -3005,6 +3033,22 @@ export class TableScene implements DirectorSink {
 /** One of my own hand cards; an opponent's lie on the felt. */
 function isHandCard(a: CardActor): boolean {
   return a.space === 'screen' && a.placement.zone === 'hand';
+}
+
+function projectShapes(target: Graphics, shapes: readonly FurnitureShape[], preset: CameraPreset): void {
+  const g = target.clear();
+  for (const s of shapes) {
+    const { x, y, w, h } = s.rect;
+    const a = worldToScreen(preset, { x, y });
+    const b = worldToScreen(preset, { x: x + w, y });
+    const c = worldToScreen(preset, { x: x + w, y: y + h });
+    const d = worldToScreen(preset, { x, y: y + h });
+    const poly = [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y];
+    if (s.fill !== undefined) g.poly(poly).fill(s.fill);
+    if (s.stroke !== undefined) {
+      g.poly(poly).stroke({ ...s.stroke, width: Math.max(1, s.stroke.width * preset.scale) });
+    }
+  }
 }
 
 /** Dead, or gone from the game: their plates go gray. */

@@ -34,6 +34,7 @@ interface Internals {
   feltMesh: PerspectiveMesh;
   director: Director;
   furnitureLabels: FurnitureLabels;
+  stackWorldLayer(): void;
   actors: Map<string, CardActor>;
 }
 
@@ -47,6 +48,7 @@ export function mountScene() {
   inner.textures = { face: () => Texture.WHITE, faceDown: () => Texture.WHITE };
   inner.feltTex = Texture.WHITE;   // already baked
   inner.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 2, verticesY: 2 });
+  inner.stackWorldLayer();
   inner.director = new Director(scene);
   return {
     scene,
