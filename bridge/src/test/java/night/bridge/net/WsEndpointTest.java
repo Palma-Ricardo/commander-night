@@ -340,6 +340,22 @@ class WsEndpointTest {
     }
 
     @Test
+    void pingCardIdBlankOrTooLongIsBadMessage() throws Exception {
+        Client c = Client.connect();
+        hello(c, "h1");
+        for (String card : new String[] {"", "  ", "x".repeat(65)}) {
+            c.send("{\"t\":\"table.ping\",\"id\":\"p3\",\"gameId\":\"nope\",\"target\":{\"card\":\"" + card + "\"}}");
+            JsonNode e = c.next();
+            assertEquals("BAD_MESSAGE", e.get("code").asText(), "for '" + card + "'");
+            assertEquals("p3", e.get("re").asText());
+        }
+        // the longest id allowed gets as far as the game lookup
+        c.send("{\"t\":\"table.ping\",\"id\":\"p4\",\"gameId\":\"nope\",\"target\":{\"card\":\"" + "x".repeat(64) + "\"}}");
+        assertEquals("UNKNOWN_GAME", c.next().get("code").asText());
+        c.close();
+    }
+
+    @Test
     void healthzReportsUpAndXmageState() throws Exception {
         HttpResponse<String> res = HttpClient.newHttpClient().send(
                 HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/healthz")).build(),

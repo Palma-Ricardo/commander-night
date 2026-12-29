@@ -13,6 +13,9 @@ public sealed interface PingTarget {
 
     /** A public card or permanent, by id. */
     record Card(String card) implements PingTarget {
+
+        /** Max id length (protocol §10.1; the relay checks it). XMage's ids are 36-character UUIDs. */
+        public static final int MAX_LENGTH = 64;
     }
 
     /** A point inside a seat's quadrant; {@code u}, {@code v} in [0,1] (the relay checks the range). */

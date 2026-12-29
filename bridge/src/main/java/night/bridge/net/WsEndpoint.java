@@ -186,8 +186,8 @@ public final class WsEndpoint {
                     pump.chatSend(c, reply);
                 }
             }
-            case TablePing ignored -> { // handled above, before the idempotency gate
-            }
+            case TablePing ignored -> // handled above, before the idempotency gate
+                    throw new IllegalStateException("table.ping must not reach the idempotent command switch");
             // Exhaustive over ClientMsg: a new command type fails to compile
             // here until it is routed to its owning executor (design §4).
         }
@@ -198,6 +198,12 @@ public final class WsEndpoint {
         if (cmd.target() instanceof PingTarget.Point(String seat, double u, double v)
                 && (!(u >= 0 && u <= 1) || !(v >= 0 && v <= 1))) {
             reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE, "ping u and v must be in [0,1]"));
+            return;
+        }
+        if (cmd.target() instanceof PingTarget.Card(String card)
+                && (card.isBlank() || card.length() > PingTarget.Card.MAX_LENGTH)) {
+            reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE,
+                    "ping card must be 1 to " + PingTarget.Card.MAX_LENGTH + " chars"));
             return;
         }
         SeatPump pump = pumpFor(userId, cmd.id(), cmd.gameId(), reply);
