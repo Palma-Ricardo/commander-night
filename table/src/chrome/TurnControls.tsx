@@ -9,6 +9,7 @@ import { useStore } from 'zustand';
 import { appActions, appStores } from '../app';
 import type { GameState } from '@night/core/protocol/protocol';
 import { useCompact } from './compact';
+import { SettingsControl } from './SettingsPanel';
 
 type SkipMode = NonNullable<GameState['me']['skip']>;
 
@@ -22,7 +23,7 @@ const SKIP_LABEL: Record<SkipMode, string> = {
 
 const SKIP_ITEMS: { mode: SkipMode; label: string; hint?: string }[] = [
   { mode: 'stack', label: 'Resolve stack' },
-  { mode: 'endOfTurn', label: 'End of turn', hint: 'F4' },
+  { mode: 'endOfTurn', label: 'End of turn', hint: 'Shift+Enter / F4' },
   { mode: 'nextMain', label: 'Next main phase' },
   { mode: 'myNextTurn', label: 'My next turn', hint: 'F6' },
   { mode: 'endStepBeforeMyTurn', label: 'End step before my turn' },
@@ -55,7 +56,6 @@ function MenuButton({ label, className, menu, testId }: {
 export function TurnControls() {
   const state = useStore(appStores.game, s => s.state);
   const over = useStore(appStores.game, s => s.over !== undefined);
-  const autoMana = useStore(appStores.game, s => s.autoMana);
   const compact = useCompact();
   if (state === undefined || over) return null;
 
@@ -106,31 +106,13 @@ export function TurnControls() {
         }
       />
 
-      {/* A phone folds auto-mana into the Table menu (mobile §M2): the corner
-          row has to fit beside the hand. */}
-      {!compact && (
-        <label className="auto-mana" title="let the server pay costs from obvious sources (§9)">
-          <input type="checkbox" checked={autoMana}
-            onChange={() => send(appActions.setAutoMana(!autoMana))} />
-          auto-mana
-        </label>
-      )}
-
       <MenuButton
         testId="table-menu"
         label={compact ? '☰' : 'Table'}
-        menu={
-          <>
-            {compact && (
-              <button data-table="auto-mana" className={autoMana ? 'menu-on' : undefined}
-                onClick={() => send(appActions.setAutoMana(!autoMana))}>
-                {autoMana ? '✓ ' : ''}Auto-mana
-              </button>
-            )}
-            {tableItems}
-          </>
-        }
+        menu={tableItems}
       />
+
+      <SettingsControl />
 
       <ConcedeControl />
     </span>

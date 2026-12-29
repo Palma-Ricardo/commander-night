@@ -20,6 +20,7 @@ export function CornerCluster() {
   const over = useStore(appStores.game, s => s.over !== undefined);
   const draft = useStore(amountStore, s => s.draft);
   const dDraft = useStore(distributeStore, s => s.draft);
+  const passing = useStore(appStores.controls, s => s.passUntil !== undefined);
   if (over) return null;
 
   const p = prompt.pending;
@@ -81,11 +82,15 @@ export function CornerCluster() {
           Submit
         </button>
       )}
-      <button className={controls.pass !== undefined ? 'primary pass-btn' : 'pass-btn'}
+      {/* While Pass Until Response is armed the button stands it down. */}
+      <button className={passing || controls.pass !== undefined ? 'primary pass-btn' : 'pass-btn'}
         data-answer="pass"
-        disabled={controls.pass === undefined || !controls.pass.enabled}
-        onClick={() => { if (controls.pass !== undefined) fire(controls.pass); }}>
-        Pass <kbd>Space</kbd>
+        disabled={!passing && (controls.pass === undefined || !controls.pass.enabled)}
+        onClick={() => {
+          if (passing) appActions.passUntilResponse();
+          else if (controls.pass !== undefined) fire(controls.pass);
+        }}>
+        {passing ? 'Passing… (Enter)' : <>Pass <kbd>Space</kbd></>}
       </button>
       {busy && <span className="badge-spinner dock-spinner" aria-label="waiting for server" />}
     </div>

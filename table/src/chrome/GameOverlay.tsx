@@ -29,6 +29,8 @@ import { PayPanel } from './PayPanel';
 import { RequestPanel } from './RequestPanel';
 import { CarouselBar } from './CarouselBar';
 import { TurnControls } from './TurnControls';
+import { PhaseStrip } from './PhaseStrip';
+import { FullControlBadge } from './FullControlBadge';
 import { LogPanel, useRematchCode } from './LogPanel';
 import { HoverPreview } from './HoverPreview';
 import { InspectSheet } from './InspectSheet';
@@ -68,6 +70,7 @@ export function GameOverlay() {
       )}
 
       <Ribbon state={state} />
+      <PhaseStrip />
       <InstructionLine />
       <Camstate />
 
@@ -91,6 +94,7 @@ export function GameOverlay() {
       <CarouselBar />
 
       <div className="dock-corner">
+        <FullControlBadge />
         <TurnControls />
         <PayPanel />
         <RequestPanel />
