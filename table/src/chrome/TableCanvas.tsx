@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { appActions, appRenderer, appScryfall, appStores } from '../app';
 import { pendingTaps } from '@night/core/state/quicktap';
 import { findObject } from '@night/core/state/selectors';
+import { startProbe } from '../render/world3d/load';
 import { TableScene } from '../scene/TableScene';
 import { toggleBrowse } from '../scene/carousel-store';
 import { objectClick } from './interact';
@@ -40,17 +41,17 @@ export function TableCanvas(): React.JSX.Element {
   }, []);
 
   if (renderer === undefined) return <div className="table-canvas" />;
-  return renderer === '3d' && PROBE ? <ProbeCanvas /> : <SceneCanvas />;
+  return renderer === '3d' && PROBE ? <ProbeCanvas onFail={() => setRenderer('2d')} /> : <SceneCanvas />;
 }
 
-function ProbeCanvas(): React.JSX.Element {
+function ProbeCanvas({ onFail }: { onFail: () => void }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let disposed = false;
     let unmount: (() => void) | undefined;
-    void import('../render/world3d/probe').then(m => m.mountProbe(hostRef.current!)).then(stop => {
-      if (disposed) stop();
+    void startProbe(hostRef.current!, onFail).then(stop => {
+      if (disposed) stop?.();
       else unmount = stop;
     });
     return () => {

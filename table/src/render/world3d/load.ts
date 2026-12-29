@@ -22,3 +22,23 @@ export async function loadPixi3d(): Promise<typeof import('@pixi/3d') | undefine
     return undefined;
   }
 }
+
+/** The renderer for this page. A promise while the 3D library loads; it falls back
+ *  to 2D when the library can't be loaded. */
+export function resolveRenderer(search: string): RendererKind | Promise<RendererKind> {
+  if (rendererFromUrl(search) === '2d') return '2d';
+  return loadPixi3d().then(lib => (lib === undefined ? '2d' : '3d'));
+}
+
+/** TEMPORARY (E4a task 1): loads and mounts the 3D probe, and returns its teardown.
+ *  When it can't start, warns and calls `fallBack` instead. */
+export async function startProbe(host: HTMLElement, fallBack: () => void): Promise<(() => void) | undefined> {
+  try {
+    const { mountProbe } = await import('./probe');
+    return await mountProbe(host);
+  } catch (err) {
+    console.warn('[3d] could not start the 3D probe, using the 2D table', err);
+    fallBack();
+    return undefined;
+  }
+}

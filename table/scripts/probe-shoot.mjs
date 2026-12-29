@@ -42,8 +42,11 @@ try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
   const errors = [];
   // The offline demo's own noise: no bridge to talk to, no gesture yet for the sound.
-  const noise = t => /websocket|\/ws\b|failed to load resource|not connected|AudioContext/i.test(t);
-  page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !noise(m.text())) errors.push(m.text()); });
+  // A failed load is noise only for the bridge's endpoint: a lost chunk or asset is not.
+  const noise = m => /websocket|\/ws\b|not connected|AudioContext/i.test(m.text()) || /\/ws$/.test(m.location().url);
+  page.on('console', m => {
+    if (['error', 'warning'].includes(m.type()) && !noise(m)) errors.push(`${m.text()} ${m.location().url}`);
+  });
   page.on('pageerror', e => errors.push(e.message));
 
   await page.goto(`${ORIGIN}/?renderer=3d&probe=1&demo`, { waitUntil: 'domcontentloaded' });

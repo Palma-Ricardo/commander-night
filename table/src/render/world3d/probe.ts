@@ -60,17 +60,36 @@ function sharpen(tex: Texture): Texture {
   return tex;
 }
 
+/** Mounts the probe and returns its teardown. A failed start leaves nothing behind. */
 export async function mountProbe(host: HTMLElement): Promise<() => void> {
+  const undo: (() => void)[] = [];
+  const stop = (): void => {
+    while (undo.length > 0) undo.pop()!();
+  };
+  try {
+    await build(host, undo);
+  } catch (err) {
+    stop();
+    throw err;
+  }
+  return stop;
+}
+
+/** Each thing that needs undoing is pushed onto `undo` as soon as it exists. */
+async function build(host: HTMLElement, undo: (() => void)[]): Promise<void> {
   const app = new Application();
   await app.init({
     background: 0x0d0b0a, antialias: true, resizeTo: host,
     resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
   });
+  undo.push(() => app.destroy(true, { children: true }));
   host.appendChild(app.canvas);
 
   const textures = new CardTextures(app.renderer, NO_ART);
+  undo.push(() => textures.destroy());
   await textures.loadCardBack();
   const felt = bakedFelt(app);
+  undo.push(() => felt.destroy(true));
 
   const view = new View3D({ autoResize: true, toneMapping: 'none' });
   app.stage.addChild(view);
@@ -93,6 +112,7 @@ export async function mountProbe(host: HTMLElement): Promise<() => void> {
   label.style.cssText = 'position:absolute;left:12px;bottom:12px;z-index:50;padding:8px 12px;white-space:pre;'
     + 'pointer-events:none;border-radius:6px;background:rgba(0,0,0,.75);color:#fff;font:14px/1.4 monospace';
   host.appendChild(label);
+  undo.push(() => label.remove());
 
   const nodes = new Map<string, Container3D>();
   const outline = new Mesh3D({ material: new FlatMaterial({ baseColor: 0xffe14a }) });
@@ -190,12 +210,5 @@ export async function mountProbe(host: HTMLElement): Promise<() => void> {
     },
   };
   (globalThis as { __probe?: ProbeHandle }).__probe = handle;
-
-  return () => {
-    delete (globalThis as { __probe?: ProbeHandle }).__probe;
-    label.remove();
-    textures.destroy();
-    felt.destroy(true);
-    app.destroy(true, { children: true });
-  };
+  undo.push(() => { delete (globalThis as { __probe?: ProbeHandle }).__probe; });
 }
