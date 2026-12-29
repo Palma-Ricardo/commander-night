@@ -4,16 +4,21 @@
 // every prompt change, so each label is keyed: an unchanged one is left alone, a
 // changed one is updated in place, and one the refresh no longer names is destroyed.
 //
-// A refresh is `begin()`, one `put()` per label in draw order, then `end()`.
+// A refresh is `begin()`, one `put()` per label in draw order, then `end()`; `set()`
+// does all three for a finished list.
 
-import { Container, Text, TextStyle } from 'pixi.js';
+import { CanvasTextMetrics, Container, Text, TextStyle } from 'pixi.js';
 import type { TextStyleOptions } from 'pixi.js';
 import { depthScaleAt, worldToScreen, type CameraPreset } from '../camera/camera';
 import type { Point } from '../layout/types';
 
+export type LabelStyle = TextStyleOptions;
+
 export interface LabelSpec {
+  /** Identifies the label across refreshes; `set` needs one to keep it. */
+  key?: string;
   text: string;
-  style: TextStyleOptions;
+  style: LabelStyle;
   /** The text's own origin, 0–1 on each axis. */
   ax: number;
   ay: number;
@@ -21,11 +26,11 @@ export interface LabelSpec {
   anchor: Point;
   /** Squeeze the text into this many world px (see `fitPlateLine`). */
   maxWidth?: number;
+  /** Kept, but not shown this refresh. */
+  hidden?: boolean;
 }
 
 export interface FurnitureLabel {
-  /** Its `visible` may be cleared for this refresh, to measure a label without
-   *  showing it; the next `put` shows it again. */
   readonly node: Text;
   anchor: Point;
 }
@@ -48,6 +53,13 @@ export class FurnitureLabels {
   begin(): void {
     this.pass += 1;
     this.order = [];
+  }
+
+  /** A whole refresh: exactly these labels, in draw order. */
+  set(specs: readonly LabelSpec[]): void {
+    this.begin();
+    for (const spec of specs) this.put(spec.key ?? '', spec);
+    this.end();
   }
 
   /** Name a label for this refresh. `key` identifies it across refreshes; a key
@@ -82,7 +94,7 @@ export class FurnitureLabels {
       e.pass = this.pass;
     }
     e.node.anchor.set(spec.ax, spec.ay);
-    e.node.visible = true;
+    e.node.visible = spec.hidden !== true;
     this.order.push(e);
     return e;
   }
@@ -116,6 +128,11 @@ export class FurnitureLabels {
  *  `project` left on a retained node. */
 export function labelWidth(node: Text): number {
   return node.bounds.width;
+}
+
+/** The `labelWidth` a label of this text and style would have. */
+export function measureLabel(text: string, style: LabelStyle): number {
+  return CanvasTextMetrics.measureText(text, new TextStyle(style)).width;
 }
 
 /** Squeeze a plate line into the room the plate has for it. A commander is
