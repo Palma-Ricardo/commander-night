@@ -1,0 +1,1 @@
+{ "t": "game.action", "id": "c41", "gameId": "g1", "action": { "kind": "prefs", "stops": { "mine": ["UPKEEP", "PRE_MAIN", "POST_MAIN"], "theirs": ["END_TURN"] }, "autoOrderTriggers": false } }

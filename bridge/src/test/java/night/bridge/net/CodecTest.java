@@ -7,6 +7,8 @@ import night.bridge.proto.Ack;
 import night.bridge.proto.ClientMsg;
 import night.bridge.proto.Err;
 import night.bridge.proto.ErrorCode;
+import night.bridge.proto.GameAction;
+import night.bridge.proto.GameAction.Action.Prefs.StopStep;
 import night.bridge.proto.Hello;
 import night.bridge.proto.Msg;
 import night.bridge.proto.Role;
@@ -14,7 +16,10 @@ import night.bridge.proto.ServerMsg;
 import night.bridge.proto.Welcome;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -128,6 +133,32 @@ class CodecTest {
         assertTrue(b.reason().contains("not a client command"), b.reason());
         bad("""
                 {"t":"session.welcome","re":"c1","v":1,"userId":"u","role":"player","resumed":false}""");
+    }
+
+    private static String sample(String name) throws Exception {
+        return Files.readString(Path.of("..", "docs", "protocol", "samples", name));
+    }
+
+    @Test
+    void undoSampleDecodes() throws Exception {
+        GameAction msg = (GameAction) ok(sample("game.action.undo.json")).msg();
+        assertEquals(new GameAction.Action.Undo(), msg.action());
+    }
+
+    @Test
+    void prefsSampleDecodes() throws Exception {
+        GameAction msg = (GameAction) ok(sample("game.action.prefs.json")).msg();
+        var prefs = assertInstanceOf(GameAction.Action.Prefs.class, msg.action());
+        assertEquals(List.of(StopStep.UPKEEP, StopStep.PRE_MAIN, StopStep.POST_MAIN), prefs.stops().mine());
+        assertEquals(List.of(StopStep.END_TURN), prefs.stops().theirs());
+        assertFalse(prefs.autoOrderTriggers());
+    }
+
+    @Test
+    void stopStepOutsideTheSevenIsBad() {
+        assertEquals("c1", bad("""
+                {"t":"game.action","id":"c1","gameId":"g1","action":{"kind":"prefs",
+                 "stops":{"mine":["CLEANUP"],"theirs":[]},"autoOrderTriggers":true}}""").re());
     }
 
     // ---- encoding ----

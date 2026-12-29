@@ -263,6 +263,9 @@ public final class SeatPump implements AutoCloseable {
                         enabled ? PlayerAction.MANA_AUTO_PAYMENT_ON : PlayerAction.MANA_AUTO_PAYMENT_OFF);
                 case GameAction.Action.TriggerOrder(GameAction.Action.TriggerOrder.Mode mode) ->
                         answers.action(PlayerAction.TRIGGER_AUTO_ORDER_RESET_ALL);
+                // Acknowledged but inert until Task 3 implements them.
+                case GameAction.Action.Undo() -> { }
+                case GameAction.Action.Prefs prefs -> { }
             }
             reply.accept(new Ack(cmd.id()));
         });

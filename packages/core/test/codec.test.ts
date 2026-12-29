@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { decode } from '../src/protocol/codec';
+import { decode, decodeGameAction, encode } from '../src/protocol/codec';
+import type { GameAction } from '../src/protocol/protocol';
 
 const stateSample = fs.readFileSync(
   fileURLToPath(new URL('../../../docs/protocol/samples/game.state.json', import.meta.url)), 'utf8');
@@ -177,5 +178,34 @@ describe('deep GameState validation', () => {
     doctored.state.players[0]!.battlefield[0]!.tapped = 'yes';
     expect(decode(doctored, { strict: true }).ok).toBe(false);
     expect(decode(doctored, { strict: false }).ok).toBe(false);
+  });
+});
+
+describe('game.action (client → server)', () => {
+  const sample = (name: string) => JSON.parse(fs.readFileSync(
+    fileURLToPath(new URL(`../../../docs/protocol/samples/${name}`, import.meta.url)), 'utf8')) as GameAction;
+
+  for (const name of ['game.action.undo.json', 'game.action.prefs.json']) {
+    it(`round-trips ${name} unchanged`, () => {
+      const msg = sample(name);
+      const r = decodeGameAction(encode(msg), { strict: true });
+      expect(r.ok, r.ok ? '' : r.error).toBe(true);
+      if (r.ok) expect(r.msg).toEqual(msg);
+    });
+  }
+
+  it('rejects a stop step outside the seven (strict)', () => {
+    const msg = sample('game.action.prefs.json');
+    const frame = JSON.stringify({
+      ...msg, action: { ...msg.action, stops: { mine: ['CLEANUP'], theirs: [] } },
+    });
+    const r = decodeGameAction(frame, { strict: true });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('CLEANUP');
+  });
+
+  it('rejects an unknown action kind in both modes', () => {
+    const frame = '{"t":"game.action","id":"c1","gameId":"g1","action":{"kind":"juggle"}}';
+    for (const strict of [true, false]) expect(decodeGameAction(frame, { strict }).ok).toBe(false);
   });
 });

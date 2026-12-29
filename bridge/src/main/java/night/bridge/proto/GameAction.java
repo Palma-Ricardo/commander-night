@@ -4,10 +4,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
+import java.util.List;
+
 /**
  * A player-initiated action that needs no pending prompt (protocol §9):
  * concede, priority skips, rollback request, mana auto-payment toggle,
- * trigger-order reset. Maps onto XMage's {@code sendPlayerAction} channel
+ * trigger-order reset, undo, seat preferences. Maps onto XMage's {@code sendPlayerAction} channel
  * (protocol §15); runs on the seat pump so it serializes with answers.
  */
 public record GameAction(
@@ -22,6 +24,8 @@ public record GameAction(
             @JsonSubTypes.Type(value = Action.RequestRollback.class, name = "requestRollback"),
             @JsonSubTypes.Type(value = Action.AutoMana.class, name = "autoMana"),
             @JsonSubTypes.Type(value = Action.TriggerOrder.class, name = "triggerOrder"),
+            @JsonSubTypes.Type(value = Action.Undo.class, name = "undo"),
+            @JsonSubTypes.Type(value = Action.Prefs.class, name = "prefs"),
     })
     public sealed interface Action {
 
@@ -52,6 +56,24 @@ public record GameAction(
 
             public enum Mode {
                 @JsonProperty("reset") RESET
+            }
+        }
+
+        /** Cancel the in-progress cast or activation, returning mana tapped for it. */
+        record Undo() implements Action {
+        }
+
+        /** Replaces the seat's stops and trigger auto-order. */
+        record Prefs(@JsonProperty(required = true) Stops stops,
+                     @JsonProperty(required = true) boolean autoOrderTriggers) implements Action {
+
+            /** Steps to stop at on the seat's own turns and on opponents' turns. */
+            public record Stops(@JsonProperty(required = true) List<StopStep> mine,
+                                @JsonProperty(required = true) List<StopStep> theirs) {
+            }
+
+            public enum StopStep {
+                UPKEEP, DRAW, PRE_MAIN, BEGIN_COMBAT, END_COMBAT, POST_MAIN, END_TURN
             }
         }
     }
