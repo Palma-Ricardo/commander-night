@@ -311,22 +311,111 @@ player controls each stack item is not shown: the game state does not carry it f
 
 ### 6.4 E4 — 3D
 
-- **Renderer port.** The 2D renderer and the phone/touch-specific code are deleted once the 3D
-  table reaches parity; there is one renderer to maintain **(call, following the phone decision)**.
-  Replace the render layer (`CardActor`, `Effects`, `textures`, camera, the
-  drawing half of `TableScene`). Keep the director, the two clocks, the pure layout functions,
-  every store and all React chrome.
-- **Free camera.** While the right mouse button is held: WASD pans, mouse movement rotates
+E4 replaces how the table is drawn and adds what only real 3D can give: a camera that moves
+freely, a room around the table, a hand that exists in the world, and a stack that is a pile of
+cards at the center. No bridge or protocol work.
+
+**Decisions (Ricardo, 2026-12-29).**
+
+- **One switch at the end.** The 3D table is built behind a URL switch (`?renderer=3d`) and 2D
+  stays the default until the room, camera, hand and stack are all there. Then the default flips
+  once and the 2D world is deleted. The stages below merge behind the switch as they finish, so the
+  3D table can be tried in real games before the flip **(call)**.
+- **The room is a dim den at night**, furnished with found CC0 models (as the sounds were).
+- **Holding and moving the right mouse button drives the camera.** A right-click that does not
+  move still inspects.
+- **Cards face their controller**, like a real table. Seats are the four quadrants with two
+  chairs on the near long side and two on the far side, so the two far players' cards are turned
+  180° and the near neighbor's cards read like yours. This applies to the 3D world only; the 2D
+  world keeps every card upright until it is deleted, so parity screenshots differ in exactly
+  this. Card spots are already stored relative to their seat and mirrored for far seats, and a
+  half turn leaves a card's footprint unchanged, so E3a's spots and spacing carry over **(call)**.
+  An attachment faces its own controller even on another seat's permanent. Text furniture
+  (nameplates, placards, pile counts) lies on the table but always reads upright from where the
+  camera is, so names and life totals never turn upside down. The stack pile and your hand face
+  you **(calls)**. Hover and inspect always show a card upright.
+- **Seam, then 3D world** (the build approach, below).
+
+**Approaches considered.**
+
+| | 1. Seam, then 3D world | 2. Second scene alongside | 3. Port in place |
+|---|---|---|---|
+| How | Split the scene into its logic and a narrow "draw the world" interface; today's 2D drawing is the first implementation, 3D the second | Copy the scene file and port the copy | Rewrite the drawing where it stands |
+| Fixes until the flip | Made once | Made twice | Made once |
+| Tests | The existing table tests run against the logic and cover both worlds | Duplicated, or 2D only | Kept |
+| Cost | A refactor before any 3D is visible | 3,300 duplicated lines; 3D reaches the flip largely untested | No 2D table to fall back on |
+
+**Chosen: 1.** 3 contradicts the switch. 2 shows 3D sooner but leaves the 3D table untested at the
+moment it becomes the only table.
+
+**What changes and what does not.** Only the *world* is redrawn: felt, mats, the cards on the
+table, piles, nameplates and placards, effects (arrows, pings, damage numbers, rings), the camera,
+and picking (which card or placard is under the pointer). Everything in screen space stays 2D Pixi
+in the same application and canvas, as the spike proved possible: the hand row along the bottom,
+the stack mirror, drag ghosts above the swap line. All DOM chrome, `@night/core`, the director and
+its two clocks, the pure layout functions and the scenario harness are untouched. Layout already
+works in flat table coordinates (`WORLD`), which the 2D world projects by hand and the 3D world
+places on the table plane.
+
+**Four stages**, each its own plan and PR, stacked:
+
+**E4a — the seam and the 3D world at parity.**
+
+- *First, the three things the spike left untested*, on the real `table/` package and before the
+  bulk of the work: Firefox on Ricardo's machine (the red/blue swap and performance), picking
+  among overlapping and tilted cards, and bundle size. If one fails with no workaround, stop and
+  bring it back; three.js is the recorded fallback (§8.1). Bundle size fails only if the 3D
+  build adds more than 400 KB gzipped to today's JavaScript; below that it is measured and
+  reported **(call)**. The Firefox check needs Ricardo at his machine and is an early checkpoint.
+- *The seam.* A pure refactor of `TableScene`: presses, drags, hover, prompts and the stack rules
+  on one side; a world-drawing interface on the other, with today's drawing as its 2D
+  implementation. Proven by the existing unit tests and live specs passing unchanged.
+- *The 3D world* as the second implementation, at parity: the same table, the same camera presets
+  and follow rules, and everything E1–E3 added (card dragging and shared spots, Tidy, pings,
+  Quick Tap, placards above the cards, seat-colored mats, the hover rest, combat lanes and
+  arrows). `@pixi/3d` pinned to an exact version. Card faces get mipmaps and anisotropic
+  filtering; card materials are unlit so a card looks the same in the hand row and on the table
+  **(call, from the spike)**.
+- *Parity is judged* by the unit tests on both worlds, every live spec passing with
+  `?renderer=3d`, and side-by-side screenshots of the same scenario boards.
+
+**E4b — free camera and the room.**
+
+- *Free camera.* While the right mouse button is held: WASD pans, mouse movement rotates
   horizontally and vertically, the wheel zooms. The presets remain as home positions and the
   camera still follows the active player by default; any manual move is an override, released
-  with Esc, exactly like today's camera override (Ricardo, 2026-12-28). The camera is clamped to the room.
-- **The room.** Table with legs, chairs, floor, walls, ceiling, lamps. Low-poly, loaded as glTF.
-  Found or built is open (§10).
-- **World-space hand.** Your hand floats below your placemat in the world, visible only to you,
+  with Esc, exactly like today's camera override. The camera is clamped to the room: it cannot
+  pass through walls, the floor or the table top **(call)**.
+- *The room.* Table legs, four chairs, a wooden floor, dark walls, a ceiling and one hanging lamp
+  over the table. The felt and the cards are the brightest things in view and the room falls off
+  into shadow. Our own table top stays; everything else comes from Kenney's Furniture Kit 2.0
+  (CC0, 140 `.glb` models), which Ricardo saved as
+  `table/public/assets/kenney_furniture-kit.zip` (2026-12-29). It has what the den needs:
+  `chair`, `lampSquareCeiling`, `wall`, `wallCorner`, `floorFull`, `rugRectangle`, bookcases and
+  small props. Only the models used are unpacked and committed, with the kit's license beside
+  them as for the sounds; the archive itself is not committed **(call)**. Empty seats get a
+  chair like any other **(call)**.
+
+**E4c — world-space hand and physical stack.**
+
+- *World-space hand.* Your hand floats below your placemat in the world, visible only to you,
   and is mirrored as the flat row along the bottom of the screen. A card can be dragged to cast
-  from either. Opponents' hands stay card backs.
-- **Physical stack.** Cards pile at the center as they are cast. A permanent spell drops from the
-  pile onto its controller's battlefield; other spells resolve and fly to their zone.
+  from either. Opponents' hands stay card backs. The screen row is the only 2D copy of a card;
+  crossing the swap line just above it trades the 2D sprite for the 3D card at a matched pose.
+- *Physical stack.* Cards pile at the table center as they are cast, above the placards. A
+  permanent spell drops from the pile onto its controller's battlefield; other spells resolve and
+  fly to their zone. This pile is the real stack. E3b's screen pile, its tab and the "Hide the
+  Stack" setting become its mirror: same contents, same rules for reopening. Targeting a spell or
+  ability works on either **(call)**.
+
+**E4d — the flip.** 3D becomes the default. The 2D world implementation, the hand-built
+perspective projection, the phone and touch code, and the switch are deleted; there is one
+renderer to maintain. A last pass on Firefox and on integrated graphics at 60 fps (§3).
+
+**Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
+move to three.js confined to one implementation. Rules text is readable only up close in 3D, so
+hover and inspect stay essential. A long-lived stack of branches behind a switch drifts from
+`main`; each stage merges its base in rather than rebasing.
 
 ## 7. Protocol additions (all additive, v1)
 
@@ -358,8 +447,8 @@ placement work defines what the 3D table must reproduce.
 
 **Spike verdict, 2026-12-28: `@pixi/3d` is viable; three.js stays the fallback.** The throwaway
 probe (branch `worktree-agent-a7bc397b275bb9404`, commit `51ba08f`, `spikes/pixi3d-table/`) ran
-headless on a real GPU and was checked by screenshot; nobody has driven it by hand yet, and
-Ricardo's own feel pass is the remaining gate.
+headless on a real GPU and was checked by screenshot. Ricardo drove it afterwards (2026-12-28): the prototype looks good, and
+hand-to-table dragging and the camera movement feel right. The gate is passed.
 
 - 2D and 3D share one Pixi application, canvas and textures. The hand and HUD stay ordinary Pixi.
 - Table, room, shadows, ~100 cards plus a 60-card deck, free camera, hover, drag on the table
@@ -383,6 +472,7 @@ Ricardo's own feel pass is the remaining gate.
 | July decision | Now |
 |---|---|
 | Camera: presets only, "free pan/zoom is not wanted" | Presets stay as homes; a free camera is added (E4). |
+| Cards always upright, never rotated per seat | In 3D, cards face their controller; far seats are turned 180° (E4). |
 | Layout is a pure function of state; cards reflow | Battlefield positions are player-owned shared state. The layout function only supplies default spots and Tidy (E3). |
 | Renderer: 2D Pixi, depth faked | Real 3D in the browser (E4). |
 | Hand is screen-space only | World-space hand, mirrored to the screen (E4). |
@@ -394,9 +484,9 @@ Ricardo's own feel pass is the remaining gate.
 
 ## 10. Open, for Ricardo
 
-1. Room models: find free assets, or make them? Not blocking; needed by E4.
+Nothing open.
 
-Resolved: E2's sounds were found, not made. They are CC0 files from Kenney's Casino Audio, Interface
+Resolved: the room uses found CC0 models, Kenney's Furniture Kit (§6.4). E2's sounds were found, not made. They are CC0 files from Kenney's Casino Audio, Interface
 Sounds and Impact Sounds packs (`table/public/sounds/README.md`).
 
 ## 11. Left to the builder
