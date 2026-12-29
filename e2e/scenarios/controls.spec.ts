@@ -1,10 +1,11 @@
 // The turn controls (docs/plans/2026-12-28-expanded-client-design.md §6.1) against
 // the real rules server: scenarios/controls-instant.yaml, controls-targets.yaml and
-// controls-pass-until.yaml.
+// controls-pass-until.yaml (and controls-upkeep-stop.yaml).
 //
 // Keys and clicks on the controls go through the real keyboard and mouse, because
-// the input path is part of what is under test. Setting up a line (casting the
-// spells) uses the scenario helpers.
+// the input path is part of what is under test, except where a key must land at an
+// exact moment (pressInPage). Setting up a line (casting the spells) uses the
+// scenario helpers.
 
 import { expect, test, type Page } from '@playwright/test';
 import {
@@ -42,6 +43,45 @@ async function expectHeld(page: Page, promptId: number): Promise<void> {
   const snap = (await snapshot(page))!;
   expect({ id: snap.promptId, kind: snap.promptKind, inflight: snap.inflight })
     .toEqual({ id: promptId, kind: 'priority', inflight: false });
+}
+
+/** Press a key from inside the page, in the same task that sees `when` hold, and
+ *  then run `then` before anything else can happen. No round trip to race. */
+const pressInPage = (
+  page: Page, key: { key: string; shiftKey?: boolean }, when: 'now' | 'no ask pending', then?: 'move the stop to upkeep',
+): Promise<void> => page.evaluate(([init, at, after]) => new Promise<void>(resolve => {
+  const night = window.__night!;
+  const attempt = (): void => {
+    if (at === 'no ask pending' && night.snapshot().promptId !== null) { setTimeout(attempt, 0); return; }
+    document.dispatchEvent(new KeyboardEvent('keydown', init));
+    if (after !== undefined) night.setSetting('stops', { mine: ['UPKEEP'], theirs: [] });
+    resolve();
+  };
+  attempt();
+}), [key, when, then] as const);
+
+/** Play the discard to hand size, if it comes, and wait for the first priority ask
+ *  of `turn`. Any other ask on the way fails the wait. */
+async function firstAskOfTurn(page: Page, turn: number): Promise<void> {
+  let discarded = -1;
+  await expect.poll(async () => {
+    const snap = (await snapshot(page))!;
+    const view = await promptView(page);
+    if (view === null || snap.inflight) return 'waiting';
+    const p = view.pending;
+    if (p.kind === 'chooseTargets') {
+      if (p.promptId !== discarded) {
+        discarded = p.promptId;
+        const forests = (await cards(page, 'Forest', { zone: 'hand' })).map(c => c.id)
+          .filter(id => p.candidates.includes(id)).slice(0, p.min);
+        await answer(page, p.max === 1
+          ? { type: 'object', objectId: forests[0]! }
+          : { type: 'objects', objectIds: forests }, p.promptId);
+      }
+      return 'discarding';
+    }
+    return snap.turn === turn ? p.kind : `${p.kind} on turn ${snap.turn}`;
+  }, { timeout: 60_000, message: 'the first ask of the next turn' }).toBe('priority');
 }
 
 test('undo takes back a cast mid-payment and untaps the land', async ({ page }) => {
@@ -83,7 +123,7 @@ test('undo takes back a cast that is waiting on targets', async ({ page }) => {
   expect(await tapped(page, 'Mountain')).toEqual([]);
 });
 
-test('Auto Pass holds while there is a play; Q,Q floats all mana and it still holds', async ({ page }) => {
+test('Auto Pass leaves an ask with a castable spell alone; Q,Q floats all mana and the next ask holds too', async ({ page }) => {
   await openScenario(page, 'controls-instant');
   const ask = await waitForPrompt(page, 'priority');
   await expectHeld(page, ask.pending.promptId);
@@ -111,29 +151,40 @@ test('an upkeep stop set on the phase strip opens a window there', async ({ page
   await page.keyboard.press('Shift+Enter');
 
   // Nothing but the discard to hand size asks for an answer before the stop.
-  let discarded = -1;
-  await expect.poll(async () => {
-    const snap = (await snapshot(page))!;
-    const view = await promptView(page);
-    if (view === null || snap.inflight) return 'waiting';
-    const p = view.pending;
-    if (p.kind === 'chooseTargets') {
-      if (p.promptId !== discarded) {
-        discarded = p.promptId;
-        const forests = (await cards(page, 'Forest', { zone: 'hand' })).map(c => c.id)
-          .filter(id => p.candidates.includes(id)).slice(0, p.min);
-        await answer(page, p.max === 1
-          ? { type: 'object', objectId: forests[0]! }
-          : { type: 'objects', objectIds: forests }, p.promptId);
-      }
-      return 'discarding';
-    }
-    return snap.turn === turn! + SEATS ? p.kind : `${p.kind} on turn ${snap.turn}`;
-  }, { timeout: 60_000, message: 'the first ask of the next turn' }).toBe('priority');
-
+  await firstAskOfTurn(page, turn! + SEATS);
   await expect(ribbon(page)).toHaveText(`Turn ${turn! + SEATS}·Hero·Upkeep`);
   // Divination cannot be cast here, so only the stop keeps Auto Pass from answering.
   await expectHeld(page, (await snapshot(page))!.promptId!);
+});
+
+// Pass Turn makes XMage drop the ask, which stays on screen until the next one.
+// Clearing its stop then used to let Auto Pass answer it, and that answer landed on
+// the seat's next ask.
+test('an ask Pass Turn was used on is not answered as well', async ({ page }) => {
+  const sent: { t: string; promptId?: number }[] = [];
+  page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+    try { sent.push(JSON.parse(String(payload))); } catch { /* not one of ours */ }
+  }));
+  const answersTo = (id: number) => sent.filter(m => m.t === 'game.answer' && m.promptId === id).length;
+
+  await openScenario(page, 'controls-upkeep-stop');
+  // Play a land, so that the main-phase stop is all that holds the ask.
+  const first = await waitForPrompt(page, 'priority');
+  const forest = await card(page, 'Forest', { zone: 'hand' });
+  await click(page, forest.id, first.pending.promptId);
+  const held = await nextPriority(page, first.pending.promptId);
+  await expectHeld(page, held.pending.promptId);
+  expect(answersTo(first.pending.promptId), 'the recorder sees answers').toBe(1);
+  const { turn } = (await snapshot(page))!;
+
+  await pressInPage(page, { key: 'Enter', shiftKey: true }, 'now', 'move the stop to upkeep');
+
+  await firstAskOfTurn(page, turn! + SEATS);
+  await expect(ribbon(page)).toHaveText(`Turn ${turn! + SEATS}·Hero·Upkeep`);
+  const upkeep = (await snapshot(page))!.promptId!;
+  await expectHeld(page, upkeep);
+  expect(answersTo(held.pending.promptId)).toBe(0);
+  expect(answersTo(upkeep)).toBe(0);
 });
 
 test('Full Control: a tap of Ctrl latches it and the very next step asks', async ({ page }) => {
@@ -193,7 +244,8 @@ for (const key of ['Escape', 'Enter']) {
   test(`${key} stands Pass Until Response down after the pass already sent`, async ({ page }) => {
     const before = await twoOnTheStack(page);
     await page.keyboard.press('Enter');
-    await page.keyboard.press(key);
+    // Once that pass has settled and the seat is waiting on the other players.
+    await pressInPage(page, { key }, 'no ask pending');
 
     const after = await nextPriority(page, before);
     await expectHeld(page, after.pending.promptId);
