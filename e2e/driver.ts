@@ -51,6 +51,15 @@ async function snapshotOrWait(page: Page, label: string): Promise<NightSnapshot>
 export const promptView = (page: Page): Promise<NightPromptView | null> =>
   page.evaluate(() => window.__night?.prompt() ?? null);
 
+/** Ask this seat at both main phases of every turn, and leave each ask to the
+ *  driver. By default a seat has no stops on opponents' turns and Auto Pass
+ *  answers the asks with nothing to do, so a spec that counts asks would wait
+ *  for whole rounds. */
+export const askOnEveryTurn = (page: Page): Promise<void> => page.evaluate(() => {
+  window.__night!.setSetting('autoPass', false);
+  window.__night!.setSetting('stops', { mine: ['PRE_MAIN', 'POST_MAIN'], theirs: ['PRE_MAIN', 'POST_MAIN'] });
+});
+
 /** Objects the *board* is offering as clickable right now (§13). */
 export const highlights = (page: Page): Promise<Id[]> =>
   page.evaluate(() => window.__night?.highlights() ?? []);

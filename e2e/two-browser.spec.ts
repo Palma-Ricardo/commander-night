@@ -10,7 +10,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import { createLobby, joinViaLink, openHome, repoFile, startGame, submitDeckAndReady } from './chrome';
-import { attachConsole, driveGame, waitForBoard } from './driver';
+import { askOnEveryTurn, attachConsole, driveGame, waitForBoard } from './driver';
 import { SHOTS } from './target';
 
 const DECK_A = repoFile('bridge/src/test/resources/decks/upgrades_unleashed.dck');
@@ -48,6 +48,9 @@ test('two browsers: lobby → four-seat board → opening prompts answered', asy
 
   await waitForBoard(pageA, 120_000);
   await waitForBoard(pageB, 30_000);
+  // each seat has a share of asks to answer
+  await askOnEveryTurn(pageA);
+  await askOnEveryTurn(pageB);
 
   // XMage asks mulligans sequentially and the ask order is toss-dependent, so
   // drive both seats concurrently and stop each once it has answered its share.
