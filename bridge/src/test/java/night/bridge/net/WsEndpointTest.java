@@ -311,6 +311,35 @@ class WsEndpointTest {
     }
 
     @Test
+    void pingToAnUnknownGameIsUnknownGame() throws Exception {
+        Client c = Client.connect();
+        hello(c, "h1");
+        c.send("{\"t\":\"table.ping\",\"id\":\"p1\",\"gameId\":\"nope\",\"target\":{\"card\":\"c1\"}}");
+        JsonNode e = c.next();
+        assertEquals("UNKNOWN_GAME", e.get("code").asText());
+        assertEquals("p1", e.get("re").asText());
+        c.close();
+    }
+
+    @Test
+    void pingPointOutsideTheQuadrantIsBadMessage() throws Exception {
+        Client c = Client.connect();
+        hello(c, "h1");
+        String[] outside = {
+                "\"u\":1.5,\"v\":0.5", "\"u\":0.5,\"v\":-0.1",
+                // Jackson coerces these strings to the non-finite doubles
+                "\"u\":\"NaN\",\"v\":0.5", "\"u\":0.5,\"v\":\"NaN\"", "\"u\":\"Infinity\",\"v\":0.5"};
+        for (String uv : outside) {
+            // same id each time: pings skip the idempotency cache, so none is a replay
+            c.send("{\"t\":\"table.ping\",\"id\":\"p2\",\"gameId\":\"nope\",\"target\":{\"seat\":\"s\"," + uv + "}}");
+            JsonNode e = c.next();
+            assertEquals("BAD_MESSAGE", e.get("code").asText(), "for " + uv);
+            assertEquals("p2", e.get("re").asText());
+        }
+        c.close();
+    }
+
+    @Test
     void healthzReportsUpAndXmageState() throws Exception {
         HttpResponse<String> res = HttpClient.newHttpClient().send(
                 HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/healthz")).build(),
