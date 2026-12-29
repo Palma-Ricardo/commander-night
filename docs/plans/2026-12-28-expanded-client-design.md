@@ -266,20 +266,40 @@ player changes:
 **Hand reorder:** drag cards within your hand to reorder. The order is local to your client (only
 you see your hand) and lasts for the game **(call)**.
 
-**Seat colors:** placemats get a colored border: red, yellow, blue, white in seat order.
-Commander damage is drawn in the color of the commander's controller.
+**E3b — table dressing** (Ricardo, 2026-12-29). All of it is client-side and drawn on the table
+as world furniture, the way nameplates and chips are, so it tilts with the camera and carries over
+to E4.
 
-**Life placards** move from the nameplates to the center of the table.
+**Seat colors:** each placemat gets a thin outline in its seat's color: red, yellow, blue, white in
+seat order. It is inset so neighbors do not touch, and your own is a little brighter. The four
+colors stay as specified; seat color is told apart from danger red and brass by where it is used
+(outlines and chip fills) **(call; judged on screenshots)**.
 
-**Hover:** hovering a card does what holding Alt does today, and adds a details panel: counters,
-statuses, abilities and other characteristics. Hover previews went behind Alt earlier because
-they fought the scroll wheel; a short hover delay keeps the two apart **(call)**.
+**Life placards** sit at the center of the table, one per seat on its owner's side, edged in the
+seat color. A placard holds **life and what kills you**: the life total as the big number, then
+commander damage, poison and incoming unblocked damage as chips. The nameplate keeps the player's
+name, commander name and other counters, and gets narrower. A player can be targeted by clicking
+either the placard or the nameplate; both show the target ring and the incoming-damage warning.
+Life and damage numbers and arrows aimed at a player land on the placard.
 
-**Stack mirror:** a screen-space copy of the stack with a hide control, so a player looking away
-from the center still sees that something is on the stack. In E3 this is today's screen-space
-stack pile (right edge) with a hide control added; there is no world-space stack yet. The
-world-space stack at the center of the table arrives with E4, and the screen pile then becomes
-its mirror **(call)**.
+**Commander damage** chips are filled with the color of the seat whose commander dealt it (its
+owner: the chip must not change color when a commander is stolen) **(call)**. A seat with one
+commander shows only the amount; with two, each chip also carries the start of the name. When the
+owner cannot be worked out the chip keeps today's dark red.
+
+**Hover:** resting the pointer on a card for a short delay (about 350 ms) opens the preview, with a
+details panel beside it: types, power/toughness and damage, loyalty, counters, status (tapped,
+summoning sick, token, copy, face-down, transformed, commander) and what it is attached to or
+carries. Alt still opens it at once. The wheel keeps scrolling and Alt+wheel keeps zooming, so the
+delay is all that separates hover from scroll. Phased-out status and a breakdown of what changed
+power/toughness are left out: the bridge does not send them.
+
+**Stack hide:** today's screen-space stack pile (right edge) gets a tab that hides and shows it,
+plus a Settings toggle; the choice is remembered. Hidden, the pile collapses to the tab with the
+item count and the camera takes its room back. It reopens by itself while a prompt asks you to pick
+something on the stack. There is no world-space stack yet; that arrives with E4, and the screen
+pile then becomes its mirror **(call)**. Which player controls each stack item is not shown: the
+game state does not carry it for spells.
 
 ### 6.4 E4 — 3D
 
