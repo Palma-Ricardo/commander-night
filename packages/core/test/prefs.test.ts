@@ -160,7 +160,7 @@ describe('settings actions', () => {
   it('setSetting persists the whole state', () => {
     actions.setSetting('autoPass', false);
     expect(stores.settings.getState().autoPass).toBe(false);
-    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 4, ...DEFAULT_SETTINGS, autoPass: false });
+    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 5, ...DEFAULT_SETTINGS, autoPass: false });
   });
 
   it('toggleStop adds in turn order, removes, and persists', () => {

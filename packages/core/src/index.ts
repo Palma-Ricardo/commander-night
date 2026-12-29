@@ -46,6 +46,10 @@ export { applyKeyframe, applyStatePatch } from './state/apply';
 // Seat colors (§6.3)
 export { SEAT_COLORS, seatColor } from './state/seat-colors';
 
+// Sound cues for a batch of game events
+export { soundCues } from './state/sound-cues';
+export type { SoundCue } from './state/sound-cues';
+
 // Seat preferences (priority stops, trigger auto-order)
 export { effectivePrefs, wirePrefsSync } from './state/prefs';
 export type { SeatPrefs } from './state/prefs';

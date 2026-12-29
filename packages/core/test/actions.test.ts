@@ -359,7 +359,7 @@ describe('persistence', () => {
     expect(stores.settings.getState().keyframesMode).toBe(false);
     actions.toggleKeyframesMode();
     expect(stores.settings.getState().keyframesMode).toBe(true);
-    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 4, ...DEFAULT_SETTINGS, keyframesMode: true });
+    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 5, ...DEFAULT_SETTINGS, keyframesMode: true });
   });
 });
 
