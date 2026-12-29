@@ -244,7 +244,7 @@ describe('click dispatch', () => {
 
 describe('installHarness', () => {
   it('assembles the core half with the client-supplied view half', () => {
-    const scene: NightScene = { actors: [], placards: [], animating: true };
+    const scene: NightScene = { actors: [], placards: [], stackShown: true, animating: true };
     const win = {} as Window;
     installHarness(win, night, { scene: () => scene, highlights: () => ['card-9'] });
     expect(win.__night!.snapshot().gameId).toBe(keyframe.state.gameId);

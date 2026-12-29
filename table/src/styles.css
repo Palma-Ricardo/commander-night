@@ -21,6 +21,8 @@
   /* Screen-space gutter the right sidebar reserves (LogPanel sets it live): the
      compass + prompt dock offset by it so they clear the log. 0 until a game. */
   --rail-w: 0px;
+  /* What the open log covers, 0 while it is folded (LogPanel). */
+  --log-inset: 0px;
 }
 
 * { box-sizing: border-box; }
@@ -402,6 +404,28 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
 .chat-input { display: flex; gap: 0.3rem; margin-top: 0.4rem; flex-wrap: wrap; }
 .chat-input input { flex: 1; min-width: 0; font-size: 0.8rem; }
 .chat-input .error { flex-basis: 100%; font-size: 0.75rem; margin: 0; }
+
+/* ── stack tab (right edge) ──────────────────────────────────────────────── */
+
+/* Upright, to fit the margin beside the pile's front card. Its top is level with that
+   card's: centered above the hand band (handBandHeight), stackFrontHeight tall
+   (layout/screen.ts). On a short window the compass reaches lower than that. */
+.stack-tab {
+  position: fixed; right: var(--log-inset); z-index: 14;
+  top: max(180px, calc((100vh - max(min(150px, 25vh), min(300px, 22vh)) - min(33vh, 25vw)) / 2));
+  writing-mode: vertical-rl; white-space: nowrap; line-height: 1.2;
+  font-size: 0.75rem; letter-spacing: 0.04em; padding: 0.6rem 0.3rem; color: var(--text);
+  background: #101511f2; border: 1px solid var(--border); border-right: none;
+  border-radius: 8px 0 0 8px; box-shadow: -6px 0 20px #0006;
+}
+.stack-tab:hover:not(:disabled) { border-color: var(--accent); }
+.stack-tab b { margin-inline-start: 0.35rem; color: var(--accent); }
+.stack-tab-pulse {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 2px var(--brass-hi), 0 0 18px var(--brass); animation: stack-pulse 900ms ease-out;
+}
+@keyframes stack-pulse { 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .stack-tab-pulse { animation: none; } }
 
 /* ── chat (bottom-left, hidden until T) ──────────────────────────────────── */
 
@@ -831,6 +855,7 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
   /* The log is an overlay drawer, never a rail (LogPanel reserves nothing). */
   .log-panel { width: min(22rem, 88vw); z-index: 60; padding-right: max(0.6rem, env(safe-area-inset-right)); }
   .log-reopen { padding: 0.6rem 0.3rem; right: env(safe-area-inset-right); }
+  .stack-tab { top: 48px; right: var(--rail-w); }   /* beside the log's tab: no room above it */
 
   .mana-pool-window { left: max(6px, env(safe-area-inset-left)); bottom: max(6px, env(safe-area-inset-bottom)); padding: 3px 6px; }
   .mana-pool-window h4 { display: none; }

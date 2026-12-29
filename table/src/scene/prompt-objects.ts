@@ -17,7 +17,9 @@
 // when a pull-back earns its keep.
 
 import type { Id, StackItem } from '@night/core/protocol/protocol';
+import { affordanceFor } from '@night/core/state/selectors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
+import { isClickable } from './interaction';
 
 export function promptObjectIds(prompt: PromptStoreState): Id[] {
   const p = prompt.pending;
@@ -50,4 +52,11 @@ export function stackTargetIds(stack: readonly StackItem[]): Id[] {
   const out: Id[] = [];
   for (const item of stack) if (item.targets !== undefined) out.push(...item.targets);
   return out;
+}
+
+/** Whether the pending prompt offers something on the stack to click. The pile then
+ *  spreads into a row, and shows itself if it was hidden. */
+export function promptWantsStack(prompt: PromptStoreState | undefined, stack: readonly StackItem[]): boolean {
+  return prompt !== undefined
+    && stack.some(({ card }) => card !== undefined && isClickable(affordanceFor(prompt, card.id)));
 }

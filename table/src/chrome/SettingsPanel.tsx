@@ -1,5 +1,5 @@
-// The settings pop-panel behind the turn controls' gear: the automation toggles,
-// the sound controls and the fixed keybinds. Not a modal — Esc or an outside click closes it.
+// The settings pop-panel behind the turn controls' gear: the toggles, the
+// sound controls and the fixed keybinds. Not a modal — Esc or an outside click closes it.
 
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
@@ -10,6 +10,7 @@ const TOGGLES = [
   { key: 'autoOrderTriggers', label: 'Auto Order Triggered Abilities' },
   { key: 'autoReplacement', label: 'Auto Choose Replacement Effects' },
   { key: 'autoPass', label: 'Auto Pass (Priority)' },
+  { key: 'stackHidden', label: 'Hide the Stack' },
 ] as const;
 
 const KEYBINDS: readonly (readonly [key: string, action: string])[] = [

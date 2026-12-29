@@ -28,6 +28,7 @@ import { DistributePanel } from './DistributePanel';
 import { PayPanel } from './PayPanel';
 import { RequestPanel } from './RequestPanel';
 import { CarouselBar } from './CarouselBar';
+import { StackTab } from './StackTab';
 import { TurnControls } from './TurnControls';
 import { PhaseStrip } from './PhaseStrip';
 import { FullControlBadge } from './FullControlBadge';
@@ -83,6 +84,7 @@ export function GameOverlay() {
       <ChatPanel state={state} />
 
       <ManaPool />
+      <StackTab />
 
       {/* Screen-space prompt surfaces (prompts-on-the-table §5) — each gates on
           its own kind, so at most one is up. The carousel's cards are canvas

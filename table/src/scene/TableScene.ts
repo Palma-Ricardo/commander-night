@@ -57,7 +57,7 @@ import {
 import {
   carouselStore, offsetFor, scrollCarousel, setHandOffset, setOffset,
 } from './carousel-store';
-import { promptObjectIds, stackTargetIds } from './prompt-objects';
+import { promptObjectIds, promptWantsStack, stackTargetIds } from './prompt-objects';
 import {
   highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
@@ -396,6 +396,11 @@ export class TableScene implements DirectorSink {
   /** True while the pending prompt targets a stack item (counter/copy/redirect):
    *  the pile un-fans into a clickable row so buried candidates are reachable (§7 T4). */
   private spreadStack = false;
+  /** The player tucked the pile away (settings.stackHidden). */
+  private stackHidden = false;
+  /** Whether the pile is on screen: not hidden, or a prompt needs it. Hidden, its
+   *  cards still exist, laid out past the right edge. */
+  private stackShown = true;
   /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
   private spots: Readonly<Record<Id, Spot>> = {};
   /** Where cards I moved lie, ahead of `spots`: the one being dragged, and any
@@ -635,10 +640,11 @@ export class TableScene implements DirectorSink {
     links: StackLinks,
   ): void {
     this.shownState = to;
+    this.updateStackPile();   // before the layout and the camera preset, which read it
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
     const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
-      this.handFan.offset, this.shownHandOrder());
+      this.handFan.offset, this.shownHandOrder(), this.stackShown);
     const preset = this.director.cameraPreset();          // §6.2: camera at start
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
@@ -944,7 +950,7 @@ export class TableScene implements DirectorSink {
     const me = to.me?.playerId;
     // The stack now lives at the right edge in screen space; unproject its anchor so
     // a world-space trigger ghost/ribbon still flies to where the pile actually is.
-    const stack = screenToWorld(preset, stackAnchor(this.size, this.rightInset));
+    const stack = screenToWorld(preset, stackAnchor(this.size, this.rightInset, this.stackShown));
     let untapIdx = 0;
     for (const e of events) {
       switch (e.k) {
@@ -1204,7 +1210,7 @@ export class TableScene implements DirectorSink {
   private drawStackTethers(preset: CameraPreset): void {
     const g = this.stackTethers.clear();
     const state = this.director.presented;
-    if (state === undefined || this.topStackKey === undefined) return;
+    if (!this.stackShown || state === undefined || this.topStackKey === undefined) return;
     const stackActor = this.actors.get(this.topStackKey);
     const top = state.stack[state.stack.length - 1];
     if (stackActor === undefined || top === undefined) return;
@@ -1416,7 +1422,7 @@ export class TableScene implements DirectorSink {
     this.currentPrompt = prompt;
     this.refreshAffordances();
     this.syncCarousel();              // §4.4 prompt mode opens/closes with its ask
-    this.updateStackSpread();         // un-fan the pile when a prompt targets a stack item
+    this.relayStackPile();            // un-fan (and show) the pile when a prompt targets a stack item
     // Nameplates carry prompt state now (§5.2 candidate ring), so the furniture
     // model re-derives on prompt-store changes too. It is cheap: unchanged labels
     // are kept, and the projection was per-frame all along.
@@ -2461,9 +2467,11 @@ export class TableScene implements DirectorSink {
   }
 
   /** The on-screen rect of the actor rendering `objectId`, if any — the anchor
-   *  for a DOM prompt surface pinned to its subject (§5.4 chooseAbility). */
+   *  for a DOM prompt surface pinned to its subject (§5.4 chooseAbility). A card in
+   *  the hidden stack pile gives none: the surface would follow it off screen. */
   anchorFor(objectId: Id): ScreenAnchor | undefined {
-    return this.actorByObject(objectId)?.bounds();
+    const actor = this.actorByObject(objectId);
+    return actor?.placement.zone === 'stack' && !this.stackShown ? undefined : actor?.bounds();
   }
 
   /** What a ping from here points at (protocol §10.1): the public card under the
@@ -2568,15 +2576,17 @@ export class TableScene implements DirectorSink {
 
   /** Ease the screen-space actors (hand + stack) to a freshly-computed layout at
    *  the current inset + spread state — no create/destroy, same keys. Runs on a log
-   *  toggle (the fan re-centres, the pile re-pins) and on a stack spread/collapse.
+   *  toggle (the fan re-centres, the pile re-pins) and when the stack pile spreads,
+   *  collapses, hides or shows. Lays out the state being eased *into*, or a card in
+   *  flight would be sent back where it came from.
    *  Goes through `layoutKeyed` so an adopted stack actor is found by its real key. */
   private relayScreen(durationMs: number): void {
-    const state = this.director?.presented;
+    const state = this.shownState;
     if (state === undefined) return;
     // Refresh the cached fan so the per-frame end-fade tracks the new offset/inset.
     this.handFan = layoutHandFan(state.me.hand.length, this.handOffsetNow(), this.size, this.rightInset);
     const placed = layoutKeyed(state, this.spots, this.size, this.stackLinks, this.rightInset, this.spreadStack,
-      this.handFan.offset, this.shownHandOrder());
+      this.handFan.offset, this.shownHandOrder(), this.stackShown);
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
       const actor = this.actors.get(key);
@@ -2584,24 +2594,37 @@ export class TableScene implements DirectorSink {
     }
   }
 
-  /** Recompute whether the pending prompt targets a stack item; on a change, un-fan
-   *  (or re-collapse) the pile so buried candidates become clickable (§7 T4). */
-  private updateStackSpread(): void {
-    const want = this.promptTargetsStackItem();
-    if (want === this.spreadStack) return;
-    this.spreadStack = want;
-    this.relayScreen(HAND_RECENTRE_MS);
+  /** Tuck the stack pile away past the right edge, or bring it back. */
+  setStackHidden(hidden: boolean): void {
+    this.stackHidden = hidden;
+    this.relayStackPile();
   }
 
-  private promptTargetsStackItem(): boolean {
-    const prompt = this.currentPrompt;
-    if (prompt?.pending === undefined) return false;
-    for (const a of this.actors.values()) {
-      if (a.placement.zone === 'stack' && a.objectId !== undefined && isClickable(affordanceFor(prompt, a.objectId))) {
-        return true;
-      }
-    }
-    return false;
+  private relayStackPile(): void {
+    if (this.updateStackPile()) this.relayScreen(this.reducedMotion ? 0 : HAND_RECENTRE_MS);
+  }
+
+  /** Recompute whether the pile is shown, and whether it spreads so buried candidates
+   *  become clickable (§7 T4). Returns true if the pile has to be laid out again. */
+  private updateStackPile(): boolean {
+    const spread = promptWantsStack(this.currentPrompt, this.shownState?.stack ?? []);
+    const shown = !this.stackHidden || spread;
+    if (spread === this.spreadStack && shown === this.stackShown) return false;
+    this.spreadStack = spread;
+    this.stackShown = shown;
+    this.director?.setStackShown(shown);
+    this.repaint = true;   // the arrows
+    if (!shown) this.dropStackHover();
+    return true;
+  }
+
+  /** Close a stack card's preview now, and stop counting the rest on one. The pointer
+   *  may be on the panel, or on the card as it slides away. */
+  private dropStackHover(): void {
+    const onStack = (key: string | undefined): boolean =>
+      key !== undefined && this.actors.get(key)?.placement.zone === 'stack';
+    if (onStack(this.previewActorKey)) this.hidePreview();
+    if (onStack(this.pointerOverKey)) this.trackCard(undefined);
   }
 
   /** Re-lay at the live viewport (window resize): world layout is viewport-free,
@@ -3058,6 +3081,7 @@ export class TableScene implements DirectorSink {
     return {
       actors,
       placards: this.placards,
+      stackShown: this.stackShown,
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {

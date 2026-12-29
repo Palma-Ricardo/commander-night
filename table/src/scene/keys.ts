@@ -59,6 +59,7 @@ export function canonicalKey(rawKey: string, links: StackLinks): string {
 export function layoutKeyed(
   state: GameState, spots: Readonly<Record<Id, Spot>>, viewport: Size, links: StackLinks,
   rightInset = 0, spreadStack = false, handOffset = 0, handOrder: readonly Id[] = [],
+  stackShown = true,
 ): Map<string, PlacedActor> {
   // World felt + the screen-space layer (hand + stack). The stack now lives in the
   // screen layer, so adoption must span both: a cast lifts a hand actor (screen)
@@ -66,7 +67,7 @@ export function layoutKeyed(
   // continuous actor across the fan → pile → resolve chain.
   const all = [
     ...layoutWorld(state, spots),
-    ...layoutScreen(state, viewport, rightInset, spreadStack, handOffset, handOrder),
+    ...layoutScreen(state, viewport, rightInset, spreadStack, handOffset, handOrder, stackShown),
   ];
   const offStack = new Set<string>();
   for (const p of all) {

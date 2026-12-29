@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StackItem } from '@night/core';
 import {
-  handBandHeight, handFanAlphaAt, handSlotAt, layoutHandFan, layoutScreen, stackEffectText, stackGutterWidth,
+  handBandHeight, handFanAlphaAt, handSlotAt, layoutHandFan, layoutScreen, stackAnchor, stackEffectText, stackGutterWidth,
 } from '../src/layout/screen';
 import { cid, fourSeats, mkCard, mkPlayer, mkState, SUPPORTED_VIEWPORTS } from './helpers';
 
@@ -302,6 +302,35 @@ describe('layoutScreen (the stack pile)', () => {
     const vp = { w: 1920, h: 1080 };
     const xs = stackOf(layoutScreen(withStack(items), vp)).map(p => p.placement.x);
     expect(Math.min(...xs)).toBeGreaterThan(vp.w * 0.4);   // never crosses into the left half
+  });
+
+  it('waits past the right edge while hidden, level with the pile and as large as its front card', () => {
+    const items = [spell('a'), spell('b'), spell('c')];
+    for (const vp of SUPPORTED_VIEWPORTS) {
+      for (const inset of [0, 400]) {
+        const front = stackOf(layoutScreen(withStack(items), vp, inset)).at(-1)!.placement;
+        const hidden = stackOf(layoutScreen(withStack(items), vp, inset, false, 0, [], false));
+        const point = stackAnchor(vp, inset, false);
+        expect(hidden.map(p => p.key)).toEqual(items.map(i => i.id));
+        for (const { placement: p } of hidden) {
+          expect(p.x - 100 * p.scale).toBeGreaterThan(vp.w);   // 200 px wide at scale 1
+          expect(p).toMatchObject({ ...point, y: front.y, scale: front.scale, zone: 'stack' });
+        }
+      }
+    }
+  });
+
+  it('is laid out as ever while shown', () => {
+    const vp = { w: 1920, h: 1080 };
+    const state = withStack([spell('a'), spell('b')]);
+    for (const spread of [false, true]) {
+      expect(layoutScreen(state, vp, 400, spread, 0, [], true)).toEqual(layoutScreen(state, vp, 400, spread));
+    }
+    const [under, top] = stackOf(layoutScreen(state, vp, 0, false, 0, [], true)).map(p => p.placement);
+    // A third of the height (356 px) tall, 30 px off the edge, centered above the hand band.
+    expect(top!.x).toBeCloseTo(1920 - 30 - (356 / 1.4) / 2, 6);
+    expect(top!.y).toBe((1080 - 238) / 2);
+    expect(top!.x - under!.x).toBeCloseTo((356 / 1.4) * 0.15, 6);
   });
 
   it('shifts the pile left of the log gutter when it opens', () => {
