@@ -21,7 +21,8 @@ import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
 import type {
   Card, GameEvent, GameState, Id, NightScene, Phase, SceneActor, ScryfallResolver, Step, Verb, Zone,
 } from '@night/core';
-import { affordanceFor, commanderDamageRows, commanderNames } from '@night/core/state/selectors';
+import { quickTapSources } from '@night/core/state/quicktap';
+import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer } from '@night/core/state/selectors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
 import { CardTextures, identityColor, type Tier } from '../render/textures';
@@ -52,7 +53,7 @@ import {
 } from './carousel-store';
 import { promptObjectIds, spreadBoardIds, stackTargetIds } from './prompt-objects';
 import {
-  highlightForAffordance, HL_COMBAT, HL_TARGET, isClickable, rectContains,
+  highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
 } from './interaction';
 
@@ -316,6 +317,11 @@ export class TableScene implements DirectorSink {
    *  pointer, so down and up land on the same object) — the release handler
    *  raises this so handleActorTap ignores exactly that one tap. */
   private dragSwallowsTap = false;
+  /** Quick Tap selection (Q held): the ids picked so far. While it is set, the
+   *  canvas only collects; no press acts on a prompt, a drag or the camera. */
+  private quickTapPicked: Set<Id> | undefined;
+  /** Queued mana taps, shown as tapped before the state confirms them. */
+  private pendingTaps: ReadonlySet<Id> = new Set();
   /** The live press on a card, for the touch gestures (gesture.ts): long-press
    *  to inspect, a sideways swipe to push the hand fan / carousel strip. Tracked
    *  for every press; only a touch press ever leaves `pending` without dragging. */
@@ -423,6 +429,7 @@ export class TableScene implements DirectorSink {
     // felt sits under the actors in z-order, so a card tap is picked first; only a
     // tap on bare cloth (or a nameplate, which falls through) reaches here.
     this.feltMesh.eventMode = 'static';
+    this.feltMesh.on('pointerdown', () => { this.dragSwallowsTap = this.quickTapPicked !== undefined; });
     this.feltMesh.on('pointertap', (e: FederatedPointerEvent) => this.handleFeltTap(e));
 
     const reducedMotion = typeof window !== 'undefined'
@@ -556,6 +563,7 @@ export class TableScene implements DirectorSink {
 
     const focusedId = this.focusedPlayerId(to);
     const live = new Set<string>();
+    const shownTaps = new Set<Id>();   // confirmed here, but already drawn as tapped
 
     for (const [key, p] of placed) {
       live.add(key);
@@ -591,6 +599,9 @@ export class TableScene implements DirectorSink {
           this.layerFor(p.space).addChild(actor.view);   // re-append keeps z in layout order
         }
       }
+      if (p.placement.tapped === true && actor.confirmPendingTap() && p.objectId !== undefined) {
+        shownTaps.add(p.objectId);
+      }
       if (duration > 0) {
         actor.animateTo(p.placement, duration, arcForMove(entry?.verb, p.space, entry?.to));
       } else {
@@ -612,13 +623,14 @@ export class TableScene implements DirectorSink {
 
     this.rebuildFelt();
     this.drawFurniture(to);
+    this.syncPendingTaps();
     this.refreshAffordances();   // newly-created actors need their §7 highlights
     this.syncCarousel();         // browse contents live-update; prompt fans re-lay
     this.syncCameraFocus(to);    // §14: widen for a cross-board stack target, no prompt needed
     this.announcePhase(events);  // outside the juice gate on purpose — see below
     if (duration > 0 && !this.reducedMotion) {
       this.playHiddenArrivals(hiddenIn, flewIn, to, duration);
-      this.playJuice(to, events, duration, preset);
+      this.playJuice(to, events.filter(e => e.k !== 'tap' || !shownTaps.has(e.objectId)), duration, preset);
     }
     this.paint(preset);          // project felt + furniture + actors now, so nothing flashes unplaced
   }
@@ -1315,7 +1327,15 @@ export class TableScene implements DirectorSink {
    *  transition change. */
   private refreshAffordances(): void {
     const prompt = this.currentPrompt;
+    const picked = this.quickTapPicked;
+    const tappable = new Set(this.quickTapOffer());
     for (const a of [...this.actors.values(), ...this.carouselActors.values()]) {
+      if (picked !== undefined) {
+        const on = a.objectId !== undefined && tappable.has(a.objectId);
+        a.setHighlight(on ? { color: HL_SOURCE, selected: picked.has(a.objectId!) } : undefined);
+        a.view.cursor = on ? 'pointer' : 'default';
+        continue;
+      }
       const aff = prompt !== undefined && a.objectId !== undefined
         ? affordanceFor(prompt, a.objectId) : undefined;
       a.setHighlight(highlightForAffordance(aff));
@@ -1323,8 +1343,65 @@ export class TableScene implements DirectorSink {
     }
   }
 
+  // ── Quick Tap (Q held) ───────────────────────────────────────────────────────
+
+  /** Clicks and drags over my permanents collect ids instead of acting, until
+   *  endQuickTapSelect. */
+  beginQuickTapSelect(): void {
+    if (this.quickTapPicked !== undefined) return;
+    this.cancelDrag();
+    if (this.press !== undefined) { this.press = undefined; this.dragSwallowsTap = true; }
+    this.quickTapPicked = new Set();
+    this.updateBoardSpread();
+    this.refreshAffordances();
+  }
+
+  /** Returns the collected ids in the order picked, and clears the selection. */
+  endQuickTapSelect(): Id[] {
+    const picked = [...(this.quickTapPicked ?? [])];
+    this.quickTapPicked = undefined;
+    this.updateBoardSpread();
+    this.refreshAffordances();
+    return picked;
+  }
+
+  private quickTapPick(actor: CardActor): void {
+    const id = actor.objectId;
+    const mine = this.latestState !== undefined ? myPlayer(this.latestState)?.battlefield : undefined;
+    if (id === undefined || mine?.some(p => p.id === id) !== true) return;
+    this.quickTapPicked?.add(id);
+    this.refreshAffordances();
+  }
+
+  /** My mana sources the pending ask would let Quick Tap tap; none when it is off. */
+  private quickTapOffer(): Id[] {
+    const pending = this.currentPrompt?.pending;
+    if (this.quickTapPicked === undefined || pending === undefined || this.latestState === undefined) return [];
+    return quickTapSources(pending, (myPlayer(this.latestState)?.battlefield ?? []).map(p => p.id));
+  }
+
+  /** The queued mana taps to show as tapped already. */
+  setPendingTaps(ids: readonly Id[]): void {
+    this.pendingTaps = new Set(ids);
+    this.syncPendingTaps();
+  }
+
+  private syncPendingTaps(): void {
+    // A confirmed tap leaves the queue a moment before the table animates into the
+    // state that confirms it. Keep its look until then, or it would turn back first.
+    const mine = this.latestState !== undefined ? myPlayer(this.latestState)?.battlefield ?? [] : [];
+    const confirmed = new Set(mine.filter(p => p.tapped).map(p => p.id));
+    for (const a of this.actors.values()) {
+      const id = a.objectId;
+      a.setTapPending(id !== undefined
+        && a.placement.zone === 'battlefield' && a.placement.tapped !== true
+        && (this.pendingTaps.has(id) || (a.tapPending && confirmed.has(id))));
+    }
+  }
+
   private handleActorTap(actor: CardActor, e: FederatedPointerEvent): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
+    if (this.quickTapPicked !== undefined) return;
     if (actor.objectId === undefined) return;
     const touch = isTouchPointer(e.pointerType);
     const zone = actor.placement.zone;
@@ -1538,6 +1615,11 @@ export class TableScene implements DirectorSink {
     this.dragSwallowsTap = false;   // a fresh press always clears a stale swallow
     this.pointer = { x: e.global.x, y: e.global.y };
     this.press = undefined;
+    if (this.quickTapPicked !== undefined) {
+      this.dragSwallowsTap = true;   // Q may be released before the button is
+      if (e.button === 0) this.quickTapPick(actor);
+      return;
+    }
     if (e.button !== 0 || actor.objectId === undefined) return;   // right button: rightclick inspects
     const touch = isTouchPointer(e.pointerType);
     const inHand = actor.space === 'screen' && actor.placement.zone === 'hand';
@@ -1784,6 +1866,10 @@ export class TableScene implements DirectorSink {
     // the hover lift and Alt preview are mouse-only; touch reads through the
     // inspect sheet (long-press / tap) instead.
     if (isTouchPointer(e.pointerType)) return;
+    if (this.quickTapPicked !== undefined) {
+      if ((e.buttons & 1) !== 0) this.quickTapPick(actor);   // sweeping
+      return;
+    }
     if (this.drag?.moved === true) return;   // a dragged card crossing others pops nothing
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
     // Hand cards read via the in-place raise (§9) — no corner preview, and no Alt:
@@ -1928,6 +2014,8 @@ export class TableScene implements DirectorSink {
   }
 
   private handleFeltTap(e: FederatedPointerEvent): void {
+    if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
+    if (this.quickTapPicked !== undefined) return;
     const state = this.director.presented;
     if (state === undefined) return;
     // worldLayer is identity now — the tap arrives in screen space; unproject it
@@ -2080,12 +2168,13 @@ export class TableScene implements DirectorSink {
 
   /** Un-fold the board piles a pending ask has to reach into (`spreadBoardIds`,
    *  #24/#25): the members tween apart into their own grid cells and fold back the
-   *  moment the ask clears, which for a combat declaration means the rank closes up
+   *  moment the ask clears (or, for the sources Quick Tap offers, when Q is
+   *  released), which for a combat declaration means the rank closes up
    *  again on its way out to the battle lane (`laneCells`). */
   private updateBoardSpread(): void {
     const prompt = this.currentPrompt;
     const want: ReadonlySet<Id> =
-      prompt === undefined ? new Set<Id>() : new Set(spreadBoardIds(prompt));
+      prompt === undefined ? new Set<Id>() : new Set([...spreadBoardIds(prompt), ...this.quickTapOffer()]);
     if (want.size === this.spreadBoard.size && [...want].every(id => this.spreadBoard.has(id))) return;
     this.spreadBoard = want;
     // Re-lay against AUTHORITATIVE state, not `presented`: a combat re-ask lands the

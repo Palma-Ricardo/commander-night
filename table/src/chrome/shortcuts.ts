@@ -12,8 +12,9 @@
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
-// Ctrl and Q are read over whole press sequences (chrome/modifier-keys.ts). While
-// Full Control is held (Shift+Ctrl down) the keys above still work, unshifted.
+// Ctrl and Q (double tap: Float All Mana; hold: Quick Tap) are read over whole
+// press sequences (chrome/modifier-keys.ts). While Full Control is held (Shift+Ctrl
+// down) all the keys above still work, unshifted.
 //
 // Esc precedence: an open browse fan (the thing visually on top) → an armed Pass
 // Until Response → a declinable pending prompt (declining is the more
@@ -52,8 +53,10 @@ export function createKeyHandlers() {
     }
   };
 
-  const onQ = (_out: QOutput): void => {
-    // TODO(Task 8): connect floatAll / quickTapStart / quickTapEnd to their actions.
+  const onQ = (out: QOutput): void => {
+    if (out === 'floatAll') appActions.floatAllMana();
+    else if (out === 'quickTapStart') getActiveScene()?.beginQuickTapSelect();
+    else if (out === 'quickTapEnd') appActions.quickTap(getActiveScene()?.endQuickTapSelect() ?? []);
   };
 
   /** Let go of whatever is held and forget half-finished sequences: the
@@ -62,7 +65,8 @@ export function createKeyHandlers() {
     clearTimeout(qTimer);
     ctrl({ type: 'cancelTap' });
     onCtrl(ctrl({ type: 'up', key: 'Control', shift: false }));
-    onQ(q({ type: 'up', repeat: false }));
+    // Not a release over the table, so drop the Quick Tap selection untapped.
+    if (q({ type: 'up', repeat: false }) === 'quickTapEnd') getActiveScene()?.endQuickTapSelect();
     ctrl = createCtrlTracker();
     q = createQTracker(() => performance.now());
   };
@@ -76,8 +80,10 @@ export function createKeyHandlers() {
     const scene = getActiveScene();
 
     // Camera keys first — never game shortcuts, so they cannot steal a prompt.
-    if (e.key >= '1' && e.key <= '4') { e.preventDefault(); scene?.focusSeat(Number(e.key) - 1); return; }
-    if (e.key === '`' || e.key === '0') { e.preventDefault(); scene?.showTable(); return; }
+    // By physical key: Shift, down while Full Control is held, changes `e.key`.
+    const seat = /^Digit([1-4])$/.exec(e.code)?.[1];
+    if (seat !== undefined) { e.preventDefault(); scene?.focusSeat(Number(seat) - 1); return; }
+    if (e.code === 'Backquote' || e.code === 'Digit0') { e.preventDefault(); scene?.showTable(); return; }
 
     // Seeking (§4.4): arrows push the open carousel's strip by one card, else the
     // hand fan (#8 — both scroll now; the scene owns the clamp, since only it
@@ -135,7 +141,9 @@ export function createKeyHandlers() {
     keydown(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey }));
-      if (e.key.toLowerCase() === 'q' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const { fullControlHeld } = appStores.controls.getState();
+      if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
+        if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
         onQ(q({ type: 'down', repeat: e.repeat }));
         if (!e.repeat) {
           clearTimeout(qTimer);

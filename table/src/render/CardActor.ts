@@ -21,6 +21,7 @@ import type { Card } from '@night/core';
 import { FREE_TREE } from './free';
 import { identityColor } from './textures';
 import { richText } from './richtext';
+import { TAP_ANGLE } from '../layout/world';
 import type { ActorPlacement, ActorSpace, Point, Transform } from '../layout/types';
 import type { HighlightSpec, Projector, ScreenAnchor } from '../scene/interaction';
 
@@ -124,6 +125,8 @@ export class CardActor {
   private chillHold = 0;       // ms the chill holds before easing off (the flight)
   private vanishing = false;   // counter (§9): the face hides while the shatter plays
   private vanishAmt = 0;       // 0..1 face/chrome fade-out
+  private pendingTap = false;  // queued to be tapped: drawn tapped before the state says so
+  private pendingTapAmt = 0;   // 0..1 turn toward the tapped pose, and the fade with it
   private readonly lungeVec = { x: 0, y: 0 };  // §9 combat damage: the punch, own-space units
   private lungeDur = 0;        // ms; 0 ⇒ at rest
   private lungeT = 0;
@@ -243,6 +246,7 @@ export class CardActor {
       || this.chillAmt > 0 || this.spin !== 0 || this.lungeDur > 0
       || this.mortis !== (this.dying ? 1 : 0)
       || this.vanishAmt !== (this.vanishing ? 1 : 0)
+      || this.pendingTapAmt !== (this.pendingTap ? 1 : 0)
       || this.hoverAmt !== this.hoverTarget;
   }
 
@@ -347,6 +351,30 @@ export class CardActor {
   vanish(): void { this.vanishing = true; this.stale = true; }
   unvanish(): void { this.vanishing = false; this.stale = true; }
 
+  /** Whether the card is shown as tapped ahead of the state. */
+  get tapPending(): boolean { return this.pendingTap; }
+
+  /** Show (or stop showing) a queued mana tap: turned to the tapped pose but
+   *  see-through, where a real tap is solid and dimmed. Dropping it turns the
+   *  card back. */
+  setTapPending(on: boolean): void {
+    if (on === this.pendingTap) return;
+    this.pendingTap = on;
+    this.stale = true;
+  }
+
+  /** The state confirmed a queued tap: the turn already shown becomes the card's
+   *  real rotation, so the tween that follows has nothing left to turn. Returns
+   *  whether there was one. */
+  confirmPendingTap(): boolean {
+    if (!this.pendingTap) return false;
+    this.current.rotation += ease(this.pendingTapAmt) * TAP_ANGLE;
+    this.pendingTapAmt = 0;
+    this.pendingTap = false;
+    this.stale = true;
+    return true;
+  }
+
   /** A there-and-back punch (§9 combat damage): the face travels `(dx, dy)`
    *  own-space units, striking at ~LUNGE_IMPACT_AT of `durationMs` and recovering
    *  over the rest. A pure render offset — the settled transform, `pos` and
@@ -411,6 +439,9 @@ export class CardActor {
     else if (this.mortis > 0) this.mortis = Math.max(0, this.mortis - dtMs / 300);
     if (this.vanishing) this.vanishAmt = Math.min(1, this.vanishAmt + dtMs / 110);
     else if (this.vanishAmt > 0) this.vanishAmt = Math.max(0, this.vanishAmt - dtMs / 240);
+    const turn = dtMs / PENDING_TAP_MS;
+    this.pendingTapAmt = this.pendingTap
+      ? Math.min(1, this.pendingTapAmt + turn) : Math.max(0, this.pendingTapAmt - turn);
     if (this.lungeDur > 0) {
       this.lungeT += dtMs;
       if (this.lungeT >= this.lungeDur) this.lungeDur = 0;
@@ -435,7 +466,8 @@ export class CardActor {
     const { scale: drawScale, lift } = handHoverLift(this.texH, this.current.scale, this.hoverAmt);
     const hw = (this.texW * drawScale * (1 + 0.16 * sq)) / 2;
     const hh = (this.texH * drawScale * (1 - 0.26 * sq)) / 2;
-    const rot = this.current.rotation + this.spin + this.mortis * DEATH_TIP;
+    const rot = this.current.rotation + this.spin + this.mortis * DEATH_TIP
+      + ease(this.pendingTapAmt) * TAP_ANGLE;
     // The lunge (§9 combat damage): a there-and-back offset, biased so the strike
     // lands fast (peak at ~LUNGE_IMPACT_AT of the duration) and the recovery eases.
     let lungeX = 0;
@@ -469,7 +501,7 @@ export class CardActor {
     if (this.mortis > 0) tint = mixColor(tint, DEATH_TINT, this.mortis);
     if (this.chillAmt > 0) tint = mixColor(tint, CHILL_TINT, this.chillAmt * 0.7);
     this.face.tint = tint;
-    const fade = (1 - 0.45 * this.chillAmt) * (1 - this.vanishAmt);
+    const fade = (1 - 0.45 * this.chillAmt) * (1 - this.vanishAmt) * (1 - PENDING_TAP_FADE * this.pendingTapAmt);
     this.face.alpha = fade;
     this.chrome.alpha = fade;
 
@@ -602,6 +634,8 @@ function sameHighlight(a: HighlightSpec | undefined, b: HighlightSpec | undefine
 // ── battlefield art-box chrome (design T4) ────────────────────────────────────
 
 const TAP_DIM = 0x8b8b8b;   // face tint for a tapped permanent (~55% brightness)
+const PENDING_TAP_MS = 160;    // the shared turn of queued mana taps
+const PENDING_TAP_FADE = 0.5;  // how see-through a queued tap is
 const DEATH_TINT = 0x4a4640;   // grave-grey the face desaturates toward as it dies (§9)
 const DEATH_TIP = 0.42;        // radians a dying card tips over as it falls to the pile
 const CHILL_TINT = 0x7d9db8;   // exile's cold blue-grey (§8: "gone", never "dead")

@@ -13,6 +13,7 @@ import { wireAutoManaSolver } from '@night/core/state/automana';
 import { wireAutoPass } from '@night/core/state/autopass';
 import { wireAutoReplacement } from '@night/core/state/autoreplace';
 import { wirePrefsSync } from '@night/core/state/prefs';
+import { wireTapQueue } from '@night/core/state/quicktap';
 import { wireIntentBuffer } from '@night/core/state/intent';
 import { wireNoLegalChoiceDetector, wireRescindDetector } from '@night/core/state/rescind';
 import { createStores } from '@night/core/stores';
@@ -72,6 +73,8 @@ wirePrefsSync(
   enabled => void appActions.setAutoMana(enabled).catch(err => console.warn('[autoMana]', err)),
 );
 wireAutoReplacement(appStores, (pid, a) => void appActions.answerPrompt(pid, a));
+// Quick Tap and Float All Mana send their queued taps one priority ask at a time.
+wireTapQueue(appStores, (pid, a) => void appActions.answerPrompt(pid, a));
 wireAutoPass(appStores, (pid, a) => void appActions.answerPrompt(pid, a));
 
 /** T0: seed the demo keyframe so there is a table to render with no bridge

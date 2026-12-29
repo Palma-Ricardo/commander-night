@@ -6,10 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const actions = vi.hoisted(() => ({
   answerPrompt: vi.fn(async () => {}),
   sendGameAction: vi.fn(async () => {}),
-  undo: vi.fn(async () => {}),
   passUntilResponse: vi.fn(),
   setSetting: vi.fn(),
   setFullControl: vi.fn(),
+  floatAllMana: vi.fn(),
+  quickTap: vi.fn(),
 }));
 
 vi.mock('../src/app', async () => {
@@ -21,6 +22,7 @@ vi.mock('../src/app', async () => {
 import { appStores } from '../src/app';
 import { createKeyHandlers } from '../src/chrome/shortcuts';
 import { demoKeyframe } from '../src/fixtures/keyframe';
+import { setActiveScene, type TableScene } from '../src/scene/TableScene';
 
 const INPUT = { tagName: 'INPUT' } as unknown as EventTarget;
 const BODY = { tagName: 'BODY' } as unknown as EventTarget;
@@ -51,7 +53,7 @@ beforeEach(() => {
   appStores.controls.setState({ fullControlLatched: false, fullControlHeld: false, passUntil: undefined });
 });
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); setActiveScene(null); });
 
 describe('key handlers', () => {
   it('leave every key alone while a text field has focus', () => {
@@ -70,7 +72,7 @@ describe('key handlers', () => {
     press(keys, 'Enter', BODY);
     expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);
     press(keys, 'z', BODY);
-    expect(actions.undo.mock.calls.length + actions.sendGameAction.mock.calls.length).toBe(1);
+    expect(actions.sendGameAction.mock.calls).toEqual([[{ kind: 'undo' }]]);
     press(keys, 'l', BODY);
     expect(actions.setSetting).toHaveBeenCalledWith('phaseStrip', !appStores.settings.getState().phaseStrip);
     press(keys, 'Control', BODY);
@@ -112,6 +114,65 @@ describe('key handlers', () => {
   it('drop Ctrl+Space when Full Control is not held', () => {
     createKeyHandlers().keydown(ev(' ', BODY, { ctrlKey: true }));
     expect(calls()).toEqual([]);
+  });
+
+  const stubScene = (picked: string[] = []) => {
+    const scene = {
+      focusSeat: vi.fn(), showTable: vi.fn(),
+      beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
+    };
+    setActiveScene(scene as unknown as TableScene);
+    return scene;
+  };
+
+  it('play the camera keys by position, so Shift+Ctrl does not change them', () => {
+    const scene = stubScene();
+    const keys = createKeyHandlers();
+    keys.keydown(ev('2', BODY, { code: 'Digit2' }));
+    keys.keydown(ev('`', BODY, { code: 'Backquote' }));
+    appStores.controls.setState({ fullControlHeld: true });
+    keys.keydown(ev('$', BODY, { ...ctrlShift, code: 'Digit4' }));
+    keys.keydown(ev('~', BODY, { ...ctrlShift, code: 'Backquote' }));
+    keys.keydown(ev(')', BODY, { ...ctrlShift, code: 'Digit0' }));
+    expect(scene.focusSeat.mock.calls).toEqual([[1], [3]]);
+    expect(scene.showTable).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([['on its own', 'q', {}, false], ['while Full Control is held', 'Q', ctrlShift, true]] as const)(
+    'float all mana on a double tap of Q and quick tap on a hold, %s', (_, key, mods, held) => {
+      vi.useFakeTimers();
+      appStores.controls.setState({ fullControlHeld: held });
+      const scene = stubScene(['land1', 'land2']);
+      const keys = createKeyHandlers();
+      for (let i = 0; i < 2; i++) { keys.keydown(ev(key, BODY, mods)); keys.keyup(ev(key, BODY, mods)); }
+      expect(actions.floatAllMana).toHaveBeenCalledTimes(1);
+      expect(scene.beginQuickTapSelect).not.toHaveBeenCalled();
+
+      keys.keydown(ev(key, BODY, mods));
+      vi.advanceTimersByTime(300);
+      expect(scene.beginQuickTapSelect).toHaveBeenCalledTimes(1);
+      expect(actions.quickTap).not.toHaveBeenCalled();
+      keys.keyup(ev(key, BODY, mods));
+      expect(actions.quickTap.mock.calls).toEqual([[['land1', 'land2']]]);
+    });
+
+  it('leave Ctrl+Q alone when Full Control is not held', () => {
+    vi.useFakeTimers();
+    const scene = stubScene();
+    createKeyHandlers().keydown(ev('q', BODY, { ctrlKey: true }));
+    vi.advanceTimersByTime(300);
+    expect(scene.beginQuickTapSelect).not.toHaveBeenCalled();
+  });
+
+  it('drop a Quick Tap selection untapped on blur', () => {
+    vi.useFakeTimers();
+    const scene = stubScene(['land1']);
+    const keys = createKeyHandlers();
+    keys.keydown(ev('q', BODY));
+    vi.advanceTimersByTime(300);
+    keys.blur();
+    expect(scene.endQuickTapSelect).toHaveBeenCalledTimes(1);
+    expect(actions.quickTap).not.toHaveBeenCalled();
   });
 
   it('ignore a text field while Full Control is held', () => {

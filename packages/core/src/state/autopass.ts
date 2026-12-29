@@ -33,7 +33,7 @@ export function hasResponse(p: Prompt): boolean {
 }
 
 /** Priority to act or pass, as opposed to a combat declaration. */
-function isPlainPriority(p: Prompt): boolean {
+export function isPlainPriority(p: Prompt): p is Extract<Prompt, { kind: 'priority' }> {
   return p.kind === 'priority' && p.combat === undefined;
 }
 

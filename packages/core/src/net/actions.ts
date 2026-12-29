@@ -9,8 +9,10 @@ import {
   chatSend, defaultContext, gameAction, gameAnswer, gameResync,
   lobbyCreate, lobbyDeck, lobbyJoin, lobbyReady, lobbyStart,
 } from '../protocol/commands';
-import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type StopStep } from '../protocol/protocol';
+import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type Prompt, type StopStep } from '../protocol/protocol';
+import { isPlainPriority } from '../state/autopass';
 import { promptControls } from '../state/prompt-controls';
+import { floatAllSources, quickTapSources } from '../state/quicktap';
 import type { Stores } from '../stores';
 import { freshControls, isFullControl, type ControlsState } from '../stores/controls';
 import { freshGame } from '../stores/game';
@@ -130,6 +132,13 @@ export function createActions(
     if (key === 'autoTap') {
       void setAutoMana(value as boolean).catch(e => console.warn('[autoMana]', e));
     }
+  }
+
+  /** Queue mana taps against the pending priority ask, if there is one to answer. */
+  function queueTaps(sources: (p: Prompt) => Id[]): void {
+    const { pending, inflight } = stores.prompt.getState();
+    if (pending === undefined || !isPlainPriority(pending) || inflight) return;
+    stores.controls.setState({ tapQueue: sources(pending) });
   }
 
   /** chooseTargets scratch: toggle a candidate in/out, capped at `max`.
@@ -287,6 +296,18 @@ export function createActions(
       // too, and a stop here would disarm what the player just asked for.
       void answerPrompt(prompt.pending.promptId, pass.answer);
       stores.controls.setState({ passUntil: { stackIds: state.stack.map(item => item.id) } });
+    },
+
+    /** Tap every source that needs no choice, one per priority ask
+     *  (state/quicktap.ts sends them). */
+    floatAllMana(): void {
+      const { state } = stores.game.getState();
+      if (state !== undefined) queueTaps(p => floatAllSources(state, p));
+    },
+
+    /** Tap the sources the player picked, the same way. */
+    quickTap(picked: Id[]): void {
+      queueTaps(p => quickTapSources(p, picked));
     },
 
     /** Take back the cast or activation in progress (protocol §9). */

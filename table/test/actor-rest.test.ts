@@ -48,6 +48,7 @@ const CHANGES: Record<string, (a: CardActor) => void> = {
   vanish: a => a.vanish(),
   lunge: a => a.lunge(40, 0),
   hover: a => a.setHover(true),
+  tapPending: a => a.setTapPending(true),
 };
 
 describe('CardActor at rest', () => {
@@ -66,6 +67,7 @@ describe('CardActor at rest', () => {
       [(a: CardActor) => a.die(), (a: CardActor) => a.revive()],
       [(a: CardActor) => a.vanish(), (a: CardActor) => a.unvanish()],
       [(a: CardActor) => a.setHover(true), (a: CardActor) => a.setHover(false)],
+      [(a: CardActor) => a.setTapPending(true), (a: CardActor) => a.setTapPending(false)],
       [(a: CardActor) => a.setHighlight({ color: 1 }), (a: CardActor) => a.setHighlight(undefined)],
     ] as const) {
       const actor = restingActor();

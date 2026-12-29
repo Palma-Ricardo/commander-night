@@ -11,6 +11,8 @@ export interface ControlsState {
   passUntil?: { stackIds: Id[] };
   /** Quick Tap / Float All: sources still to tap, in order. */
   tapQueue: Id[];
+  /** The queued source whose tap was sent last, until the ask after it arrives. */
+  tapping?: Id;
 }
 
 export const isFullControl = (c: ControlsState): boolean => c.fullControlLatched || c.fullControlHeld;
@@ -20,6 +22,7 @@ export const freshControls = (): ControlsState => ({
   fullControlHeld: false,
   passUntil: undefined,
   tapQueue: [],
+  tapping: undefined,
 });
 
 export const createControlsStore = () => createStore<ControlsState>(() => freshControls());

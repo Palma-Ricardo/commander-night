@@ -55,7 +55,7 @@ export const OPP_HAND_SCALE = 0.225;             // an opponent's held fan (back
 // A tapped permanent turns ~30°, not a full 90° (design T4): a landscape art box
 // tilted a little reads as "tapped" without sprawling sideways and wrecking the
 // grid. The dim + tap glyph (CardActor) carry the rest of the signal.
-const TAP_ANGLE = 28 * Math.PI / 180;
+export const TAP_ANGLE = 28 * Math.PI / 180;
 
 const CARD_W = ARTBOX_TEX.w * BOARD_SCALE;       // 124 — battlefield cell width
 const CARD_H = ARTBOX_TEX.h * BOARD_SCALE;       // ~114 — battlefield cell height
