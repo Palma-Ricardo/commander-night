@@ -11,7 +11,6 @@
 // harness all read it there. What the card looks like this frame is `pose()`, in the
 // same space and in no renderer's terms; `render(proj)` hands it to the 2D view
 // (CardView2D), which projects and draws it.
-// projected centre so it stays legible on a leaned card.
 
 import { Rectangle, type Container, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
