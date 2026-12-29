@@ -12,7 +12,7 @@ describe('demo keyframe', () => {
 
   it('lays out every enumerated object across the world + screen split', () => {
     const state = demoKeyframe.state;
-    const world = layoutWorld(state);
+    const world = layoutWorld(state, {});
     const screen = layoutScreen(state, { w: 1600, h: 900 });
     const keys = new Set([...world, ...screen].map(p => p.key));
     expect(keys.size).toBe(world.length + screen.length);   // no collisions across spaces

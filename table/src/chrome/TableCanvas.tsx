@@ -3,7 +3,7 @@
 // TableScene, drives it from the stores, and wires the scene's semantic
 // interaction callbacks into the shared @night/core logic:
 //
-//  • game store  → director.present(state, events)   (T2, gated on applied seq)
+//  • game + spots stores → the scene (table-feed.ts, which holds the first paint)
 //  • sound board ← patch events and pings (audio/)
 //  • prompt store → scene.setPrompt(...)             (T3 board affordances + §6.4/§14)
 //  • scene click  → interact.objectClick(prompt, id) (the same router the DOM uses)
@@ -24,6 +24,7 @@ import { hoverCard, hideHover, hoverStore, zoomPreview } from './hover';
 import { setCameraHud } from './camera-store';
 import { closeInspect, inspectCard } from './inspect-store';
 import { followPings } from './pings';
+import { followTable } from './table-feed';
 import { pixiPlayer } from '../audio/pixi-player';
 import { createSoundBoard, paintCues } from '../audio/sound-board';
 
@@ -85,25 +86,10 @@ export function TableCanvas(): React.JSX.Element {
       syncSounds();
       unsubs.push(appStores.settings.subscribe(syncSounds));
 
-      // The director (§6.3) diffs consecutive states itself, so hand it the
-      // authoritative state + the advisory events that rode on the transition
-      // into it (game store `lastEvents`); it decides animate-vs-snap. Gate on
-      // the applied seq: the game store also fires on non-transition updates
-      // (game.over, the upstream-notice banner) that carry the same state and
-      // now-stale events — presenting those would replay the last animation.
-      let lastSeq = Number.NEGATIVE_INFINITY;
-      let firstPaint = true;
-      const paint = (): void => {
-        const g = appStores.game.getState();
-        if (g.state === undefined || g.lastAppliedSeq === lastSeq) return;
-        lastSeq = g.lastAppliedSeq;
-        scene.present(g.state, g.lastEvents);
+      unsubs.push(followTable(appStores, scene, (game, first) => {
         // Not the director's juice: reduced motion skips that, not sound.
-        paintCues(g, firstPaint).forEach(sounds.play);
-        firstPaint = false;
-      };
-      paint();
-      unsubs.push(appStores.game.subscribe(paint));
+        paintCues(game, first).forEach(sounds.play);
+      }));
 
       // Board affordances + the §6.4 flush / §14 pull-back key off the prompt.
       // Selection scratch (chooseTargets) also lives in this store, so a toggle

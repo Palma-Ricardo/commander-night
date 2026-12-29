@@ -19,7 +19,8 @@ import {
 } from 'pixi.js';
 import type { FederatedPointerEvent, TextureSource } from 'pixi.js';
 import type {
-  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver, Step, Verb, Zone,
+  Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver, Spot, Step, Verb,
+  Zone,
 } from '@night/core';
 import { quickTapSources } from '@night/core/state/quicktap';
 import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer } from '@night/core/state/selectors';
@@ -30,7 +31,7 @@ import { CardTextures, identityColor, type Tier } from '../render/textures';
 import { loadManaPips } from '../render/manaPips';
 import { Effects } from '../render/Effects';
 import {
-  NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
+  layoutWorld, NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
   opponentHandHalfWidth, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
@@ -53,7 +54,7 @@ import {
 import {
   carouselStore, offsetFor, scrollCarousel, setHandOffset, setOffset,
 } from './carousel-store';
-import { promptObjectIds, spreadBoardIds, stackTargetIds } from './prompt-objects';
+import { promptObjectIds, stackTargetIds } from './prompt-objects';
 import {
   highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
@@ -338,8 +339,8 @@ export class TableScene implements DirectorSink {
   /** True while the pending prompt targets a stack item (counter/copy/redirect):
    *  the pile un-fans into a clickable row so buried candidates are reachable (§7 T4). */
   private spreadStack = false;
-  // Candidate ids un-folded from board piles while a multi-target ask runs (#24).
-  private spreadBoard: ReadonlySet<Id> = new Set();
+  /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
+  private spots: Readonly<Record<Id, Spot>> = {};
   /** px the open log sidebar steals from the right (§8): the world is framed clear
    *  of it by the camera's own inset, and the hand fan re-centres in the felt that
    *  is left. Kept here so every layout (transition + recentre) uses one value. */
@@ -526,6 +527,20 @@ export class TableScene implements DirectorSink {
     this.director.present(state, events);
   }
 
+  /** Where the battlefield cards lie now. Each card this gives a new resting place
+   *  goes there over `durationMs` (0 = at once), redirected if it was in flight;
+   *  every other card is left alone. */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number): void {
+    this.spots = spots;
+    if (this.shownState === undefined) return;
+    for (const { key, placement: p } of layoutWorld(this.shownState, spots)) {
+      const actor = this.actors.get(key);
+      if (actor === undefined || p.zone !== 'battlefield') continue;
+      if (actor.placement.x === p.x && actor.placement.y === p.y) continue;
+      actor.animateTo(p, this.reducedMotion ? 0 : durationMs);
+    }
+  }
+
   // ── DirectorSink: one timed transition into `to` (§6.3) ──────────────────────
 
   applyTransition(
@@ -538,8 +553,8 @@ export class TableScene implements DirectorSink {
     this.shownState = to;
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
-    const placed = layoutKeyed(to, size, links, this.rightInset, this.spreadStack, this.handFan.offset,
-      this.spreadBoard);
+    const placed = layoutKeyed(to, this.spots, size, links, this.rightInset, this.spreadStack,
+      this.handFan.offset);
     const preset = this.director.cameraPreset();          // §6.2: camera at start
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
@@ -1310,7 +1325,6 @@ export class TableScene implements DirectorSink {
     this.refreshAffordances();
     this.syncCarousel();              // §4.4 prompt mode opens/closes with its ask
     this.updateStackSpread();         // un-fan the pile when a prompt targets a stack item
-    this.updateBoardSpread();         // un-fold candidate piles during a multi-target ask (#24)
     // Nameplates carry prompt state now (§5.2 candidate ring), so the furniture
     // model re-derives on prompt-store changes too. It is cheap: unchanged labels
     // are kept, and the projection was per-frame all along.
@@ -1357,7 +1371,6 @@ export class TableScene implements DirectorSink {
     this.cancelDrag();
     if (this.press !== undefined) { this.press = undefined; this.dragSwallowsTap = true; }
     this.quickTapPicked = new Set();
-    this.updateBoardSpread();
     this.refreshAffordances();
   }
 
@@ -1365,7 +1378,6 @@ export class TableScene implements DirectorSink {
   endQuickTapSelect(): Id[] {
     const picked = [...(this.quickTapPicked ?? [])];
     this.quickTapPicked = undefined;
-    this.updateBoardSpread();
     this.refreshAffordances();
     return picked;
   }
@@ -1963,8 +1975,8 @@ export class TableScene implements DirectorSink {
   private restackScreen(): void {
     const state = this.director.presented;
     if (state === undefined) return;
-    const placed = layoutKeyed(state, this.size, this.stackLinks, this.rightInset, this.spreadStack,
-      this.handOffsetNow(), this.spreadBoard);
+    const placed = layoutKeyed(state, this.spots, this.size, this.stackLinks, this.rightInset, this.spreadStack,
+      this.handOffsetNow());
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
       const actor = this.actors.get(key);
@@ -2175,8 +2187,8 @@ export class TableScene implements DirectorSink {
     if (state === undefined) return;
     // Refresh the cached fan so the per-frame end-fade tracks the new offset/inset.
     this.handFan = layoutHandFan(state.me.hand.length, this.handOffsetNow(), this.size, this.rightInset);
-    const placed = layoutKeyed(state, this.size, this.stackLinks, this.rightInset, this.spreadStack,
-      this.handFan.offset, this.spreadBoard);
+    const placed = layoutKeyed(state, this.spots, this.size, this.stackLinks, this.rightInset, this.spreadStack,
+      this.handFan.offset);
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
       const actor = this.actors.get(key);
@@ -2202,32 +2214,6 @@ export class TableScene implements DirectorSink {
       }
     }
     return false;
-  }
-
-  /** Un-fold the board piles a pending ask has to reach into (`spreadBoardIds`,
-   *  #24/#25): the members tween apart into their own grid cells and fold back the
-   *  moment the ask clears (or, for the sources Quick Tap offers, when Q is
-   *  released), which for a combat declaration means the rank closes up
-   *  again on its way out to the battle lane (`laneCells`). */
-  private updateBoardSpread(): void {
-    const prompt = this.currentPrompt;
-    const want: ReadonlySet<Id> =
-      prompt === undefined ? new Set<Id>() : new Set([...spreadBoardIds(prompt), ...this.quickTapOffer()]);
-    if (want.size === this.spreadBoard.size && [...want].every(id => this.spreadBoard.has(id))) return;
-    this.spreadBoard = want;
-    // Re-lay against AUTHORITATIVE state, not `presented`: a combat re-ask lands the
-    // just-declared attacker in `state.combat` (with its defender) and the director
-    // is still animating it out to its battle lane, so `presented` still shows it in
-    // the grid. Re-laying from `presented` here snapped the attacker back into its
-    // board slot until the next transition settled — visible in 4-player combat,
-    // where picking a defender empties `spreadBoard` and the re-ask re-fills it, so
-    // this runs mid-flight (heads-up auto-assigns the defender and never toggles the
-    // set, which is why it hid). Same rule the carousel learned: prompt surfaces read
-    // authoritative state, never `presented` (§6.4, Issues.txt #1).
-    const state = this.latestState ?? this.director?.presented;
-    if (state !== undefined) {
-      this.applyTransition(state, state, [], HAND_RECENTRE_MS, this.stackLinks);
-    }
   }
 
   /** Re-lay at the live viewport (window resize): world layout is viewport-free,

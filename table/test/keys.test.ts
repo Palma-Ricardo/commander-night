@@ -32,13 +32,13 @@ describe('stackLink canonicalization (§3, §6.1)', () => {
 
     // Without the link the stack actor is keyed by the ephemeral stack id — the
     // teleport-out-of-hand fallback.
-    const raw = layoutKeyed(cast, VP, new Map());
+    const raw = layoutKeyed(cast, {}, VP, new Map());
     expect(raw.has(STK)).toBe(true);
     expect(raw.has(SPELL)).toBe(false);
 
     // With it, the stack actor is the same actor the hand card was → it animates.
     const links: StackLinks = new Map([[STK, SPELL]]);
-    const keyed = layoutKeyed(cast, VP, links);
+    const keyed = layoutKeyed(cast, {}, VP, links);
     expect(keyed.has(SPELL)).toBe(true);
     expect(keyed.has(STK)).toBe(false);
     expect(keyed.get(SPELL)!.placement.zone).toBe('stack');
@@ -58,13 +58,13 @@ describe('stackLink canonicalization (§3, §6.1)', () => {
     s.stack.push({ id: ABIL, kind: 'ability', controllerId: 'p1', card: srcCard, text: [] });
 
     const links: StackLinks = new Map([[ABIL, VICTIM]]);
-    const keyed = layoutKeyed(s, VP, links);
+    const keyed = layoutKeyed(s, {}, VP, links);
     expect(keyed.get(VICTIM)?.placement.zone).toBe('battlefield');   // permanent stays put
     expect(keyed.has(ABIL)).toBe(true);                              // ability keeps its ephemeral key
 
     // Contrast: a cast (SPELL absent off-stack) still adopts, unifying cast → resolve.
     const cast = demoSession().steps.find(st => st.label === 'cast')!.state;
-    expect(layoutKeyed(cast, VP, new Map([[STK, SPELL]])).has(SPELL)).toBe(true);
+    expect(layoutKeyed(cast, {}, VP, new Map([[STK, SPELL]])).has(SPELL)).toBe(true);
   });
 
   it('hands a surviving key a DIFFERENT object across cast → resolve', () => {
@@ -91,7 +91,7 @@ describe('stackLink canonicalization (§3, §6.1)', () => {
       card: { ...spellCard(), id: CARD },
     });
     const links: StackLinks = new Map([[STACK_ID, PERM]]);
-    const onStack = layoutKeyed(casting, VP, links);
+    const onStack = layoutKeyed(casting, {}, VP, links);
     expect(onStack.get(PERM)?.placement.zone).toBe('stack');
     expect(onStack.get(PERM)?.objectId).toBe(CARD);          // ← not PERM
 
@@ -99,7 +99,7 @@ describe('stackLink canonicalization (§3, §6.1)', () => {
     resolved.players[1]!.battlefield.push({
       ...spellCard(), id: PERM, controllerId: 'p2', tapped: false,
     } as Permanent);
-    const onBoard = layoutKeyed(resolved, VP, new Map());
+    const onBoard = layoutKeyed(resolved, {}, VP, new Map());
     expect(onBoard.get(PERM)?.placement.zone).toBe('battlefield');
     expect(onBoard.get(PERM)?.objectId).toBe(PERM);          // same key, other object
 

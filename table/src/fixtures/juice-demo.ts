@@ -42,9 +42,8 @@ const BEATS: Beat[] = [
     // Ana (bottom-right) swings at all three opponents at once, so the reel mans
     // every battle lane: p1 across the vertical seam, p3 across the horizontal
     // seam, p4 at the centre corner (the 45° diagonal). The p3 lane gets a *rank*
-    // of four identical goblins, which is the #25 fold — they must arrive as one
-    // slot carrying a ×4 tally, not four cards smeared along the seam.
-    label: 'attack (all three lanes, one folded rank + danger plates)',
+    // of four, side by side along the seam.
+    label: 'attack (all three lanes, one rank of four + danger plates)',
     mutate: s => {
       const gobs = s.players[1]!.battlefield.filter(b => b.name === 'Goblin Token' && !b.tapped).slice(0, 6);
       s.turn.phase = 'COMBAT'; s.turn.step = 'DECLARE_ATTACKERS';
@@ -220,9 +219,7 @@ function stripPerm(p: GameState['players'][number]['battlefield'][number]): Card
  *  code or from a live game. Dev-only, like the reel.
  *
  *  The candidate set is deliberately mixed: a permanent on your own board, a
- *  folded token cell across the table (which is where the "two highlighter
- *  effects" reading came from — every member of a cell rings), one already in the
- *  selection scratch (the `selected` treatment), and a player. */
+ *  row of tokens across the table, one already in the selection scratch (the `selected` treatment), and a player. */
 export function seedAimDemo(stores: Stores): void {
   const s = demoKeyframe.state;
   const mine = s.players[0]!.battlefield.filter(b => !b.types.includes('LAND')).slice(0, 3);

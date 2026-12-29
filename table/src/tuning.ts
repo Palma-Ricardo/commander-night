@@ -16,6 +16,10 @@ export const DRAG_HOME_MS = 180;
 /** How long a carousel scroll or a hand-fan scroll settles (ms). */
 export const PAGE_TURN_MS = 160;
 
+/** How long a battlefield card takes to slide to a new spot (ms). Short: another
+ *  player's drag arrives as a stream of these. */
+export const SPOT_MOVE_MS = 120;
+
 /** A ping's ripple: how long it runs (ms), and the radius it starts and ends at
  *  and the ring's width (table units; a permanent is about 124 wide). */
 export const PING_MS = 900;

@@ -1,11 +1,12 @@
 // layoutWorld — the pure, viewport-free, camera-free layout of everything that
 // lives on the felt (design §6.2, §7.2): four seat quadrants, each a "place
-// setting" of battlefield rows (spells toward the seam, lands behind), piles at
-// the outer elbow, an upright-billboarded opponent hand, plus the shared stack
-// across the centre seam. It takes **no viewport and no camera** — the table is a
+// setting" of battlefield cards at their spots (spells toward the seam, lands
+// behind, until someone moves them), piles at the outer elbow, an
+// upright-billboarded opponent hand, plus the shared stack across the centre seam.
+// It takes **no viewport and no camera** — the table is a
 // fixed-size world, so a permanent's table coordinate never depends on window
 // size or where the lens points. That makes it the most testable function in the
-// client: same state, same table coordinates, forever (design §6.2).
+// client: same state and spots, same table coordinates, forever (design §6.2).
 //
 // Seats map to quadrants exactly as the §7.2 mockup: you are bottom-left and turn
 // order runs clockwise — You(BL) → next(BR) → next(TR) → next(TL). Your seat is
@@ -14,7 +15,10 @@
 // by the furniture (nameplate, lamplight, piles), never by rotating opponents'
 // cards (§7.2). No animation here — T2's director drives motion from these targets.
 
-import type { Card, CombatGroup, CommandObject, GameState, Id, Permanent, Player } from '@night/core';
+import type {
+  Card, CombatGroup, CommandObject, GameState, Id, Permanent, Player, Spot,
+} from '@night/core';
+import { clampToQuadrant, defaultSlot, LANDS, SPELLS, spotToWorld } from './board-rect';
 import type { ActorPlacement, PlacedActor, Point, Rect, Transform } from './types';
 
 // ── the fixed world ──────────────────────────────────────────────────────────
@@ -62,13 +66,16 @@ const CARD_H = ARTBOX_TEX.h * BOARD_SCALE;       // ~114 — battlefield cell he
 const LAND_W = ARTBOX_TEX.w * LAND_SCALE;        // 92 — land cell width
 const LAND_H = ARTBOX_TEX.h * LAND_SCALE;        // ~85 — land cell height
 const PILE_H = CARD_TEX.h * PILE_SCALE;          // ~118
-// A tapped card is rotated TAP_ANGLE, so its lowest corner reaches further than
-// half its height from the centre — the land row reserves this (not the upright
-// half) so a tapped land clears the nameplate instead of dipping into it.
-function tappedHalfH(w: number, h: number): number {
-  return (w / 2) * Math.sin(TAP_ANGLE) + (h / 2) * Math.cos(TAP_ANGLE);
+// A tapped card is rotated TAP_ANGLE, so its corners reach further than half its
+// width and height from the center. The land row reserves this (not the upright
+// half) so a tapped land clears the nameplate instead of dipping into it, and a
+// card at the edge of a mat is held in by it, so tapping never moves a card.
+function tappedHalf(w: number, h: number): { w: number; h: number } {
+  const sin = Math.sin(TAP_ANGLE), cos = Math.cos(TAP_ANGLE);
+  return { w: (w / 2) * cos + (h / 2) * sin, h: (w / 2) * sin + (h / 2) * cos };
 }
-const LAND_TAPPED_HALF_H = tappedHalfH(LAND_W, LAND_H);   // ~59
+const CARD_HALF = tappedHalf(CARD_W, CARD_H);
+const LAND_HALF = tappedHalf(LAND_W, LAND_H);
 
 // An aura/equipment is not a permanent of its own on the felt: it is tucked under
 // the thing it enchants, offset just enough for its name bar to show past the
@@ -79,7 +86,6 @@ const ATTACH_PEEK = 24;          // per-attachment step past the host's top edge
 const ATTACH_SIDE = 10;          // per-attachment lateral step
 
 const GAP = 18;                  // between cards in a battlefield row
-const ROW_GAP = 22;              // between wrapped rows
 const SEAM_MARGIN = 46;          // felt centre → first (spells) row
 const SIDE_MARGIN = 42;          // quadrant edge → row (non-pile side)
 const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate band
@@ -170,18 +176,6 @@ const CORNER_BY_DISPLAY: Corner[] = [
   { left: false, bottom: true },   // 3 last       — bottom-right
 ];
 
-/** One row family's grid: where its first column sits, how wide a column is, how
- *  many fit across the quadrant, and how big its cards are drawn. Spells and lands
- *  have separate ones because lands are drawn smaller (#12) — a shared pitch would
- *  either waste the space a small land saves, or crowd the spells. */
-export interface RowGeom {
-  startX: number;                  // centre-x of the first column
-  colW: number;                    // column pitch (card + gap)
-  rowH: number;                    // row pitch (card + gap)
-  cols: number;
-  scale: number;                   // draw scale of the cards in this row
-}
-
 /** All the fixed geometry of one seat's place setting, shared by `layoutWorld`
  *  (to place cards) and the scene (to draw furniture). */
 export interface SeatLayout {
@@ -192,8 +186,7 @@ export interface SeatLayout {
   out: 1 | -1;                     // sign from the seam toward the outer edge (y)
   boardTopY: number;               // centre-y of the seam-nearest permanent row
   landRowY: number;                // centre-y of the rail-most land row (lands sit here)
-  spells: RowGeom;                 // the threat rows, pinned to the seam
-  lands: RowGeom;                  // the mana row, pinned to the rail
+  columns: { x: number; w: number };  // the run the default grid's columns fill
   bandY: number;                   // centre-y of the nameplate + pile band
   nameplate: Rect;
   piles: Record<PileZone, Point>;  // pile anchor centres
@@ -258,16 +251,8 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   const boardRightX = q.x + q.w - (corner.left ? SIDE_MARGIN : boardInset);
 
   const boardTopY = seamEdge + out * (SEAM_MARGIN + CARD_H / 2);
-  const boardW = boardRightX - boardLeftX;
-  const row = (cardW: number, cardH: number, scale: number): RowGeom => ({
-    startX: boardLeftX + cardW / 2,
-    colW: cardW + GAP,
-    rowH: cardH + ROW_GAP,
-    cols: Math.max(3, Math.floor(boardW / (cardW + GAP))),
-    scale,
-  });
-  const spells = row(CARD_W, CARD_H, BOARD_SCALE);
-  const lands = row(LAND_W, LAND_H, LAND_SCALE);
+  // Half a gap of margin on the first column, so its cards start at the inset.
+  const columns = { x: boardLeftX - GAP / 2, w: SPELLS.columns * (CARD_W + GAP) };
 
   // The pile column, anchored at the player's outer corner. Far seats mirror the
   // near order so a zone lands at the same spot relative to whoever sits there.
@@ -301,8 +286,8 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   // Lands are the back row of the place setting — pinned to the rail, just inboard
   // of the nameplate band (§7.2). Permanents fill forward from the seam; lands fill
   // back from here, so your mana sits in front of you and your threats face the
-  // contested centre. Overflow wraps toward the seam (see layoutBoard).
-  const landRowY = bandY - out * (NAMEPLATE.h / 2 + LAND_GAP + LAND_TAPPED_HALF_H);
+  // contested centre. Overflow wraps toward the seam (board-rect.ts).
+  const landRowY = bandY - out * (NAMEPLATE.h / 2 + LAND_GAP + LAND_HALF.h);
   const nameX = corner.left ? boardLeftX : boardRightX - NAMEPLATE.w;
   const nameplate: Rect = { x: nameX, y: bandY - NAMEPLATE.h / 2, w: NAMEPLATE.w, h: NAMEPLATE.h };
   const handHalf = opponentHandHalfWidth(player.handSize);
@@ -312,7 +297,7 @@ function seatGeometry(display: number, player: Player): SeatLayout {
 
   return {
     display, player, corner, quadrant: q, out,
-    boardTopY, landRowY, spells, lands, bandY, nameplate,
+    boardTopY, landRowY, columns, bandY, nameplate,
     piles, handFan,
   };
 }
@@ -331,63 +316,6 @@ function place(
   out.push({ key, card, objectId, space: 'world', placement: p });
 }
 
-// A permanent's stack key: permanents sharing one collapse into a single grid cell
-// (a "×N" tally, drawn by CardActor). Only basics and tokens ever stack — eight
-// Forests or eight Saprolings are interchangeable, eight distinct nonbasics are
-// not — and even then never across a difference **the board actually shows**:
-// tapped, counters, or P/T all split the stack, and any individuated permanent
-// (attached, damaged, morphed, flipped) refuses to stack at all. Token *copies* do
-// stack with each other — two identical Sandwurm Convergence copies (Anikthea +
-// Doubling Season) are interchangeable — so `copy` folds into the key rather than
-// disqualifying, keeping copies apart from a real printing but merging like copies.
-// undefined ⇒ singleton.
-//
-// Summoning sickness is deliberately NOT in the key (Issues.txt #18). XMage sets
-// it on *every* permanent that came under your control this turn — lands and
-// Treasures included, since `hasSummoningSickness()` never checks for a creature —
-// and it stays set until your next turn begins, a full four-player cycle away. In
-// the key it meant the land you just played, and each Treasure you just made, sat
-// out in a cell of its own for a whole turn cycle: "permanents aren't stacking when
-// they first enter". Nothing on the canvas draws sickness, so by the rule above it
-// has no business splitting a cell; the one moment it decides anything — which
-// creatures may be declared as attackers — the board is spread flat anyway
-// (TableScene.updateBoardSpread), so no legal attacker can end up buried.
-function stackKey(p: Permanent): string | undefined {
-  const basicLand = p.types.includes('LAND') && p.supertypes.includes('Basic');
-  if (!basicLand && p.token !== true) return undefined;
-  if ((p.attachments?.length ?? 0) > 0 || p.attachedTo !== undefined) return undefined;
-  if ((p.damage ?? 0) > 0 || p.morph !== undefined || p.flipped === true
-    || p.transformed === true || (p.faceDown ?? false)) return undefined;
-  const counters = (p.counters ?? []).map(c => `${c.name}=${c.count}`).sort().join(',');
-  return [
-    p.token === true ? 'tok' : 'basic', p.name,
-    p.copy === true ? 'copy' : '_',
-    p.tapped ? 'T' : 'U',
-    p.power ?? '', p.toughness ?? '', counters,
-  ].join('|');
-}
-
-const EMPTY_SPREAD: ReadonlySet<Id> = new Set();
-
-/** Fold a row of permanents into cells, preserving first-seen order: each key's
- *  cell takes the slot where it first appears, later duplicates pile onto it.
- *  Ids in `spread` refuse to fold: during a multi-target ask the members of a
- *  pile must be individually clickable — folded, only the top card can ever be
- *  picked, so "destroy up to three artifacts" dead-ends past one treasure
- *  (Issues.txt #24). The cells tween apart and back as ordinary layout moves. */
-function groupCells(perms: readonly Permanent[], spread: ReadonlySet<Id>): Permanent[][] {
-  const cells: Permanent[][] = [];
-  const byKey = new Map<string, Permanent[]>();
-  for (const p of perms) {
-    const key = spread.has(p.id) ? undefined : stackKey(p);
-    if (key === undefined) { cells.push([p]); continue; }
-    const cell = byKey.get(key);
-    if (cell === undefined) { const fresh = [p]; byKey.set(key, fresh); cells.push(fresh); }
-    else cell.push(p);
-  }
-  return cells;
-}
-
 // ── attachments ──────────────────────────────────────────────────────────────
 // Auras and equipment don't get grid slots of their own: they ride under the
 // permanent they are attached to, exactly as they sit on a real table. The host
@@ -397,7 +325,7 @@ function groupCells(perms: readonly Permanent[], spread: ReadonlySet<Id>): Perma
 // rather than per seat.
 
 /** Who is attached to whom, table-wide. `nested` is every permanent that has been
- *  adopted by a host (so the grid and the lanes withhold it). `onPlayer` is the
+ *  adopted by a host (so the board and the lanes withhold it). `onPlayer` is the
  *  permanents attached to a *player* (curses): they sit in front of the cursed
  *  player, like paper — not in their caster's grid (Issues.txt #26). */
 interface AttachIndex {
@@ -495,62 +423,17 @@ function placeAttachments(
   }
 }
 
-// The depth stagger of a folded cell — each member peeks this far past the one
-// below, capped so a twenty-Saproling cell can't climb into the row above. Shared
-// by the board grid and the battle lanes (#25) so a stack that marches out to
-// fight keeps exactly the silhouette it had at home.
-const CELL_STEP_X = 2;
-const CELL_STEP_Y = 3;
-const CELL_DEPTH_MAX = 6;
-
-/** One grid slot: every member is placed (so each keeps its own actor, hit-test
- *  and affordance ring), co-located under a small depth offset so the cell reads
- *  as a tidy pile; only the topmost (last, so it renders over the rest) carries
- *  the "×N" tally. Whatever is attached to a member goes down first, under it.
- *  The stagger scales with the row, so a small land row's cells look like the
- *  big row's shrunk rather than smeared. */
-function placeCell(
-  seat: SeatLayout, cell: readonly Permanent[], cx: number, cy: number, geom: RowGeom,
-  att: AttachIndex, out: PlacedActor[],
+/** One permanent at `t`, over whatever is attached to it. */
+function placePermanent(
+  seat: SeatLayout, perm: Permanent, t: Transform, att: AttachIndex, out: PlacedActor[],
 ): void {
-  const n = cell.length;
-  const k = geom.scale / BOARD_SCALE;
-  cell.forEach((perm, i) => {
-    const d = Math.min(i, CELL_DEPTH_MAX);
-    const t: Transform = {
-      x: cx + d * CELL_STEP_X * k,
-      y: cy - d * CELL_STEP_Y * k,
-      rotation: perm.tapped ? TAP_ANGLE : 0,
-      scale: geom.scale,
-    };
-    placeAttachments(seat, perm, t, att, out);
-    place(out, perm.id, perm, perm.id, {
-      ...t,
-      zone: 'battlefield',
-      ownerId: seat.player.id,
-      faceUp: !(perm.faceDown ?? false),
-      tapped: perm.tapped,
-      count: n > 1 && i === n - 1 ? n : undefined,
-    });
-  });
-}
-
-/** Lay a list of cells as a grid on `geom`, anchored at (geom.startX, anchorY),
- *  rows advancing in `rowStep` (toward the rail for permanents, toward the seam
- *  for lands). */
-function placeCells(
-  seat: SeatLayout, cells: readonly Permanent[][], anchorY: number, rowStep: 1 | -1,
-  geom: RowGeom, att: AttachIndex, out: PlacedActor[],
-): void {
-  cells.forEach((cell, i) => {
-    const col = i % geom.cols;
-    const row = Math.floor(i / geom.cols);
-    placeCell(
-      seat, cell,
-      geom.startX + col * geom.colW,
-      anchorY + rowStep * row * geom.rowH,
-      geom, att, out,
-    );
+  placeAttachments(seat, perm, t, att, out);
+  place(out, perm.id, perm, perm.id, {
+    ...t,
+    zone: 'battlefield',
+    ownerId: seat.player.id,
+    faceUp: !(perm.faceDown ?? false),
+    tapped: perm.tapped,
   });
 }
 
@@ -559,31 +442,44 @@ function placeCells(
  *  into a body — sits with the creatures, not in the mana row: it blocks, it
  *  attacks, and it has to march to a battle lane from somewhere that reads as the
  *  front line. `types` is the permanent's live type line (XMage's PermanentView
- *  reports post-effect types), so this flips both ways on its own: when the
- *  animation ends the land is a land again and the director tweens it home. */
+ *  reports post-effect types), so this flips both ways on its own. It decides the
+ *  size a card is drawn at, and its default row when it has no spot. */
 function inLandRow(p: Permanent): boolean {
   return p.types.includes('LAND') && !p.types.includes('CREATURE');
 }
 
+/** Every permanent of a seat at its spot. One without a spot takes the first free
+ *  slot of the default grid: a curse, which lies in front of the player it enchants,
+ *  like paper (#26), or any card of a table no bridge laid out (fixtures, the demo).
+ *  Permanents fighting in the seam (layoutCombat) keep their place but are not drawn
+ *  at it; attachments ride under their host, wherever the host is placed. */
 function layoutBoard(
-  seat: SeatLayout, inCombat: ReadonlySet<Id>, att: AttachIndex,
-  spread: ReadonlySet<Id>, out: PlacedActor[],
+  seats: readonly SeatLayout[], seat: SeatLayout, spots: Readonly<Record<Id, Spot>>,
+  inCombat: ReadonlySet<Id>, att: AttachIndex, out: PlacedActor[],
 ): void {
-  // The place setting (§7.2): non-land permanents (plus animated lands, see
-  // `inLandRow`) are rows pinned to the seam and grow toward the rail; lands are
-  // their own row pinned to the rail and grow back toward the seam. Both fold
-  // identical basics/tokens into single cells first, so
-  // eight Forests cost one slot — the board's answer to overflow (T4). Permanents
-  // fighting in the seam (layoutCombat) are withheld from the grid entirely, and so
-  // are attachments: they ride under their host, wherever the host is placed.
-  const bf = seat.player.battlefield.filter(p => !inCombat.has(p.id) && !att.nested.has(p.id));
-  // Curses enchanting this seat sit in front of the cursed player, like paper —
-  // their caster's grid withheld them via `nested` (#26).
+  const bf = seat.player.battlefield.filter(p => !att.nested.has(p.id));
   const cursed = att.onPlayer.get(seat.player.id) ?? [];
-  const nonlands = groupCells([...bf.filter(p => !inLandRow(p)), ...cursed], spread);
-  const lands = groupCells(bf.filter(inLandRow), spread);
-  placeCells(seat, nonlands, seat.boardTopY, seat.out, seat.spells, att, out);
-  placeCells(seat, lands, seat.landRowY, -seat.out as 1 | -1, seat.lands, att, out);
+  for (const { row, perms, scale, half } of [
+    { row: SPELLS, perms: [...bf.filter(p => !inLandRow(p)), ...cursed], scale: BOARD_SCALE, half: CARD_HALF },
+    { row: LANDS, perms: bf.filter(inLandRow), scale: LAND_SCALE, half: LAND_HALF },
+  ]) {
+    const spotOf = (p: Permanent): Spot | undefined => {
+      const spot = att.nested.has(p.id) ? undefined : spots[p.id];
+      return spot !== undefined && seats.some(s => s.player.id === spot.seat) ? spot : undefined;
+    };
+    const taken = perms.flatMap(p => spotOf(p) ?? []);
+    for (const perm of perms) {
+      let spot = spotOf(perm);
+      if (spot === undefined) {
+        spot = { seat: seat.player.id, ...defaultSlot(row, taken) };
+        taken.push(spot);
+      }
+      if (inCombat.has(perm.id)) continue;
+      const mat = seats.find(s => s.player.id === spot.seat)!;
+      const at = clampToQuadrant(mat.quadrant, spotToWorld(seats, spot)!, half);
+      placePermanent(seat, perm, { ...at, rotation: perm.tapped ? TAP_ANGLE : 0, scale }, att, out);
+    }
+  }
 }
 
 // ── combat: the three battle lanes (§7.2/§9) ─────────────────────────────────
@@ -613,39 +509,15 @@ type LaneKind = 'h' | 'v' | 'corner';
 
 interface LaneEntry { perm: Permanent; g: CombatGroup }
 
-/** Fold a lane's attackers the way `groupCells` folds a board row: identical
- *  attackers hitting the same defender share one slot with a "×N" tally
- *  (Issues.txt #25), so twenty Saprolings are one column of the front line rather
- *  than twenty cards smeared past the rail. Two extra conditions beyond
- *  `stackKey`, both about what the lane has to *show*:
- *
- *   · a **blocked** attacker never folds — it owns a face-off, with its blockers
- *     drawn in line directly across the border from it, and a folded cell has no
- *     single place to point them at. Fights stay individual; only the unopposed
- *     rank closes up.
- *   · the defender joins the key, because two attackers of the same seat can be
- *     hitting different planeswalkers and must not read as one squad.
- *
- *  Attackers are tapped as a rule, so `stackKey`'s tapped component is uniform
- *  here and does no work — but a vigilant attacker still refuses to merge with a
- *  tapped one, which is right: the board shows the difference. */
-function laneCells(entries: readonly LaneEntry[]): LaneEntry[][] {
-  const cells: LaneEntry[][] = [];
-  const byKey = new Map<string, LaneEntry[]>();
-  for (const en of entries) {
-    const fold = en.g.blocked || en.g.blockerIds.length > 0 ? undefined : stackKey(en.perm);
-    if (fold === undefined) { cells.push([en]); continue; }
-    const key = `${en.g.defenderId}|${fold}`;
-    const cell = byKey.get(key);
-    if (cell === undefined) { const fresh = [en]; byKey.set(key, fresh); cells.push(fresh); }
-    else cell.push(en);
-  }
-  return cells;
+/** The step between neighbors in a lane of `n` attackers: `natural`, or less when
+ *  that many would run past the `run` of border their centers have. */
+function laneStep(natural: number, run: number, n: number): number {
+  return n > 1 ? Math.min(natural, run / (n - 1)) : natural;
 }
 
 /** Which border an attacking quadrant shares with its defender's: the horizontal
  *  seam, the vertical seam, or just the centre corner. Undefined when they share
- *  a quadrant (corrupt state) — the combatant degrades to its grid slot. */
+ *  a quadrant (corrupt state) — the combatant stays at its spot. */
 function laneKind(a: Corner, d: Corner): LaneKind | undefined {
   const across = a.left !== d.left;
   const over = a.bottom !== d.bottom;
@@ -666,7 +538,7 @@ function defenderSeat(defenderId: Id, seats: readonly SeatLayout[]): SeatLayout 
 }
 
 /** Place every combatant of `state.combat` on its battle lane (see the block
- *  comment above) and return their ids so the grid withholds them. Emitted
+ *  comment above) and return their ids so the board withholds them. Emitted
  *  *after* the boards so combatants render above the rows they stepped out of.
  *  Deterministic: slots follow combat-group order, which the wire fixes. */
 function layoutCombat(
@@ -683,7 +555,7 @@ function layoutCombat(
 
   // Pass 1 — bucket every resolvable attacker into its seat's lane toward its
   // defender. A stale id or an unknown/same-quadrant defender is skipped here,
-  // so it degrades to the ordinary grid slot, never to a vanished card.
+  // so it stays at its ordinary spot, never a vanished card.
   const lanes = new Map<string, { seat: SeatLayout; kind: LaneKind; entries: LaneEntry[] }>();
   for (const g of combat) {
     for (const aid of g.attackerIds) {
@@ -703,16 +575,10 @@ function layoutCombat(
   }
 
   const placeCombatant = (
-    perm: Permanent, seat: SeatLayout, x: number, y: number, tilt: number, count?: number,
+    perm: Permanent, seat: SeatLayout, x: number, y: number, tilt: number,
   ): void => {
     ids.add(perm.id);
-    const t: Transform = { x, y, rotation: tilt, scale: BOARD_SCALE };
-    placeAttachments(seat, perm, t, att, out);   // a creature marches with its kit on
-    place(out, perm.id, perm, perm.id, {
-      ...t, zone: 'battlefield',
-      ownerId: seat.player.id, faceUp: !(perm.faceDown ?? false), tapped: perm.tapped,
-      count,
-    });
+    placePermanent(seat, perm, { x, y, rotation: tilt, scale: BOARD_SCALE }, att, out);
   };
 
   // Pass 2 — march each lane out. For every attacker: the border point its slot
@@ -726,10 +592,8 @@ function layoutCombat(
     const seat = lane.seat;
     const q = seat.quadrant;
     const side: 1 | -1 = seat.corner.left ? 1 : -1;   // toward the other column
-    // Slots are per *cell*, not per attacker: a folded rank takes one place in the
-    // line-up and the line-up centres on that count (#25).
-    const cells = laneCells(lane.entries);
-    const mid = (cells.length - 1) / 2;
+    const n = lane.entries.length;
+    const mid = (n - 1) / 2;
     let segMid = 0;
     if (lane.kind === 'h') {
       segMid = seat.corner.left
@@ -740,41 +604,34 @@ function layoutCombat(
         ? (centreY + CORNER_CLEAR + q.y + q.h - EDGE_MARGIN) / 2
         : (q.y + EDGE_MARGIN + centreY - CORNER_CLEAR) / 2;
     }
-    cells.forEach((cell, i) => {
+    // A big attack closes up rather than running past its stretch of border (#25).
+    const stretch = (lane.kind === 'h' ? q.w : q.h) - EDGE_MARGIN - CORNER_CLEAR;
+    const step = lane.kind === 'h' ? laneStep(CARD_W + GAP, stretch - CARD_W, n)
+      : lane.kind === 'v' ? laneStep(CARD_H + GAP, stretch - CARD_H, n)
+      : laneStep(CORNER_SPREAD, 2 * CORNER_CLEAR * Math.SQRT2, n);
+    lane.entries.forEach(({ perm, g }, i) => {
       let bx: number, by: number, dirX: number, dirY: number, tilt: number;
       if (lane.kind === 'h') {          // row along the horizontal seam
-        bx = segMid + (i - mid) * (CARD_W + GAP);
+        bx = segMid + (i - mid) * step;
         by = centreY;
         dirX = 0; dirY = -seat.out; tilt = 0;
       } else if (lane.kind === 'v') {   // column along the vertical seam
         bx = centreX;
-        by = segMid + (i - mid) * (CARD_H + GAP);
+        by = segMid + (i - mid) * step;
         dirX = side; dirY = 0; tilt = 0;
       } else {                          // the centre corner, fanned on the diagonal
         dirX = side * Math.SQRT1_2;
         dirY = -seat.out * Math.SQRT1_2;
-        const off = (i - mid) * CORNER_SPREAD;
+        const off = (i - mid) * step;
         bx = centreX - dirY * off;      // spread along the border (⊥ to the attack)
         by = centreY + dirX * off;
         tilt = side * CORNER_TILT;
       }
-      // Every member of the cell shares the group's stance (a folded cell is
-      // unblocked by construction), then stacks under the same depth stagger the
-      // board grid uses, topmost carrying the tally.
-      const g = cell[0]!.g;
       const adv = g.blocked ? -ATTACK_NUDGE_BACK : ATTACK_ADVANCE;
-      const ax = bx + dirX * adv;
-      const ay = by + dirY * adv;
-      cell.forEach((en, k) => {
-        const d = Math.min(k, CELL_DEPTH_MAX);
-        placeCombatant(
-          en.perm, seat, ax + d * CELL_STEP_X, ay - d * CELL_STEP_Y, tilt,
-          cell.length > 1 && k === cell.length - 1 ? cell.length : undefined,
-        );
-      });
+      placeCombatant(perm, seat, bx + dirX * adv, by + dirY * adv, tilt);
       // Its blockers: directly across the border, in line, same rotation —
       // fanned along the border when several gang up. First placement wins if a
-      // creature somehow blocks twice. Only an unfolded cell ever has any.
+      // creature somehow blocks twice.
       const bMid = (g.blockerIds.length - 1) / 2;
       g.blockerIds.forEach((bid, j) => {
         const bHit = permOf.get(bid);
@@ -866,22 +723,23 @@ function layoutOpponentHand(seat: SeatLayout, out: PlacedActor[]): void {
 }
 
 /** The whole felt as placed actors — pure, viewport-independent (design §6.2).
+ *  `spots` is where the battlefield cards lie (protocol §10.2).
  *  The stack is *not* here: it moved to the screen-space layer (`layoutScreen`, a
  *  right-edge pile) so it never hides behind the felt's perspective and shares a
  *  layer with the hand for the cast animation (T4). */
-export function layoutWorld(state: GameState, spread: ReadonlySet<Id> = EMPTY_SPREAD): PlacedActor[] {
+export function layoutWorld(state: GameState, spots: Readonly<Record<Id, Spot>>): PlacedActor[] {
   const out: PlacedActor[] = [];
   const me = state.me.playerId;
   const seats = seatLayouts(state);
 
-  // Combat is computed first (the grid must withhold the fighters) but appended
+  // Combat is computed first (the board must withhold the fighters) but appended
   // last, so combatants render above the rows they stepped out of.
   const att = attachIndex(state);
   const combatants: PlacedActor[] = [];
   const inCombat = layoutCombat(state, seats, att, combatants);
 
   for (const seat of seats) {
-    layoutBoard(seat, inCombat, att, spread, out);
+    layoutBoard(seats, seat, spots, inCombat, att, out);
     layoutLibrary(seat, out);
     layoutPile(seat, 'graveyard', seat.player.graveyard, out);
     layoutPile(seat, 'exile', seat.player.exile, out);

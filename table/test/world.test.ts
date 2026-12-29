@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  displaySeats, layoutWorld, OPP_HAND_MAX, opponentHandHalfWidth, seatLayouts, seatOfPlayer,
+  displaySeats, layoutWorld, OPP_HAND_MAX, opponentHandHalfWidth, RAIL, seatLayouts, seatOfPlayer,
   seatQuadrantRect, WORLD,
 } from '../src/layout/world';
-import type { Card, Permanent } from '@night/core';
-import type { PlacedActor } from '../src/layout/types';
+import type { Card, GameState, Id, Permanent, Spot } from '@night/core';
+import { slot, SPELLS, spotToWorld } from '../src/layout/board-rect';
+import type { PlacedActor, Point } from '../src/layout/types';
 import { cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
 
 const byKey = (placed: PlacedActor[]): Map<string, PlacedActor> => new Map(placed.map(p => [p.key, p]));
@@ -51,7 +52,7 @@ describe('displaySeats', () => {
 describe('layoutWorld', () => {
   it('places every enumerated object as a distinct actor', () => {
     const state = fourSeats();
-    const placed = layoutWorld(state);
+    const placed = layoutWorld(state, {});
     const keys = byKey(placed);
     expect(keys.size).toBe(placed.length);   // no key collisions
 
@@ -65,18 +66,18 @@ describe('layoutWorld', () => {
 
   it('is deterministic — identical input, identical placements', () => {
     const state = fourSeats();
-    expect(layoutWorld(state)).toEqual(layoutWorld(state));
+    expect(layoutWorld(state, {})).toEqual(layoutWorld(state, {}));
   });
 
-  it('takes no viewport: the signature is state only', () => {
+  it('takes no viewport: the signature is state and spots only', () => {
     // Compile-time contract (design §6.2). A runtime witness: two very different
     // "windows" cannot change the result because there is no window argument.
-    expect(layoutWorld.length).toBe(1);
+    expect(layoutWorld.length).toBe(2);
   });
 
   it('assigns each seat to its mockup quadrant (you bottom-left, clockwise)', () => {
     const state = fourSeats();
-    const placed = layoutWorld(state);
+    const placed = layoutWorld(state, {});
     // Quadrant is keyed on DISPLAY seat, which is not the players[] index — that
     // list runs opposite to turn order (see displaySeats).
     state.players.forEach(pl => {
@@ -90,7 +91,7 @@ describe('layoutWorld', () => {
 
   it('renders opponent hands as face-down backs, count = handSize; not my own', () => {
     const state = fourSeats();
-    const placed = layoutWorld(state);
+    const placed = layoutWorld(state, {});
     for (const pl of state.players) {
       const backs = placed.filter(p => p.key.startsWith(`${pl.id}:hand:`));
       if (pl.id === state.me.playerId) {
@@ -105,7 +106,7 @@ describe('layoutWorld', () => {
   it('caps an opponent fan at ten and dissolves its ends (#11)', () => {
     const them = mkPlayer('p2', 'Them', { handSize: 22 });
     const state = mkState([mkPlayer('p1', 'You', { human: true }), them], 'p1');
-    const backs = layoutWorld(state).filter(p => p.key.startsWith('p2:hand:'));
+    const backs = layoutWorld(state, {}).filter(p => p.key.startsWith('p2:hand:'));
     expect(backs.length).toBe(OPP_HAND_MAX);
     const alphas = backs.map(b => b.placement.alpha ?? 1);
     expect(alphas[0]).toBeLessThan(0.5);                       // the outermost is nearly gone
@@ -120,14 +121,14 @@ describe('layoutWorld', () => {
   it('a hand at the cap is drawn plainly — the fade only means "there is more"', () => {
     const them = mkPlayer('p2', 'Them', { handSize: OPP_HAND_MAX });
     const state = mkState([mkPlayer('p1', 'You', { human: true }), them], 'p1');
-    const backs = layoutWorld(state).filter(p => p.key.startsWith('p2:hand:'));
+    const backs = layoutWorld(state, {}).filter(p => p.key.startsWith('p2:hand:'));
     expect(backs.length).toBe(OPP_HAND_MAX);
     for (const b of backs) expect(b.placement.alpha).toBeUndefined();
   });
 
   it('caps the library back-stack but shows the pile', () => {
     const state = mkState([mkPlayer('p1', 'You', { human: true, librarySize: 70 })], 'p1');
-    const lib = layoutWorld(state).filter(p => p.placement.zone === 'library');
+    const lib = layoutWorld(state, {}).filter(p => p.placement.zone === 'library');
     expect(lib.length).toBe(8);                 // LIBRARY_MAX_VISIBLE, not 70
     expect(lib.every(p => !p.placement.faceUp)).toBe(true);
   });
@@ -136,7 +137,7 @@ describe('layoutWorld', () => {
     const top = mkCard('Future Sight Peek', ['SORCERY']);
     const state = mkState(
       [mkPlayer('p1', 'You', { human: true, librarySize: 70, topCard: top })], 'p1');
-    const lib = layoutWorld(state).filter(p => p.placement.zone === 'library');
+    const lib = layoutWorld(state, {}).filter(p => p.placement.zone === 'library');
     expect(lib.length).toBe(8);                             // top replaces one back
     const face = lib.filter(p => p.placement.faceUp);
     expect(face.length).toBe(1);
@@ -147,28 +148,6 @@ describe('layoutWorld', () => {
     expect(face[0]!.placement.y).toBeLessThan(minBackY);
   });
 
-  it('spread ids refuse to fold, so pile members become individually clickable (#24)', () => {
-    const treasures = Array.from({ length: 4 }, () =>
-      mkPerm('p1', mkCard('Treasure', ['ARTIFACT'], { token: true })));
-    const you = mkPlayer('p1', 'You', { human: true, battlefield: treasures });
-    const state = mkState([you], 'p1');
-
-    // folded by default: all four share one cell (co-located, ~2px steps — measure
-    // the spread itself, not which 10px bucket it happens to land in)
-    const folded = layoutWorld(state).filter(p => treasures.some(t => t.id === p.objectId));
-    expect(folded.length).toBe(4);
-    const xs = folded.map(p => p.placement.x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(10);
-
-    // spread: each takes its own grid cell
-    const spread = layoutWorld(state, new Set(treasures.map(t => t.id)))
-      .filter(p => treasures.some(t => t.id === p.objectId));
-    expect(spread.length).toBe(4);
-    const spreadXs = new Set(spread.map(p => Math.round(p.placement.x / 10)));
-    expect(spreadXs.size).toBeGreaterThan(1);
-    expect(spread.every(p => p.placement.count === undefined)).toBe(true);   // no ×N tally
-  });
-
   it('a curse sits in front of the cursed player, not its caster (#26)', () => {
     const caster = mkPlayer('p1', 'Caster', { human: true });
     const victim = mkPlayer('p2', 'Victim', {});
@@ -177,7 +156,7 @@ describe('layoutWorld', () => {
       attachedTo: 'p2',
     };
     caster.battlefield = [...caster.battlefield, curse];
-    const placed = layoutWorld(mkState([caster, victim], 'p1'));
+    const placed = layoutWorld(mkState([caster, victim], 'p1'), {});
     const hit = placed.find(p => p.objectId === curse.id);
     expect(hit).toBeDefined();
     expect(hit!.placement.ownerId).toBe('p2');            // the cursed seat's grid
@@ -190,7 +169,7 @@ describe('layoutWorld', () => {
     const top = mkCard('Last One', ['INSTANT']);
     const state = mkState(
       [mkPlayer('p1', 'You', { human: true, librarySize: 1, topCard: top })], 'p1');
-    const lib = layoutWorld(state).filter(p => p.placement.zone === 'library');
+    const lib = layoutWorld(state, {}).filter(p => p.placement.zone === 'library');
     expect(lib.length).toBe(1);
     expect(lib[0]!.placement.faceUp).toBe(true);
     expect(lib[0]!.objectId).toBe(top.id);
@@ -204,7 +183,7 @@ describe('layoutWorld', () => {
         mkPerm('p1', mkLand('L1')), mkPerm('p1', mkLand('L2')),
       ],
     });
-    const placed = layoutWorld(mkState([you], 'p1'));
+    const placed = layoutWorld(mkState([you], 'p1'), {});
     const spells = placed.filter(p => p.placement.zone === 'battlefield' && !p.card?.types.includes('LAND'));
     const lands = placed.filter(p => p.placement.zone === 'battlefield' && p.card?.types.includes('LAND'));
     // You are the bottom-left seat: the seam is above (smaller y), so lands (behind)
@@ -220,7 +199,7 @@ describe('layoutWorld', () => {
       battlefield: [mkPerm('p1', mkCreature('A')), mkPerm('p1', mkLand('L1')), mkPerm('p1', mkLand('L2'))],
     });
     const seat = seatLayouts(mkState([you], 'p1'))[0]!;
-    const placed = layoutWorld(mkState([you], 'p1'));
+    const placed = layoutWorld(mkState([you], 'p1'), {});
     const lands = placed.filter(p => p.placement.zone === 'battlefield' && p.card?.types.includes('LAND'));
     // The land row sits at the seat's rail-most land anchor, not tucked up behind
     // the spells — so it is pinned to the bottom regardless of how few spells there are.
@@ -228,21 +207,16 @@ describe('layoutWorld', () => {
     expect(seat.landRowY).toBeGreaterThan(seat.boardTopY);   // rail is below the seam for you
   });
 
-  it('draws lands smaller than spells, and fits more of them per row (#12)', () => {
+  it('draws lands smaller than spells (#12)', () => {
     const you = mkPlayer('p1', 'You', {
       human: true,
       battlefield: [mkPerm('p1', mkCreature('A')), mkPerm('p1', mkLand('L1'))],
     });
     const state = mkState([you], 'p1');
-    const seat = seatLayouts(state)[0]!;
-    const placed = layoutWorld(state);
+    const placed = layoutWorld(state, {});
     const spell = placed.find(p => p.card?.name === 'A')!;
     const land = placed.find(p => p.card?.name === 'L1')!;
     expect(land.placement.scale).toBeLessThan(spell.placement.scale);
-    // The saving is real estate, not just pixels: a narrower cell means more
-    // columns before the mana row wraps into the space the threats need.
-    expect(seat.lands.cols).toBeGreaterThan(seat.spells.cols);
-    expect(seat.lands.colW).toBeLessThan(seat.spells.colW);
   });
 
   it('a small land row still clears the nameplate when every land is tapped', () => {
@@ -253,9 +227,9 @@ describe('layoutWorld', () => {
     const you = mkPlayer('p1', 'You', { human: true, battlefield: lands });
     const state = mkState([you], 'p1');
     const seat = seatLayouts(state)[0]!;
-    const placed = layoutWorld(state).filter(p => p.card?.types.includes('LAND'));
-    const cardH = 184 * seat.lands.scale;
-    const cardW = 200 * seat.lands.scale;
+    const placed = layoutWorld(state, {}).filter(p => p.card?.types.includes('LAND'));
+    const cardH = 184 * placed[0]!.placement.scale;
+    const cardW = 200 * placed[0]!.placement.scale;
     const reach = (cardW / 2) * Math.sin(28 * Math.PI / 180) + (cardH / 2) * Math.cos(28 * Math.PI / 180);
     for (const l of placed) {
       expect(l.placement.y + reach).toBeLessThanOrEqual(seat.nameplate.y + 0.5);
@@ -283,112 +257,147 @@ describe('layoutWorld', () => {
     const yOf = (pl: PlacedActor[], id: string): number =>
       pl.find(p => p.placement.zone === 'battlefield' && p.card?.id === id)!.placement.y;
 
-    const awake = layoutWorld(mkState([board(animated)], 'p1'));
+    const awake = layoutWorld(mkState([board(animated)], 'p1'), {});
     expect(yOf(awake, 'awoken')).toBeCloseTo(seat.boardTopY, 5);      // with the creatures
     expect(yOf(awake, 'plain-land')).toBeCloseTo(seat.landRowY, 5);   // the plain land stays put
 
     // Same permanent, animation ended: the type line is back to LAND, so is the card.
-    const asleep = layoutWorld(mkState([board(dormant)], 'p1'));
+    const asleep = layoutWorld(mkState([board(dormant)], 'p1'), {});
     expect(yOf(asleep, 'awoken')).toBeCloseTo(seat.landRowY, 5);
-  });
-
-  it('collapses identical basic lands into one cell with a ×N tally', () => {
-    const basic = (): Card => mkCard('Forest', ['LAND'], { supertypes: ['Basic'] });
-    const you = mkPlayer('p1', 'You', {
-      human: true,
-      battlefield: Array.from({ length: 8 }, () => mkPerm('p1', basic())),
-    });
-    const lands = layoutWorld(mkState([you], 'p1')).filter(p => p.placement.zone === 'battlefield');
-    expect(lands.length).toBe(8);                                    // every Forest keeps its actor
-    const tallied = lands.filter(p => (p.placement.count ?? 0) > 1);
-    expect(tallied.length).toBe(1);                                  // exactly one top-of-stack tally
-    expect(tallied[0]!.placement.count).toBe(8);
-    // …all in a single cell: co-located up to the depth offset (< a card apart).
-    const xs = lands.map(p => p.placement.x), ys = lands.map(p => p.placement.y);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(30);
-    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(30);
-  });
-
-  it('stacks identical tokens but splits on tapped / counters / individuation', () => {
-    const tok = (o: Partial<Permanent> = {}): Permanent =>
-      ({ ...mkCard('Saproling', ['CREATURE'], { power: '1', toughness: '1', token: true }), controllerId: 'p1', tapped: false, ...o });
-    const you = mkPlayer('p1', 'You', {
-      human: true,
-      battlefield: [
-        tok(), tok(), tok(),                              // 3 identical → one ×3 cell
-        tok({ tapped: true }),                            // tapped → its own cell
-        tok({ counters: [{ name: 'P1P1', count: 1 }] }),  // a +1/+1 counter → its own cell
-        tok({ attachedTo: 'someAura' }),                  // individuated → never stacks
-      ],
-    });
-    const toks = layoutWorld(mkState([you], 'p1')).filter(p => p.placement.zone === 'battlefield');
-    expect(toks.length).toBe(6);
-    const tallies = toks.map(p => p.placement.count).filter((n): n is number => n !== undefined);
-    expect(tallies).toEqual([3]);                         // only the identical trio collapses
-  });
-
-  it('a permanent joins its stack the moment it enters — sickness never splits (#18)', () => {
-    // XMage flags `summoningSick` on everything that came under your control this
-    // turn, lands and Treasures included, and it stays set until your NEXT turn —
-    // a whole four-player cycle. While that was in the stack key, the land you just
-    // played and each Treasure you just made sat out in a cell of their own for
-    // that entire cycle, which is exactly what "permanents aren't stacking when
-    // they first enter" looked like at the table.
-    const forest = (o: Partial<Permanent> = {}): Permanent =>
-      ({ ...mkCard('Forest', ['LAND'], { supertypes: ['Basic'] }), controllerId: 'p1', tapped: false, ...o });
-    const treasure = (o: Partial<Permanent> = {}): Permanent =>
-      ({ ...mkCard('Treasure', ['ARTIFACT'], { token: true }), controllerId: 'p1', tapped: false, ...o });
-    const you = mkPlayer('p1', 'You', {
-      human: true,
-      battlefield: [
-        forest(), forest(), forest(),            // three settled Forests…
-        forest({ summoningSick: true }),          // …and the one just played
-        treasure(), treasure({ summoningSick: true }),
-      ],
-    });
-    const bf = layoutWorld(mkState([you], 'p1')).filter(p => p.placement.zone === 'battlefield');
-    expect(bf.length).toBe(6);                    // every permanent keeps its own actor
-    const tallies = bf.map(p => p.placement.count)
-      .filter((n): n is number => n !== undefined).sort();
-    expect(tallies).toEqual([2, 4]);              // 4 Forests in one cell, 2 Treasures in another
-
-    // Sickness is the ONLY difference here, so the fresh Forest must land in the
-    // settled ones' cell — co-located to within the depth stagger, not a cell away.
-    const forests = bf.filter(p => p.card?.name === 'Forest');
-    const xs = forests.map(p => p.placement.x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(30);
   });
 
   it('handles a crowded board (20 permanents) with no collisions', () => {
     const bf = Array.from({ length: 20 }, (_, i) =>
       mkPerm('p1', i % 3 === 0 ? mkLand(`L${i}`) : mkCreature(`C${i}`)));
-    const placed = layoutWorld(mkState([mkPlayer('p1', 'You', { human: true, battlefield: bf })], 'p1'));
+    const placed = layoutWorld(mkState([mkPlayer('p1', 'You', { human: true, battlefield: bf })], 'p1'), {});
     const board = placed.filter(p => p.placement.zone === 'battlefield');
     expect(board.length).toBe(20);
     expect(new Set(board.map(p => p.key)).size).toBe(20);
+    expect(new Set(board.map(p => `${p.placement.x},${p.placement.y}`)).size).toBe(20);
   });
 
   it('handles empty zones and empty state without crashing', () => {
     const bare = mkPlayer('p1', 'You', { human: true, battlefield: [], graveyard: [], exile: [], commandZone: [], librarySize: 0, handSize: 0 });
-    expect(() => layoutWorld(mkState([bare], 'p1'))).not.toThrow();
-    expect(layoutWorld(mkState([bare], 'p1')).length).toBe(0);
+    expect(() => layoutWorld(mkState([bare], 'p1'), {})).not.toThrow();
+    expect(layoutWorld(mkState([bare], 'p1'), {}).length).toBe(0);
   });
 
   it('keeps the stack off the felt (it is a screen-space pile now)', () => {
     const state = mkState([mkPlayer('p1', 'You', { human: true })], 'p1', {
       stack: [{ id: cid('stk'), kind: 'spell', controllerId: 'p1', text: [], card: mkCard('Cultivate', ['SORCERY']) }],
     });
-    expect(layoutWorld(state).some(p => p.placement.zone === 'stack')).toBe(false);
+    expect(layoutWorld(state, {}).some(p => p.placement.zone === 'stack')).toBe(false);
   });
 
   it('every world actor stays within the felt', () => {
-    const placed = layoutWorld(fourSeats());
+    const placed = layoutWorld(fourSeats(), {});
     for (const p of placed) {
       expect(p.placement.x).toBeGreaterThanOrEqual(-40);
       expect(p.placement.x).toBeLessThanOrEqual(WORLD.w + 40);
       expect(p.placement.y).toBeGreaterThanOrEqual(-40);
       expect(p.placement.y).toBeLessThanOrEqual(WORLD.h + 40);
     }
+  });
+});
+
+describe('card spots (protocol §10.2)', () => {
+  const at = (placed: PlacedActor[], id: Id): Point => {
+    const { x, y } = placed.find(p => p.key === id)!.placement;
+    return { x, y };
+  };
+  const mine = (state: GameState, spot: { u: number; v: number }, seat = 'p1'): Point =>
+    spotToWorld(seatLayouts(state), { seat, ...spot })!;
+  const alone = (...battlefield: Permanent[]): GameState => mkState([
+    mkPlayer('p1', 'You', { human: true, battlefield }), mkPlayer('p2', 'Ana', { battlefield: [] }),
+  ], 'p1');
+
+  it('five Forests are five cards at five places', () => {
+    const forests = Array.from({ length: 5 },
+      () => mkPerm('p1', mkCard('Forest', ['LAND'], { supertypes: ['Basic'] })));
+    const placed = layoutWorld(alone(...forests), {}).filter(p => p.placement.zone === 'battlefield');
+    expect(placed.map(p => p.key).sort()).toEqual(forests.map(f => f.id).sort());
+    const xs = placed.map(p => p.placement.x).sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThan(92);   // a land's width
+  });
+
+  it('a card lies at its spot, and stays there when another leaves', () => {
+    const [a, b, c] = ['A', 'B', 'C'].map(n => mkPerm('p1', mkCreature(n))) as [Permanent, Permanent, Permanent];
+    const spots: Record<Id, Spot> = {
+      [a.id]: { seat: 'p1', ...slot(SPELLS, 0) }, [b.id]: { seat: 'p1', ...slot(SPELLS, 1) },
+      [c.id]: { seat: 'p1', u: 0.4, v: 0.55 },
+    };
+    const before = layoutWorld(alone(a, b, c), spots);
+    expect(at(before, c.id)).toEqual(mine(alone(), { u: 0.4, v: 0.55 }));
+    const after = layoutWorld(alone(b, c), spots);
+    expect(at(after, b.id)).toEqual(at(before, b.id));
+    expect(at(after, c.id)).toEqual(at(before, c.id));
+  });
+
+  it('a card without a spot takes the first free slot of the grid', () => {
+    const a = mkPerm('p1', mkCreature('A'));
+    const b = mkPerm('p1', mkCreature('B'));
+    const state = alone(b, a);
+    const placed = layoutWorld(state, { [a.id]: { seat: 'p1', ...slot(SPELLS, 0) } });
+    expect(at(placed, b.id)).toEqual(mine(state, slot(SPELLS, 1)));
+    expect(at(layoutWorld(state, { [a.id]: { seat: 'gone', u: 0.5, v: 0.5 } }), a.id))
+      .toEqual(mine(state, slot(SPELLS, 1)));
+  });
+
+  it('a card at the very edge of the board stays whole on its own mat', () => {
+    const state = fourSeats();
+    state.players.forEach(p => { p.battlefield = [0, 1, 2, 3].map(() => mkPerm(p.id, mkCreature())); });
+    const corners = [[0, 0], [0, 1], [1, 0], [1, 1]] as const;
+    const spots = Object.fromEntries(state.players.flatMap(p =>
+      p.battlefield.map((c, i) => [c.id, { seat: p.id, u: corners[i]![0], v: corners[i]![1] }])));
+    const placed = layoutWorld(state, spots);
+    for (const p of state.players) {
+      const q = seatQuadrantRect(seatOfPlayer(state, p.id));
+      for (const c of p.battlefield) {
+        const { x, y } = at(placed, c.id);
+        expect(Math.min(x - q.x, q.x + q.w - x)).toBeGreaterThanOrEqual(62);
+        expect(Math.min(y - q.y, q.y + q.h - y)).toBeGreaterThanOrEqual(57);
+      }
+    }
+  });
+
+  it('an aura goes where its host goes, whatever spot of its own is on record', () => {
+    const host = mkPerm('p1', mkCreature('Host'));
+    const aura = { ...mkPerm('p1', mkCard('Rancor', ['ENCHANTMENT'])), attachedTo: host.id };
+    const offset = (u: number, v: number) => {
+      const placed = layoutWorld(alone(host, aura), {
+        [host.id]: { seat: 'p1', u, v }, [aura.id]: { seat: 'p1', u: 0.9, v: 0.9 },
+      });
+      const h = at(placed, host.id), a = at(placed, aura.id);
+      expect(h).toEqual(mine(alone(), { u, v }));
+      return { x: a.x - h.x, y: a.y - h.y };
+    };
+    const here = offset(0.2, 0.3), there = offset(0.7, 0.6);
+    expect(there.x).toBeCloseTo(here.x, 6);
+    expect(there.y).toBeCloseTo(here.y, 6);
+    expect(Math.hypot(here.x, here.y)).toBeLessThan(80);
+  });
+
+  it('a curse keeps to the grid of the cursed player, past the cards already there', () => {
+    const bear = mkPerm('p2', mkCreature());
+    const curse = { ...mkPerm('p1', mkCard('Curse', ['ENCHANTMENT'])), attachedTo: 'p2' };
+    const state = mkState([
+      mkPlayer('p1', 'You', { human: true, battlefield: [curse] }), mkPlayer('p2', 'Ana', { battlefield: [bear] }),
+    ], 'p1');
+    const placed = layoutWorld(state, {
+      [bear.id]: { seat: 'p2', ...slot(SPELLS, 0) }, [curse.id]: { seat: 'p1', u: 0.5, v: 0.5 },
+    });
+    expect(at(placed, curse.id)).toEqual(mine(state, slot(SPELLS, 1), 'p2'));
+  });
+
+  it('an attacker leaves its spot for the lane, and is back at it after combat', () => {
+    const a = mkPerm('p1', mkCreature('A'));
+    const state = alone(a);
+    const spots = { [a.id]: { seat: 'p1', u: 0.3, v: 0.6 } };
+    const fighting = layoutWorld({
+      ...state, combat: [{ attackerIds: [a.id], defenderId: 'p2', blockerIds: [], blocked: false }],
+    }, spots);
+    expect(at(fighting, a.id).y).toBeLessThan(WORLD.h / 2);     // across the seam
+    expect(at(layoutWorld(state, spots), a.id)).toEqual(mine(state, { u: 0.3, v: 0.6 }));
   });
 });
 
@@ -415,7 +424,7 @@ describe('piles are tidy', () => {
     // left seat), and none is rotated (design: tidy stacks that read as height).
     const gy = Array.from({ length: 5 }, (_, i) => mkCard(`G${i}`, ['CREATURE']));
     const you = mkPlayer('p1', 'You', { human: true, graveyard: gy });   // bottom-left seat
-    const pile = layoutWorld(mkState([you], 'p1')).filter(p => p.placement.zone === 'graveyard');
+    const pile = layoutWorld(mkState([you], 'p1'), {}).filter(p => p.placement.zone === 'graveyard');
     expect(pile.length).toBe(5);
     const anchorX = pile[0]!.placement.x;
     const anchorY = pile[0]!.placement.y;
@@ -441,7 +450,7 @@ describe('attachments nest under their host', () => {
 
   it('tucks each attachment onto its host instead of giving it a grid slot', () => {
     const { state, host, aura, gear, bare } = enchanted();
-    const placed = byKey(layoutWorld(state));
+    const placed = byKey(layoutWorld(state, {}));
     const h = placed.get(host.id)!.placement;
     const a = placed.get(aura.id)!.placement;
     const g = placed.get(gear.id)!.placement;
@@ -462,14 +471,14 @@ describe('attachments nest under their host', () => {
 
   it('renders the host over its attachments (layout order is z order)', () => {
     const { state, host, aura, gear } = enchanted();
-    const order = layoutWorld(state).map(p => p.key);
+    const order = layoutWorld(state, {}).map(p => p.key);
     expect(order.indexOf(aura.id)).toBeLessThan(order.indexOf(host.id));
     expect(order.indexOf(gear.id)).toBeLessThan(order.indexOf(host.id));
   });
 
   it('turns the whole cluster with a tapped host, keeping each tap state', () => {
     const { state, host, aura } = enchanted({ hostTapped: true });
-    const placed = byKey(layoutWorld(state));
+    const placed = byKey(layoutWorld(state, {}));
     const h = placed.get(host.id)!.placement;
     const a = placed.get(aura.id)!.placement;
     expect(h.rotation).not.toBe(0);
@@ -480,9 +489,9 @@ describe('attachments nest under their host', () => {
   it('marches a creature into the battle lane with its kit on', () => {
     const { state, host, aura, gear } = enchanted();
     state.players.push(mkPlayer('p2', 'Ana', { battlefield: [] }));   // someone to swing at
-    const grid = byKey(layoutWorld(state));
+    const grid = byKey(layoutWorld(state, {}));
     state.combat = [{ attackerIds: [host.id], defenderId: 'p2', blockerIds: [], blocked: false }];
-    const placed = byKey(layoutWorld(state));
+    const placed = byKey(layoutWorld(state, {}));
     const h = placed.get(host.id)!.placement;
     expect(h.x).not.toBeCloseTo(grid.get(host.id)!.placement.x, 0);   // it left the grid
     for (const id of [aura.id, gear.id]) {
@@ -496,7 +505,7 @@ describe('attachments nest under their host', () => {
     const aura = { ...mkPerm('p1', mkCard('Pacifism', ['ENCHANTMENT'])), attachedTo: host.id };
     const you = mkPlayer('p1', 'You', { human: true, battlefield: [aura] });
     const them = mkPlayer('p2', 'Ana', { battlefield: [host] });
-    const placed = byKey(layoutWorld(mkState([you, them], 'p1')));
+    const placed = byKey(layoutWorld(mkState([you, them], 'p1'), {}));
     const h = placed.get(host.id)!.placement;
     const a = placed.get(aura.id)!.placement;
     expect(Math.hypot(a.x - h.x, a.y - h.y)).toBeLessThan(80);
@@ -511,7 +520,7 @@ describe('attachments nest under their host', () => {
     const b = mkPerm('p1', mkCard('B', ['ENCHANTMENT']));
     const cyc = [{ ...a, attachedTo: b.id }, { ...b, attachedTo: a.id }];                    // corrupt: A↔B
     const you = mkPlayer('p1', 'You', { human: true, battlefield: [stray, ...cyc] });
-    const placed = byKey(layoutWorld(mkState([you], 'p1')));
+    const placed = byKey(layoutWorld(mkState([you], 'p1'), {}));
     for (const p of [stray, a, b]) expect(placed.has(p.id)).toBe(true);
     // …each in its own cell, and nothing placed twice.
     const xs = new Set([stray, a, b].map(p => placed.get(p.id)!.placement.x));
@@ -539,8 +548,8 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
 
   it('a side-neighbour attacker marches to the vertical seam and crosses it, unrotated', () => {
     const { state, atkId } = combatState(false);
-    const grid = byKey(layoutWorld({ ...state, combat: undefined }));
-    const placed = byKey(layoutWorld(state));
+    const grid = byKey(layoutWorld({ ...state, combat: undefined }, {}));
+    const placed = byKey(layoutWorld(state, {}));
     const attacker = placed.get(atkId)!;
     // p2 sits bottom-right: its column is x > SEAM_X. The attacker crosses the line…
     expect(attacker.placement.x).toBeLessThan(SEAM_X);
@@ -557,16 +566,16 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
   it('a blocked attacker backs onto its own side of the border', () => {
     const b = combatState(true);
     const o = combatState(false);
-    const blocked = byKey(layoutWorld(b.state)).get(b.atkId)!;
-    const open = byKey(layoutWorld(o.state)).get(o.atkId)!;
+    const blocked = byKey(layoutWorld(b.state, {})).get(b.atkId)!;
+    const open = byKey(layoutWorld(o.state, {})).get(o.atkId)!;
     expect(blocked.placement.x).toBeGreaterThan(SEAM_X);             // its own (right) side
     expect(blocked.placement.x).toBeGreaterThan(open.placement.x);   // behind its unblocked spot
   });
 
   it('a blocker stands directly across the border, in line with its attacker', () => {
     const { state, atkId, blkId } = combatState(true);
-    const placed = byKey(layoutWorld(state));
-    const grid = byKey(layoutWorld({ ...state, combat: undefined }));
+    const placed = byKey(layoutWorld(state, {}));
+    const grid = byKey(layoutWorld({ ...state, combat: undefined }, {}));
     const atk = placed.get(atkId)!.placement;
     const blk = placed.get(blkId)!.placement;
     expect(blk.zone).toBe('battlefield');
@@ -585,7 +594,7 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
     const both = state.players[0]!.battlefield.filter(p => p.types.includes('CREATURE'));
     const atk = both[0]!;
     state.combat = [{ attackerIds: [atk.id], defenderId: 'p4', blockerIds: [], blocked: false }];
-    const attacker = byKey(layoutWorld(state)).get(atk.id)!;
+    const attacker = byKey(layoutWorld(state, {})).get(atk.id)!;
     // p1 (bottom-left) → p4 (display 1, top-left): crosses the horizontal seam, on
     // its own column, clear of the centre corner (that belongs to the diagonal lane).
     expect(attacker.placement.y).toBeLessThan(SEAM_Y);
@@ -594,7 +603,7 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
     expect(attacker.placement.rotation).toBe(0);
     // The line-up is centred: two attackers straddle the single attacker's spot.
     state.combat = [{ attackerIds: both.map(p => p.id), defenderId: 'p4', blockerIds: [], blocked: false }];
-    const pair = byKey(layoutWorld(state));
+    const pair = byKey(layoutWorld(state, {}));
     const xs = both.map(p => pair.get(p.id)!.placement.x);
     expect((xs[0]! + xs[1]!) / 2).toBeCloseTo(attacker.placement.x, 5);
   });
@@ -603,7 +612,7 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
     const state = fourSeats();
     const atk = state.players[0]!.battlefield.find(p => p.types.includes('CREATURE'))!;
     state.combat = [{ attackerIds: [atk.id], defenderId: 'p3', blockerIds: [], blocked: false }];
-    const attacker = byKey(layoutWorld(state)).get(atk.id)!;
+    const attacker = byKey(layoutWorld(state, {})).get(atk.id)!;
     // p1 (bottom-left) → p3 (top-right): at the table's centre, leaning up-right.
     expect(Math.abs(attacker.placement.x - SEAM_X)).toBeLessThan(60);
     expect(Math.abs(attacker.placement.y - SEAM_Y)).toBeLessThan(60);
@@ -612,89 +621,38 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
 
   it('combatants are placed exactly once — no double placement with the grid', () => {
     const { state } = combatState(true);
-    const placed = layoutWorld(state);
+    const placed = layoutWorld(state, {});
     expect(new Map(placed.map(p => [p.key, p])).size).toBe(placed.length);
   });
 
-  // ── #25: the front line folds the way the board does ───────────────────────
-  const swarm = (n: number, name = 'Saproling'): Permanent[] =>
-    Array.from({ length: n }, () => ({
-      ...mkCard(name, ['CREATURE'], { power: '1', toughness: '1', token: true }),
-      controllerId: 'p1', tapped: true,
-    }));
-
-  it('identical unblocked attackers fold into one lane slot with a ×N tally (#25)', () => {
-    const state = fourSeats();
-    const army = swarm(6);
-    state.players[0]!.battlefield = [...state.players[0]!.battlefield, ...army];
-    state.combat = [{
-      attackerIds: army.map(p => p.id), defenderId: 'p4', blockerIds: [], blocked: false,
-    }];
-    const placed = byKey(layoutWorld(state));
-    const slots = army.map(p => placed.get(p.id)!.placement);
-    expect(slots.every(s => s !== undefined)).toBe(true);   // each keeps its own actor
-    // One slot, not six: co-located to within the depth stagger.
-    const xs = slots.map(s => s.x), ys = slots.map(s => s.y);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(30);
-    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(30);
-    // …tallied once, on the topmost.
-    const tallies = slots.map(s => s.count).filter((n): n is number => n !== undefined);
-    expect(tallies).toEqual([6]);
-    // And it is still a real attack: across the horizontal seam toward p4.
-    expect(slots[0]!.y).toBeLessThan(SEAM_Y);
-  });
-
-  it('a blocked attacker never folds — a face-off stays individual (#25)', () => {
-    const state = fourSeats();
-    const army = swarm(4);
-    state.players[0]!.battlefield = [...state.players[0]!.battlefield, ...army];
-    const blocker = state.players[3]!.battlefield.find(p => p.types.includes('CREATURE'))!;
-    state.combat = [
-      // Two of them get through; one is blocked and owns its own duel.
-      { attackerIds: [army[0]!.id, army[1]!.id], defenderId: 'p4', blockerIds: [], blocked: false },
-      { attackerIds: [army[2]!.id], defenderId: 'p4', blockerIds: [blocker.id], blocked: true },
-      { attackerIds: [army[3]!.id], defenderId: 'p4', blockerIds: [], blocked: false },
-    ];
-    const placed = byKey(layoutWorld(state));
-    const at = (p: Permanent) => placed.get(p.id)!.placement;
-    // The three unblocked ones share a slot despite spanning two combat groups…
-    const open = [army[0]!, army[1]!, army[3]!].map(at);
-    const xs = open.map(s => s.x);
-    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(30);
-    expect(open.map(s => s.count).filter(n => n !== undefined)).toEqual([3]);
-    // …while the blocked one stands apart, with its blocker in line across the seam.
-    const fight = at(army[2]!);
-    expect(Math.abs(fight.x - open[0]!.x)).toBeGreaterThan(100);
-    expect(fight.count).toBeUndefined();
-    expect(at(blocker).x).toBeCloseTo(fight.x, 5);
-  });
-
-  it('attackers hitting different defenders in one lane do not fold together (#25)', () => {
-    // Both defenders resolve to p4's seat — the same horizontal lane — but a swarm
-    // hitting the player must not read as one squad with the swarm hitting its
-    // planeswalker. The defender is part of the fold key.
-    const state = fourSeats();
-    const walker = { ...mkCard('Teferi', ['PLANESWALKER'], { loyalty: '4' }), controllerId: 'p4', tapped: false };
-    state.players[3]!.battlefield = [...state.players[3]!.battlefield, walker];
-    const army = swarm(4);
-    state.players[0]!.battlefield = [...state.players[0]!.battlefield, ...army];
-    state.combat = [
-      { attackerIds: [army[0]!.id, army[1]!.id], defenderId: 'p4', blockerIds: [], blocked: false },
-      { attackerIds: [army[2]!.id, army[3]!.id], defenderId: walker.id, blockerIds: [], blocked: false },
-    ];
-    const placed = byKey(layoutWorld(state));
-    const at = (p: Permanent) => placed.get(p.id)!.placement;
-    expect(Math.abs(at(army[0]!).x - at(army[2]!).x)).toBeGreaterThan(100);   // two slots
-    const tallies = army.map(p => at(p).count).filter((n): n is number => n !== undefined);
-    expect(tallies).toEqual([2, 2]);                                          // one tally each
-  });
+  it.each([['p4', 'h'], ['p2', 'v'], ['p3', 'corner']])(
+    'twenty identical attackers each keep a place of their own on the way to %s', defenderId => {
+      const state = fourSeats();
+      const army = Array.from({ length: 20 }, () => ({
+        ...mkPerm('p1', mkCard('Saproling', ['CREATURE'], { power: '1', toughness: '1', token: true })), tapped: true,
+      }));
+      state.players[0]!.battlefield = army;
+      state.combat = [{ attackerIds: army.map(p => p.id), defenderId, blockerIds: [], blocked: false }];
+      const placed = byKey(layoutWorld(state, {}));
+      const at = army.map(p => placed.get(p.id)!.placement);
+      for (let i = 1; i < at.length; i++) {
+        expect(Math.hypot(at[i]!.x - at[i - 1]!.x, at[i]!.y - at[i - 1]!.y)).toBeGreaterThan(20);
+      }
+      // …and the line-up stays on its own stretch of the border, not past the rail.
+      for (const p of at) {
+        expect(p.x).toBeGreaterThan(RAIL);
+        expect(p.x).toBeLessThan(SEAM_X + 220);
+        expect(p.y).toBeGreaterThan(SEAM_Y - 220);
+        expect(p.y).toBeLessThan(WORLD.h - RAIL);
+      }
+    });
 
   it('a stale combat id degrades to the ordinary grid, never a vanished card', () => {
     const { state, atkId } = combatState(false);
     state.combat = [{ attackerIds: ['no-such-id'], defenderId: 'p1', blockerIds: [], blocked: false }];
-    const placed = byKey(layoutWorld(state));
+    const placed = byKey(layoutWorld(state, {}));
     expect(placed.has(atkId)).toBe(true);   // back in its grid slot
-    const grid = byKey(layoutWorld({ ...state, combat: undefined }));
+    const grid = byKey(layoutWorld({ ...state, combat: undefined }, {}));
     expect(placed.get(atkId)!.placement).toEqual(grid.get(atkId)!.placement);
   });
 });
