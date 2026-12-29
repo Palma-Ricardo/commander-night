@@ -149,8 +149,13 @@ const COUNTER_ICON: Record<string, string> = {
   energy: '⚡ energy', experience: '✦ xp',
 };
 interface SeatChip { key: string; label: string }
-/** `short` is the label to fall back on when the whole one leaves no room. */
-interface PlacardChip { key: string; label: string; short?: string; fill: number; edge?: number; ink: number }
+interface PlacardChip {
+  key: string;
+  label: string;
+  short?: string;    // the label without its name, for a crowded placard
+  urgency: number;   // the lowest is dropped first
+  fill: number; edge?: number; ink: number;
+}
 const HAND_RECENTRE_MS = 200;   // the fan slides (not snaps) when the log opens/closes
 const HOVER_GRACE_MS = 140;     // let the pointer cross the gap from a card to its preview
 // Wheel zoom on the raised hand card (Alt+wheel, #13). The ceiling is a hover
@@ -2827,8 +2832,8 @@ export class TableScene implements DirectorSink {
   /** The seat's life and what kills it — incoming damage, commander damage per
    *  commander in its owner's color (§6), poison — on a plate at the table
    *  center, so the four totals read together (E3b §6.3). Life sits at the seam
-   *  end and the chips run outward from it; those that do not fit are counted in
-   *  a last `+N`. */
+   *  end and the chips run outward from it; any that cannot fit are counted in a
+   *  last `+N`. */
   private drawPlacard(seat: SeatLayout, state: GameState): void {
     const p = seat.player;
     const box = seat.placard;
@@ -2874,17 +2879,20 @@ export class TableScene implements DirectorSink {
     const start = PLACARD_PAD + labelWidth(life.node) + PLACARD_LIFE_GAP;
     const fits = (chips: { w: number }[]): boolean => chips.length === 0 ||
       start + chips.reduce((sum, c) => sum + c.w, 0) + PLACARD_CHIP_GAP * (chips.length - 1) <= box.w - PLACARD_PAD;
-    const more = (n: number) => put({ key: `+${n}`, label: `+${n}`, fill: BRASS_FILL, edge: BRASS, ink: INK });
+    const more = (n: number) =>
+      put({ key: `+${n}`, label: `+${n}`, urgency: 0, fill: BRASS_FILL, edge: BRASS, ink: INK });
     let chips = all;
-    for (let kept = all.length - 1; kept > 0 && !fits(chips); kept--) {
-      chips = [...all.slice(0, kept), more(all.length - kept)];
+    // Damage that can kill is hidden last: the names go first (the fill still says
+    // whose commander it is), and only then whole chips, the least pressing first.
+    if (!fits(chips)) {
+      chips = all.map(c => (c.short === undefined ? c : put({ ...c, key: `${c.key}:short`, label: c.short })));
     }
-    // Beside a long life total one named chip may be too much; its amount is not.
-    const { short, key } = all[0] ?? {};
-    if (!fits(chips) && short !== undefined) {
-      chips = [put({ ...all[0]!, key: `${key}:short`, label: short }), ...chips.slice(1)];
+    const kept = chips;
+    const byUrgency = [...kept].sort((a, b) => a.urgency - b.urgency);
+    for (let n = 1; n <= kept.length && !fits(chips); n++) {
+      const dropped = byUrgency.slice(0, n);
+      chips = [...kept.filter(c => !dropped.includes(c)), more(n)];
     }
-    if (!fits(chips)) chips = [more(all.length)];
     for (const c of measured) c.item.node.visible = chips.includes(c);
 
     let d = start;
@@ -2904,20 +2912,22 @@ export class TableScene implements DirectorSink {
   private placardChips(p: Player, state: GameState, incoming: number): PlacardChip[] {
     const danger = { fill: DMG_FILL, edge: DMG_EDGE, ink: DMG_INK };
     const chips: PlacardChip[] = [];
-    if (incoming > 0) chips.push({ key: 'incoming', label: `⚔ ${incoming}`, ...danger });
+    if (incoming > 0) chips.push({ key: 'incoming', label: `⚔ ${incoming}`, urgency: Infinity, ...danger });
     for (const row of commanderDamageRows(state, p, this.commanderOwners)) {
       const { ownerId } = row;
       const key = `cmdr:${row.commanderId}`;
-      if (ownerId === undefined) { chips.push({ key, label: `${row.amount}`, ...danger }); continue; }
+      const amount = { key, label: `${row.amount}`, urgency: row.amount };
+      if (ownerId === undefined) { chips.push({ ...amount, ...danger }); continue; }
       const fill = seatColorNumber(state, ownerId);
       const named = (this.commanderCounts.get(ownerId) ?? 0) > 1;
       chips.push({
-        key, label: named ? `${row.commander.slice(0, 3)} ${row.amount}` : `${row.amount}`,
-        short: `${row.amount}`, fill, ink: isPale(fill) ? PALE_CHIP_INK : INK,
+        ...amount,
+        ...(named && { label: `${row.commander.slice(0, 3)} ${row.amount}`, short: amount.label }),
+        fill, ink: isPale(fill) ? PALE_CHIP_INK : INK,
       });
     }
     for (const c of p.counters ?? []) {
-      if (isPoison(c)) chips.push({ key: 'poison', label: `☠ ${c.count}`, ...danger });
+      if (isPoison(c)) chips.push({ key: 'poison', label: `☠ ${c.count}`, urgency: Number.MAX_VALUE, ...danger });
     }
     return chips;
   }

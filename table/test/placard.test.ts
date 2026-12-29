@@ -216,6 +216,23 @@ describe('the placards', () => {
     expect(shown.sort()).toEqual([`${state.players[1]!.life}`, ...expected].sort());
   });
 
+  it('shed the commanders\u2019 names before any amount', () => {
+    const state = seated({ p2: { life: 27, ...hitBy(['cmd-1', 12], ['cmd-2', 11]) } });
+    state.players[0]!.commandZone.push({ ...mkCommander('Tymna the Weaver'), id: 'cmd-2' });
+    const t = table(state);
+    expect(t.placard('p2').chips).toEqual(['12', '11']);
+    expect(t.shapesOn('p2').slice(1).map(s => s.fill?.color)).toEqual([RED, RED]);
+  });
+
+  it('drop the smallest commander damage first, and poison after all of it', () => {
+    const state = seated({ p2: { life: 40, counters: [{ name: 'poison', count: 3 }] } });
+    const ids = ['p1', 'p3', 'p4'].map(id => state.players.find(p => p.id === id)!.commandZone[0]!.id);
+    Object.assign(state.players[1]!, hitBy([ids[0]!, 10], [ids[1]!, 18], [ids[2]!, 11]));
+    expect(table(state).placard('p2').chips).toEqual(['18', '☠ 3', '+2']);
+    state.players[1]!.life = 140;
+    expect(table(state).placard('p2').chips).toEqual(['☠ 3', '+3']);
+  });
+
   it('keep life on the seam side of either hand', () => {
     const t = table(seated({ p2: hitBy(['cmd-1', 7]), p4: hitBy(['cmd-1', 7]) }));
     for (const id of ['p2', 'p4']) {
