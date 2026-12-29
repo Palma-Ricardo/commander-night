@@ -14,8 +14,8 @@
 // (camera + game shortcuts) is owned by chrome/shortcuts.ts, mounted by the game
 // overlay — not here — so it exists only where a game does.
 
-import { useEffect, useRef } from 'react';
-import { appActions, appScryfall, appStores } from '../app';
+import { useEffect, useRef, useState } from 'react';
+import { appActions, appRenderer, appScryfall, appStores } from '../app';
 import { pendingTaps } from '@night/core/state/quicktap';
 import { findObject } from '@night/core/state/selectors';
 import { TableScene } from '../scene/TableScene';
@@ -29,7 +29,40 @@ import { followTable } from './table-feed';
 import { pixiPlayer } from '../audio/pixi-player';
 import { createSoundBoard, paintCues } from '../audio/sound-board';
 
+/** `?renderer=3d&probe=1`: the temporary 3D test table (render/world3d/probe.ts). */
+const PROBE = new URLSearchParams(location.search).get('probe') === '1';
+
 export function TableCanvas(): React.JSX.Element {
+  // Known at once in 2D; in 3D, once the library has loaded.
+  const [renderer, setRenderer] = useState(typeof appRenderer === 'string' ? appRenderer : undefined);
+  useEffect(() => {
+    if (typeof appRenderer !== 'string') void appRenderer.then(setRenderer);
+  }, []);
+
+  if (renderer === undefined) return <div className="table-canvas" />;
+  return renderer === '3d' && PROBE ? <ProbeCanvas /> : <SceneCanvas />;
+}
+
+function ProbeCanvas(): React.JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let disposed = false;
+    let unmount: (() => void) | undefined;
+    void import('../render/world3d/probe').then(m => m.mountProbe(hostRef.current!)).then(stop => {
+      if (disposed) stop();
+      else unmount = stop;
+    });
+    return () => {
+      disposed = true;
+      unmount?.();
+    };
+  }, []);
+
+  return <div className="table-canvas" ref={hostRef} />;
+}
+
+function SceneCanvas(): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
