@@ -38,7 +38,8 @@ public final class SeatSession implements MageClient {
      * Sent at every login. XMage hands this object to the seat's player when it joins
      * a table, and later updates change it in place. A login without one leaves the
      * player on a detached default that {@link #updatePreferences} can't reach.
-     * It holds the last accepted preferences because a reconnect sends it again.
+     * A reconnect sends it again, over the player's current settings, so it follows
+     * the preferences and the auto-mana toggle.
      */
     private volatile UserData userData = UserData.getDefaultUserDataView();
     private volatile CallbackTap tap;
@@ -138,13 +139,25 @@ public final class SeatSession implements MageClient {
         return connection;
     }
 
-    /** Replaces the seat's server-side preferences; takes effect mid-game. False if XMage refused. */
+    /**
+     * Replaces the seat's server-side preferences; takes effect mid-game. False only
+     * if the call threw: XMage's client drops the server's own verdict, and while
+     * disconnected it sends nothing and returns true (the next login then carries them).
+     */
     public boolean updatePreferences(UserData userData) {
         if (!session.updatePreferencesForServer(userData)) {
             return false;
         }
         this.userData = userData;
         return true;
+    }
+
+    /** Keeps the login data in step with a mana auto-payment toggle, which goes out as a player action. */
+    public void rememberAutoMana(boolean enabled) {
+        UserData updated = UserData.getDefaultUserDataView();
+        updated.update(userData);   // a copy: the current object belongs to whoever passed it in
+        updated.setManaPoolAutomatic(enabled);
+        userData = updated;
     }
 
     public Session session() {

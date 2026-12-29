@@ -3,6 +3,7 @@ package night.bridge.golden;
 import mage.constants.PlayerAction;
 import mage.interfaces.callback.ClientCallback;
 import mage.players.net.UserData;
+import mage.remote.Connection;
 import mage.remote.Session;
 import night.bridge.game.GameCoordinator;
 import night.bridge.game.Games;
@@ -45,6 +46,8 @@ class SeatPumpActionTest {
     private final List<UserData> preferences = new CopyOnWriteArrayList<>();
     private final List<String> positional = new CopyOnWriteArrayList<>();
     private volatile boolean acceptsPreferences = true;
+    private final List<Connection> logins = new CopyOnWriteArrayList<>();
+    private SeatSession seat;
     private SeatPump pump;
 
     @BeforeEach
@@ -61,6 +64,10 @@ class SeatPumpActionTest {
                         preferences.add((UserData) args[0]);
                         return acceptsPreferences;
                     }
+                    if (name.equals("connectStart")) {
+                        logins.add((Connection) args[0]);
+                        return true;
+                    }
                     if (name.startsWith("sendPlayer")) {
                         positional.add(name);
                         return true;
@@ -68,8 +75,9 @@ class SeatPumpActionTest {
                     Class<?> r = method.getReturnType();
                     return r == boolean.class ? false : r == int.class ? 0 : r == Optional.class ? Optional.empty() : null;
                 });
+        seat = new SeatSession("seat", session);
         pump = new GameCoordinator("ACTION", new Games(), null, 60_000).addSeat("u", "Ricardo",
-                new SeatSession("seat", session), ClientSink.NONE, 200, 50, 100, () -> false);
+                seat, ClientSink.NONE, 200, 50, 100, () -> false);
         // the callbacks before the first ask: the game has started, nothing is pending
         List<ClientCallback> opening = new ArrayList<>();
         GoldenFixtures.readTap(GoldenFixtures.DIR.resolve("replay/k32zyq-ai1-opening.ser"), opening::add);
@@ -114,8 +122,26 @@ class SeatPumpActionTest {
     void refusedPrefsAreAnError() throws Exception {
         acceptsPreferences = false;
         Err err = assertInstanceOf(Err.class, send(PREFS));
-        assertEquals(ErrorCode.BAD_MESSAGE, err.code());
+        assertEquals(ErrorCode.UPSTREAM_ERROR, err.code());
         assertEquals("c1", err.re());
+    }
+
+    /** XMage copies the login's flag onto the player, so a stale one would undo the toggle. */
+    @Test
+    void reconnectKeepsAutoManaOffWithoutPrefs() throws Exception {
+        send(new Action.AutoMana(false));
+        seat.reconnect();
+        assertFalse(logins.getLast().getUserData().isManaPoolAutomatic());
+    }
+
+    @Test
+    void reconnectKeepsAutoManaOffToggledAfterPrefs() throws Exception {
+        send(PREFS);
+        send(new Action.AutoMana(false));
+        seat.reconnect();
+        UserData login = logins.getLast().getUserData();
+        assertFalse(login.isManaPoolAutomatic());
+        assertTrue(login.getUserSkipPrioritySteps().getYourTurn().isUpkeep(), "the stops survive the toggle");
     }
 
     private ServerMsg send(Action action) throws Exception {

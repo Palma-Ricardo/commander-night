@@ -264,6 +264,7 @@ public final class SeatPump implements AutoCloseable {
                 }
                 case GameAction.Action.AutoMana(boolean enabled) -> {
                     autoMana = enabled;
+                    xmage.rememberAutoMana(enabled);
                     answers.action(enabled
                             ? PlayerAction.MANA_AUTO_PAYMENT_ON : PlayerAction.MANA_AUTO_PAYMENT_OFF);
                 }
@@ -272,8 +273,8 @@ public final class SeatPump implements AutoCloseable {
                 case GameAction.Action.Undo() -> answers.action(PlayerAction.UNDO);
                 case GameAction.Action.Prefs prefs -> {
                     if (!xmage.updatePreferences(SeatPrefs.toUserData(prefs, autoMana))) {
-                        reply.accept(Err.re(cmd.id(), ErrorCode.BAD_MESSAGE,
-                                "the game server rejected the preferences"));
+                        reply.accept(Err.re(cmd.id(), ErrorCode.UPSTREAM_ERROR,
+                                "could not update the preferences on the game server"));
                         return;
                     }
                 }
