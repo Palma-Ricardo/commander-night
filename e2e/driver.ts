@@ -466,41 +466,26 @@ export async function boardAtRest(page: Page): Promise<void> {
   }), { timeout: 20_000, message: 'the board comes to rest' }).toBe(true);
 }
 
-/** The card a press at this point (CSS px) would go to, by Pixi's own hit test: its
- *  object id, or the actor key of a card with none (an opponent's hand). Null for bare
- *  felt. It reads the live scene through the dev server's module, so it needs one. */
+/** The card a press at this point (CSS px) would go to, as the table itself decides it:
+ *  its object id, or the actor key of a card with none (an opponent's hand). Null for
+ *  bare felt. */
 export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id | null> =>
-  page.evaluate(async ({ x, y }) => {
-    interface View { parent: View | null }
-    interface Scene {
-      actors: Map<string, { key: string; objectId?: string; view: View }>;
-      app: {
-        canvas: HTMLCanvasElement;
-        renderer: { lastObjectRendered: View; events: { rootBoundary: { rootTarget: View; hitTest(x: number, y: number): View | null } } };
-      };
-    }
-    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
-    // path would then be a second copy of the module, with no scene in it.
-    const module = performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === '/src/scene/TableScene.ts')!;
-    const scene = (await import(/* @vite-ignore */ module)).getActiveScene() as Scene;
-    const { lastObjectRendered, events: { rootBoundary } } = scene.app.renderer;
-    rootBoundary.rootTarget = lastObjectRendered;   // unset until the first real event
-    const box = scene.app.canvas.getBoundingClientRect();
-    const actors = [...scene.actors.values()];
-    for (let v = rootBoundary.hitTest(x - box.left, y - box.top); v !== null; v = v.parent) {
-      const actor = actors.find(a => a.view === v);
-      if (actor !== undefined) return actor.objectId ?? actor.key;
-    }
-    return null;
+  page.evaluate(({ x, y }) => {
+    const box = document.querySelector('canvas')!.getBoundingClientRect();
+    const scene = window.__night!.scene();
+    const key = scene.pickAt!({ x: x - box.left, y: y - box.top });
+    const actor = scene.actors.find(a => a.key === key);
+    return actor === undefined ? null : actor.objectId ?? actor.key;
   }, at);
 
-/** The middle of a player's life placard, CSS px, as the camera shows it now. Like
- *  cardUnder it reads the live scene, so it needs the dev server. */
+/** The middle of a player's life placard, CSS px, as the camera shows it now. It
+ *  reads the live scene through the dev server's module, so it needs one. */
 export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: number }> =>
   page.evaluate(async id => {
+    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
+    // path would then be a second copy of the module, with no scene in it.
     const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+      .find(url => new URL(url).pathname === path)!;
     const scene = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
     const { worldToScreen } = await import(/* @vite-ignore */ loaded('/src/camera/camera.ts'));
     const { rect: r } = window.__night!.scene().placards.find(p => p.playerId === id)!;
@@ -511,11 +496,11 @@ export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: 
 
 /** Resolves once the scene's own clock, the ticker that counts a hover rest, has run
  *  for twice the rest that opens a preview: one still shut then is not coming. Like
- *  cardUnder it reads the live scene, so it needs the dev server. */
+ *  placardPoint it reads the live scene, so it needs the dev server. */
 export const outlastHoverRest = (page: Page): Promise<void> =>
   page.evaluate(async () => {
     const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+      .find(url => new URL(url).pathname === path)!;   // as placardPoint does
     const { ticker } = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene().app;
     const { HOVER_DWELL_MS } = await import(/* @vite-ignore */ loaded('/src/tuning.ts'));
     await new Promise<void>(resolve => {

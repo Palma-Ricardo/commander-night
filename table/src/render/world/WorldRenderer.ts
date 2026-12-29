@@ -9,30 +9,33 @@ import type { Point, Size } from '../../layout/types';
 import type { FurnitureModel } from '../../scene/furniture';
 import type { Projector } from '../../scene/interaction';
 import type { CardPose } from '../card-pose';
-import type { CardView2D } from '../CardView2D';
+import type { Quad } from './geometry';
+
+/** What is under a point of the screen: a card, else the bare table (`at` in table
+ *  coordinates). Furniture is no hit of its own: the scene reads it from `at`. */
+export type WorldHit = { kind: 'card'; key: string } | { kind: 'felt'; at: Point };
 
 export interface WorldRenderer extends Projector {
-  /** Everything the renderer draws; the bottom of the stage. */
+  /** Everything the renderer draws; the bottom of the stage. The scene listens for the
+   *  pointer here, and asks `pick` what it met: nothing inside is an event target. */
   readonly view: Container;
-  /** The bare table, under all the rest: a press on it met no card. */
-  readonly felt: Container;
   readonly effects: WorldEffects;
 
   /** Draw a card, creating it if the key is new. */
   putCard(key: string, pose: CardPose): void;
   /** Stop drawing a card and free its view. */
   removeCard(key: string): void;
-  /** A card comes onto the table with the 2D view its actor listens on: draw it with
-   *  that one from now on, on top of the other cards. */
-  adoptCard(key: string, view: CardView2D): void;
-  /** A card leaves the table for the screen, and takes the view it came with. */
-  releaseCard(key: string): void;
-  /** Bottom to top. */
+  /** Bottom to top. It may name cards not put yet, which then come in at their place;
+   *  a card it does not name comes in on top. */
   setCardOrder(keys: readonly string[]): void;
 
   setFurniture(model: FurnitureModel): void;
   /** Projections and `putCard` go by it at once; the rest is redrawn by `frame`. */
   setCamera(preset: CameraPreset, viewport: Size): void;
+  /** Where a card's face is on the screen, as last put. */
+  cardQuad(key: string): Quad | undefined;
+  /** The topmost card at a screen point, else the table there. Undefined off the table. */
+  pick(screen: Point): WorldHit | undefined;
   /** The table point under a screen point. Undefined when it is off the table's plane. */
   toWorld(screen: Point): Point | undefined;
 

@@ -11,6 +11,7 @@ import { richText } from './richtext';
 import type { CardChrome, CardPose } from './card-pose';
 import type { Point } from '../layout/types';
 import type { Projector } from '../scene/interaction';
+import { cardQuad, paddedQuad, type Quad } from './world/geometry';
 
 const FACE_VERTS = 8;          // mesh grid per axis — smooth keystone, cheap at card size
 
@@ -48,7 +49,7 @@ export class CardView2D {
   private chrome: CardChrome | undefined;           // what `chromeC` was built from
 
   /** The face's four screen corners from the last `apply` (TL, TR, BR, BL). */
-  corners: readonly Point[] = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
+  corners: Quad = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
 
   constructor(texture: Texture) {
     this.face = new PerspectiveMesh({ texture, verticesX: FACE_VERTS, verticesY: FACE_VERTS });
@@ -75,25 +76,13 @@ export class CardView2D {
 
     const texW = pose.texture.width;
     const texH = pose.texture.height;
-    const hw = (texW * pose.scale * pose.stretch.x) / 2;
-    const hh = (texH * pose.scale * pose.stretch.y) / 2;
+    const size = { w: texW, h: texH };
     const center = { x: pose.x, y: pose.y - pose.lift };
-    const cos = Math.cos(pose.rotation);
-    const sin = Math.sin(pose.rotation);
-    // a corner from unit signs (sx, sy) ∈ {−1, +1}, rotated, placed and projected
-    const corner = (sx: number, sy: number, padX = 0, padY = 0): Point => {
-      const lx = sx * (hw + padX);
-      const ly = sy * (hh + padY);
-      return proj.toScreen({ x: center.x + lx * cos - ly * sin, y: center.y + lx * sin + ly * cos });
-    };
     // the projected quad `padFrac` of the resting card outside the face
-    const rim = (padFrac: number): number[] => {
-      const px = padFrac * texW * pose.restScale;
-      const py = padFrac * texH * pose.restScale;
-      return flatten([corner(-1, -1, px, py), corner(1, -1, px, py), corner(1, 1, px, py), corner(-1, 1, px, py)]);
-    };
+    const rim = (padFrac: number): number[] => flatten(
+      paddedQuad(pose, size, proj, padFrac * texW * pose.restScale, padFrac * texH * pose.restScale));
 
-    const quad = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)] as const;
+    const quad = cardQuad(pose, size, proj);
     const [tl, tr, br, bl] = quad;
     this.face.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
     this.corners = quad;

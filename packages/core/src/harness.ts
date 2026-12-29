@@ -135,6 +135,10 @@ export interface NightScene {
   /** the stack pile is on screen: not hidden by the player, or a prompt needs it. */
   stackShown: boolean;
   camera?: { view: string; x: number; y: number; scale: number };
+  /** The actor key of the card a press at this point goes to, in the coordinates of
+   *  `SceneActor.screen`; undefined for bare felt (table client only). A function, so
+   *  call it in the page: it does not come back from Playwright's `evaluate`. */
+  pickAt?(point: { x: number; y: number }): string | undefined;
   /** any actor is mid-flight — the auto-player's "board caught up" signal. */
   animating: boolean;
 }

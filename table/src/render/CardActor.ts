@@ -10,15 +10,17 @@
 // *space* (world for the felt, screen for the hand) — the tween, `pos`, and the §12
 // harness all read it there. What the card looks like this frame is `pose()`, in the
 // same space and in no renderer's terms. The world renderer draws the cards on the
-// table from it; `render(proj)` draws the others with the actor's own CardView2D.
+// table from it and answers for where they are on the screen; `render(proj)` draws the
+// others with the actor's own CardView2D, which a card that stays on the table never has.
 
 import { Rectangle, type Container, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
 import type { CardChrome, CardPose, HighlightSpec as HaloSpec } from './card-pose';
 import { CardView2D } from './CardView2D';
 import { identityColor } from './textures';
+import { quadBounds } from './world/geometry';
 import { TAP_ANGLE } from '../layout/world';
-import type { ActorPlacement, ActorSpace, Point, Transform } from '../layout/types';
+import type { ActorPlacement, ActorSpace, Transform } from '../layout/types';
 import type { HighlightSpec, Projector, ScreenAnchor } from '../scene/interaction';
 
 // Re-exported for existing importers; the definitions live in the Pixi-free
@@ -69,8 +71,8 @@ function angleDelta(a: number, b: number): number {
 }
 
 export class CardActor {
-  /** Draws the card in 2D. On the table the world renderer holds it (`adoptCard`). */
-  readonly view2d: CardView2D;
+  /** Draws the card off the table. Made on first use. */
+  private view2d: CardView2D | undefined;
   private texture: Texture;                          // the face; also what sizes the card
   private highlightSpec: HighlightSpec | undefined;
   private chrome: CardChrome = { counters: [], tapped: false, faceDown: false };
@@ -103,6 +105,7 @@ export class CardActor {
   private hoverAmt = 0;        // 0..1 hand hover-lift (eases toward hoverTarget)
   private hoverTarget = 0;     // the scene sets this: 1 while a hand card is pointed at
   private opacity = 1;
+  private offersClick = false;
   // What `render` draws may differ from what it last drew. Every mutator raises
   // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
   // juice channel (`moving`), must join in or its change is never painted.
@@ -135,18 +138,34 @@ export class CardActor {
   ) {
     this.objectId = objectId;
     this.texture = texture;
-    this.view2d = new CardView2D(texture);
   }
 
-  /** The 2D view's container: what the scene parents and listens on. */
-  get view(): Container { return this.view2d.view; }
+  private get ownView(): CardView2D {
+    if (this.view2d === undefined) {
+      this.view2d = new CardView2D(this.texture);
+      this.view2d.view.alpha = this.opacity;
+      this.view2d.view.cursor = cursorFor(this.offersClick);
+    }
+    return this.view2d;
+  }
+
+  /** The 2D view's container, which the scene parents and listens on while the card
+   *  is off the table. On the table nothing may count on it. */
+  get view(): Container { return this.ownView.view; }
+
+  /** Whether a click on the card does anything: the pointer turns into a hand over it. */
+  get clickable(): boolean { return this.offersClick; }
+  set clickable(on: boolean) {
+    this.offersClick = on;
+    if (this.view2d !== undefined) this.view2d.view.cursor = cursorFor(on);
+  }
 
   /** Opacity of the whole card: seat dimming, a fan's faded ends. */
   get alpha(): number { return this.opacity; }
   set alpha(alpha: number) {
     if (alpha === this.opacity) return;
     this.opacity = alpha;
-    this.view.alpha = alpha;   // at once: the scene re-dims after it has painted
+    if (this.view2d !== undefined) this.view2d.view.alpha = alpha;
     this.stale = true;
   }
 
@@ -154,7 +173,7 @@ export class CardActor {
     // Art-status changes re-set every actor's texture, nearly always to the same one.
     if (texture !== this.texture) {
       this.texture = texture;
-      this.view2d.setTexture(texture);
+      this.view2d?.setTexture(texture);
       this.stale = true;
     }
     this.refreshChrome();          // texture size drives badge placement; card may have changed
@@ -463,31 +482,29 @@ export class CardActor {
     };
   }
 
-  /** Draw the card's pose through `proj`. */
-  render(proj: Projector): void {
-    this.view2d.apply(this.takePose(), proj);
-  }
-
-  /** The pose, for whoever is about to draw it: the change counts as drawn, and the
-   *  hit area is brought in step. */
+  /** The pose, for whoever is about to draw it: the change counts as drawn. */
   takePose(): CardPose {
     // Still moving ⇒ stay stale, so the frame that brings it to rest is painted too.
     this.stale = this.moving;
+    return this.pose();
+  }
+
+  /** Draw the card's pose through `proj`, and bring its hit area in step. */
+  render(proj: Projector): void {
+    this.ownView.apply(this.takePose(), proj);
 
     // Hit-test the *resting* footprint, not the lifted/enlarged visual: a hovered
     // hand card grows 1.6× for legibility, but if its hit area grew too it would
     // blanket its neighbours — they'd stop receiving pointerover, so the hover could
     // never move on and the card would sit stuck on top. Your own hand lives in
     // screen space with an identity projector, so its resting rect is just
-    // texW·scale about the settled centre. Every other card, opponents' face-down
-    // hands on the felt included, keeps the mesh's own (projected) hit test.
+    // texW·scale about the settled centre. Every other card is hit where it is drawn.
     if (this.inScreenHand) {
       const b = this.hitBounds();
       this.view.hitArea = new Rectangle(b.left, b.top, b.width, b.height);
     } else if (this.view.hitArea !== null) {
       this.view.hitArea = null;
     }
-    return this.pose();
   }
 
   /** A card in your own hand. Opponents' hands are zone 'hand' too, but lie on
@@ -509,17 +526,9 @@ export class CardActor {
     return this.bounds();
   }
 
-  /** The face's four screen corners from the last render (TL, TR, BR, BL). */
-  private get corners(): readonly Point[] { return this.view2d.corners; }
-
-  /** The on-screen bounding box of the projected face, for anchoring a DOM hover
-   *  preview (§10). Read from the last `render`'s corners. */
-  bounds(): ScreenAnchor {
-    const xs = this.corners.map(p => p.x);
-    const ys = this.corners.map(p => p.y);
-    const left = Math.min(...xs), top = Math.min(...ys);
-    return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
-  }
+  /** The on-screen bounding box of the projected face as of the last `render`. For a
+   *  card on the table ask the world renderer (`cardQuad`): it drew that one. */
+  bounds(): ScreenAnchor { return quadBounds(this.ownView.corners); }
 
   get pos(): { x: number; y: number } {
     return { x: this.current.x, y: this.current.y };
@@ -536,8 +545,12 @@ export class CardActor {
   }
 
   destroy(): void {
-    this.view2d.destroy();
+    this.view2d?.destroy();
   }
+}
+
+function cursorFor(clickable: boolean): 'pointer' | 'default' {
+  return clickable ? 'pointer' : 'default';
 }
 
 function transformOf(p: ActorPlacement): Transform {
