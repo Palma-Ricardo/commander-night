@@ -287,12 +287,12 @@ card beneath it unless that player can be picked (a target prompt, or an attack 
 **Commander damage** chips are filled with the color of the seat whose commander dealt it (its
 owner: the chip must not change color when a commander is stolen) **(call)**. A seat with one
 commander shows only the amount; with two, each chip also carries the start of the name. When the
-owner cannot be worked out the chip keeps today's dark red; that includes a double-faced commander
-whose battlefield id differs from its command-zone id. One exception to the color rule: the game
-state carries no owner, so a commander that is stolen and first seen after a reload shows its
-controller's color until it is seen in a command zone. When a placard is crowded, names are shed
-first, then the smallest commander damage amounts fold into `+N`; incoming damage and poison never
-fold.
+owner cannot be worked out the chip keeps today's dark red. Two exceptions to the color rule, both
+because the game state carries no owner: a commander that is stolen and first seen after a reload
+shows its controller's color until it is seen in a command zone; and a double-faced commander,
+whose battlefield id differs from its command-zone id, always shows its controller's color. When a
+placard is crowded, names are shed first, then the smallest commander damage amounts fold into
+`+N`; poison and then incoming damage fold last.
 
 **Hover:** resting the pointer on a card for a short delay (about 350 ms) opens the preview, with a
 details panel beside it: types, power/toughness and damage, loyalty, counters, status (tapped,
