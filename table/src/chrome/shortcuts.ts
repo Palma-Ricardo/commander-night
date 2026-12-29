@@ -12,7 +12,8 @@
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
-// Ctrl and Q are read over whole press sequences (chrome/modifier-keys.ts).
+// Ctrl and Q are read over whole press sequences (chrome/modifier-keys.ts). While
+// Full Control is held (Shift+Ctrl down) the keys above still work, unshifted.
 //
 // Esc precedence: an open browse fan (the thing visually on top) → an armed Pass
 // Until Response → a declinable pending prompt (declining is the more
@@ -27,7 +28,7 @@ import { getActiveScene } from '../scene/TableScene';
 import { carouselContent } from '../layout/carousel';
 import { carouselStore, closeBrowse } from '../scene/carousel-store';
 import {
-  createCtrlTracker, createQTracker, Q_HOLD_MS, type CtrlOutput, type QOutput,
+  createCtrlTracker, createQTracker, shortcutMods, Q_HOLD_MS, type CtrlOutput, type QOutput,
 } from './modifier-keys';
 
 export function isTextInput(target: EventTarget | null): boolean {
@@ -59,7 +60,7 @@ export function createKeyHandlers() {
    *  releases are going somewhere we will not hear them. */
   const release = (): void => {
     clearTimeout(qTimer);
-    ctrl({ type: 'down', key: 'Blur', shift: false });   // whatever is down is no longer a tap
+    ctrl({ type: 'cancelTap' });
     onCtrl(ctrl({ type: 'up', key: 'Control', shift: false }));
     onQ(q({ type: 'up', repeat: false }));
     ctrl = createCtrlTracker();
@@ -67,9 +68,8 @@ export function createKeyHandlers() {
   };
 
   const onShortcut = (e: KeyboardEvent) => {
-    // e.repeat: a held key must not answer prompts that arrive mid-hold — each
-    // repeat would capture the NEW promptId, defeating the §7 fencing.
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTextInput(e.target)) return;
+    const mods = shortcutMods(e, isTextInput(e.target), appStores.controls.getState().fullControlHeld);
+    if (mods === undefined) return;
 
     const game = appStores.game.getState();
     if (game.state === undefined) return;
@@ -110,7 +110,7 @@ export function createKeyHandlers() {
     }
 
     const eff = resolveShortcut(
-      e.key, appStores.prompt.getState(), game.over !== undefined, { shift: e.shiftKey });
+      e.key, appStores.prompt.getState(), game.over !== undefined, mods);
     if (eff !== undefined) {
       e.preventDefault();
       switch (eff.do) {
@@ -154,6 +154,10 @@ export function createKeyHandlers() {
         onQ(q({ type: 'up', repeat: false }));
       }
     },
+    /** A click or wheel: Ctrl+click and Ctrl+wheel zoom are not Ctrl taps. */
+    pointer(): void {
+      ctrl({ type: 'cancelTap' });
+    },
     blur: release,
   };
 }
@@ -165,10 +169,16 @@ export function useShortcuts(): void {
     document.addEventListener('keydown', keys.keydown);
     document.addEventListener('keyup', keys.keyup);
     window.addEventListener('blur', keys.blur);
+    // Capture, so nothing on the table can swallow these first.
+    const pointerOpts = { capture: true, passive: true };
+    document.addEventListener('pointerdown', keys.pointer, pointerOpts);
+    document.addEventListener('wheel', keys.pointer, pointerOpts);
     return () => {
       document.removeEventListener('keydown', keys.keydown);
       document.removeEventListener('keyup', keys.keyup);
       window.removeEventListener('blur', keys.blur);
+      document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
+      document.removeEventListener('wheel', keys.pointer, pointerOpts);
       keys.blur();
     };
   }, []);

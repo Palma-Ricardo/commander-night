@@ -96,6 +96,38 @@ describe('key handlers', () => {
     expect(actions.setFullControl).toHaveBeenLastCalledWith({ fullControlHeld: false });
   });
 
+  const ctrlShift = { ctrlKey: true, shiftKey: true };
+
+  it('play Space, Enter and Z, keeping them from the browser, while Full Control is held', () => {
+    appStores.controls.setState({ fullControlHeld: true });
+    const keys = createKeyHandlers();
+    const [space, enter, z] = [' ', 'Enter', 'Z'].map(key => ev(key, BODY, ctrlShift));
+    for (const e of [space!, enter!, z!]) keys.keydown(e);
+    expect(actions.answerPrompt).toHaveBeenCalledWith(7, { type: 'confirm', value: false });
+    expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);   // not the Shift+Enter skip
+    expect(actions.sendGameAction.mock.calls).toEqual([[{ kind: 'undo' }]]);
+    for (const e of [space!, enter!, z!]) expect(e.preventDefault).toHaveBeenCalled();
+  });
+
+  it('drop Ctrl+Space when Full Control is not held', () => {
+    createKeyHandlers().keydown(ev(' ', BODY, { ctrlKey: true }));
+    expect(calls()).toEqual([]);
+  });
+
+  it('ignore a text field while Full Control is held', () => {
+    appStores.controls.setState({ fullControlHeld: true });
+    createKeyHandlers().keydown(ev(' ', INPUT, ctrlShift));
+    expect(actions.answerPrompt).not.toHaveBeenCalled();
+  });
+
+  it('do not latch after Ctrl+click or Ctrl+wheel', () => {
+    const keys = createKeyHandlers();
+    keys.keydown(ev('Control', BODY, { ctrlKey: true }));
+    keys.pointer();
+    keys.keyup(ev('Control', BODY));
+    expect(actions.setFullControl).not.toHaveBeenCalled();
+  });
+
   it('Escape disarms Pass Until Response before anything else', () => {
     appStores.controls.setState({ passUntil: { stackIds: [] } });
     createKeyHandlers().keydown(ev('Escape', BODY));

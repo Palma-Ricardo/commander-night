@@ -1,7 +1,9 @@
 // Ctrl and Q are read over a whole press sequence, not one keydown.
 
 import { describe, expect, it } from 'vitest';
-import { createCtrlTracker, createQTracker, type CtrlEvent } from '../src/chrome/modifier-keys';
+import {
+  createCtrlTracker, createQTracker, shortcutMods, type CtrlEvent,
+} from '../src/chrome/modifier-keys';
 
 const down = (key: string, shift = false): CtrlEvent => ({ type: 'down', key, shift });
 const up = (key: string, shift = false): CtrlEvent => ({ type: 'up', key, shift });
@@ -30,6 +32,20 @@ describe('Ctrl tracker', () => {
   it('Shift then Ctrl holds until Ctrl is released, and never latches', () => {
     expect(run([down('Shift', true), down('Control', true), up('Control', true), up('Shift')]))
       .toEqual([undefined, 'holdStart', 'holdEnd', undefined]);
+  });
+
+  it('a click or wheel while Ctrl is down cancels the tap, and only that tap', () => {
+    expect(run([down('Control'), { type: 'cancelTap' }, up('Control'), down('Control'), up('Control')]))
+      .toEqual([undefined, undefined, undefined, undefined, 'toggleLatch']);
+  });
+
+  it('a click while holding does not end the hold', () => {
+    expect(run([down('Control'), down('Shift', true), { type: 'cancelTap' }, up('Shift')]))
+      .toEqual([undefined, 'holdStart', undefined, 'holdEnd']);
+  });
+
+  it('a click before Ctrl does not spoil the tap', () => {
+    expect(run([{ type: 'cancelTap' }, down('Control'), up('Control')]).at(-1)).toBe('toggleLatch');
   });
 
   it('Shift alone does nothing', () => {
@@ -72,5 +88,29 @@ describe('Q tracker', () => {
     const at = tracker();
     expect([at(0, 'down'), at(50, 'down', true), at(100, 'up'), at(120, 'down', true), at(130, 'up')])
       .toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('shortcut guard', () => {
+  const key = (more: Partial<Parameters<typeof shortcutMods>[0]> = {}) =>
+    ({ repeat: false, ctrlKey: false, shiftKey: false, metaKey: false, altKey: false, ...more });
+  const held = key({ ctrlKey: true, shiftKey: true });
+
+  it('passes a plain key with its Shift', () => {
+    expect(shortcutMods(key(), false, false)).toEqual({ shift: false });
+    expect(shortcutMods(key({ shiftKey: true }), false, false)).toEqual({ shift: true });
+  });
+
+  it('drops Ctrl keys unless Full Control is held, and then ignores Shift', () => {
+    expect(shortcutMods(key({ ctrlKey: true }), false, false)).toBeUndefined();
+    expect(shortcutMods(held, false, false)).toBeUndefined();
+    expect(shortcutMods(held, false, true)).toEqual({ shift: false });
+  });
+
+  it('still drops text fields, repeats, Meta and Alt while held', () => {
+    expect(shortcutMods(held, true, true)).toBeUndefined();
+    for (const more of [{ repeat: true }, { metaKey: true }, { altKey: true }]) {
+      expect(shortcutMods({ ...held, ...more }, false, true)).toBeUndefined();
+    }
   });
 });

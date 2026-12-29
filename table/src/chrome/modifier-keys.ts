@@ -1,8 +1,12 @@
 // The two keys that mean something only as a sequence: Ctrl (tap to latch Full
 // Control, Shift+Ctrl to hold it) and Q (double tap to float all, hold to quick
-// tap). Pure reducers over key events; chrome/shortcuts.ts does the listening.
+// tap). Pure reducers over key events, and the guard that says which events may
+// be game shortcuts; chrome/shortcuts.ts does the listening.
 
-export type CtrlEvent = { type: 'down' | 'up'; key: string; shift: boolean };
+/** `cancelTap`: something other than a key (a click, the wheel) used this Ctrl. */
+export type CtrlEvent =
+  | { type: 'down' | 'up'; key: string; shift: boolean }
+  | { type: 'cancelTap' };
 export type CtrlOutput = 'toggleLatch' | 'holdStart' | 'holdEnd' | undefined;
 
 export function createCtrlTracker(): (e: CtrlEvent) => CtrlOutput {
@@ -22,7 +26,9 @@ export function createCtrlTracker(): (e: CtrlEvent) => CtrlOutput {
     return 'holdEnd';
   };
 
-  return ({ type, key, shift }) => {
+  return e => {
+    if (e.type === 'cancelTap') { tap = false; return undefined; }
+    const { type, key, shift } = e;
     if (type === 'down') {
       if (key === 'Control') {
         if (ctrl) return undefined;   // auto-repeat must not revive a spoiled tap
@@ -41,6 +47,21 @@ export function createCtrlTracker(): (e: CtrlEvent) => CtrlOutput {
     if (holding) return release();
     return tap ? 'toggleLatch' : undefined;
   };
+}
+
+/** The modifiers to resolve a keydown with, or undefined when it is not a game
+ *  shortcut. Holding Full Control means Shift and Ctrl are down, and the game
+ *  keys must still work, as their unshifted selves. */
+export function shortcutMods(
+  e: { repeat: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean; altKey: boolean },
+  textInput: boolean,
+  fullControlHeld: boolean,
+): { shift: boolean } | undefined {
+  // Repeats: a held key must not answer prompts that arrive mid-hold — each
+  // repeat would capture the NEW promptId, defeating the §7 fencing.
+  if (e.repeat || e.metaKey || e.altKey || textInput) return undefined;
+  if (fullControlHeld) return { shift: false };
+  return e.ctrlKey ? undefined : { shift: e.shiftKey };
 }
 
 export type QOutput = 'floatAll' | 'quickTapStart' | 'quickTapEnd' | undefined;
