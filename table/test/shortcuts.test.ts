@@ -23,7 +23,7 @@ vi.mock('../src/app', async () => {
 import type { PingTarget } from '@night/core';
 import { appStores } from '../src/app';
 import { chatStore } from '../src/chrome/chat-store';
-import { createKeyHandlers } from '../src/chrome/shortcuts';
+import { attachShortcuts, createKeyHandlers } from '../src/chrome/shortcuts';
 import { demoKeyframe } from '../src/fixtures/keyframe';
 import { setActiveScene, type TableScene } from '../src/scene/TableScene';
 
@@ -57,7 +57,7 @@ beforeEach(() => {
   appStores.controls.setState({ fullControlLatched: false, fullControlHeld: false, passUntil: undefined });
 });
 
-afterEach(() => { vi.useRealTimers(); setActiveScene(null); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setActiveScene(null); });
 
 describe('key handlers', () => {
   it('leave every key alone while a text field has focus', () => {
@@ -261,6 +261,16 @@ describe('key handlers', () => {
     appStores.controls.setState({ fullControlHeld: true });
     createKeyHandlers().keydown(ev('T', BODY, ctrlShift));
     expect(chatStore.getState().open).toBe(true);
+  });
+
+  it('close the chat when the overlay goes, so the next game starts with its keys live', () => {
+    const target = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal('document', target);
+    vi.stubGlobal('window', target);
+    const detach = attachShortcuts();
+    chatStore.setState({ open: true });
+    detach();
+    expect(chatStore.getState().open).toBe(false);
   });
 
   it('leave Ctrl+Q alone when Full Control is not held', () => {

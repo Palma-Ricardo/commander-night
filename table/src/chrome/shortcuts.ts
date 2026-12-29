@@ -34,7 +34,7 @@ import { carouselStore, closeBrowse } from '../scene/carousel-store';
 import {
   createCtrlTracker, createQTracker, shortcutMods, Q_HOLD_MS, type CtrlOutput, type QOutput,
 } from './modifier-keys';
-import { toggleChat } from './chat-store';
+import { closeChat, toggleChat } from './chat-store';
 
 export function isTextInput(target: EventTarget | null): boolean {
   // By shape, not `instanceof`: the unit tier has no DOM.
@@ -196,24 +196,28 @@ export function createKeyHandlers() {
   };
 }
 
+/** Listen on the document. Returns the undo, for when the game overlay goes. */
+export function attachShortcuts(): () => void {
+  const keys = createKeyHandlers();
+  document.addEventListener('keydown', keys.keydown);
+  document.addEventListener('keyup', keys.keyup);
+  window.addEventListener('blur', keys.blur);
+  // Capture, so nothing on the table can swallow these first.
+  const pointerOpts = { capture: true, passive: true };
+  document.addEventListener('pointerdown', keys.pointer, pointerOpts);
+  document.addEventListener('wheel', keys.pointer, pointerOpts);
+  return () => {
+    document.removeEventListener('keydown', keys.keydown);
+    document.removeEventListener('keyup', keys.keyup);
+    window.removeEventListener('blur', keys.blur);
+    document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
+    document.removeEventListener('wheel', keys.pointer, pointerOpts);
+    keys.blur();
+    closeChat();   // or its input would take the next game's keys
+  };
+}
+
 /** Mounted by the game overlay — shortcuts exist only where a game does. */
 export function useShortcuts(): void {
-  useEffect(() => {
-    const keys = createKeyHandlers();
-    document.addEventListener('keydown', keys.keydown);
-    document.addEventListener('keyup', keys.keyup);
-    window.addEventListener('blur', keys.blur);
-    // Capture, so nothing on the table can swallow these first.
-    const pointerOpts = { capture: true, passive: true };
-    document.addEventListener('pointerdown', keys.pointer, pointerOpts);
-    document.addEventListener('wheel', keys.pointer, pointerOpts);
-    return () => {
-      document.removeEventListener('keydown', keys.keydown);
-      document.removeEventListener('keyup', keys.keyup);
-      window.removeEventListener('blur', keys.blur);
-      document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
-      document.removeEventListener('wheel', keys.pointer, pointerOpts);
-      keys.blur();
-    };
-  }, []);
+  useEffect(attachShortcuts, []);
 }
