@@ -57,6 +57,12 @@ export function TableCanvas(): React.JSX.Element {
       scene.onMoveCard = (id, u, v, final) =>
         appStores.connection.getState().status === 'ready' ? appActions.moveCard(id, u, v, final) : undefined;
 
+      // Reordering my hand stays on this client.
+      scene.onReorderHand = order => appActions.reorderHand(order);
+      const syncHandOrder = (): void => scene.setHandOrder(appStores.handOrder.getState().order);
+      syncHandOrder();
+      unsubs.push(appStores.handOrder.subscribe(syncHandOrder));
+
       // A graveyard/exile pile click (top card or bare footprint) toggles the
       // §4.4 browse fan on that pile.
       scene.onPileOpen = (playerId, zone) => toggleBrowse({ playerId, zone });

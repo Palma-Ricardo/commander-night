@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StackItem } from '@night/core';
 import {
-  handBandHeight, handFanAlphaAt, layoutHandFan, layoutScreen, stackEffectText, stackGutterWidth,
+  handBandHeight, handFanAlphaAt, handSlotAt, layoutHandFan, layoutScreen, stackEffectText, stackGutterWidth,
 } from '../src/layout/screen';
 import { cid, fourSeats, mkCard, mkPlayer, mkState, SUPPORTED_VIEWPORTS } from './helpers';
 
@@ -171,6 +171,44 @@ describe('layoutScreen (scrollable hand fan, §4.4 / #8)', () => {
     const fan = layoutHandFan(24, 0, vp, inset);
     const runMid = fan.run.left + fan.run.width / 2;
     expect(runMid).toBeCloseTo((vp.w - inset) / 2, 1);
+  });
+});
+
+describe('layoutScreen (a reordered hand)', () => {
+  const vp = { w: 1600, h: 900 };
+  const handOf = (n: number) => mkState([mkPlayer('p1', 'You', { human: true, handSize: n })], 'p1');
+
+  it('lays the cards out in the given order, in the same slots', () => {
+    const state = handOf(4);
+    const [a, b, c, d] = state.me.hand.map(x => x.id) as [string, string, string, string];
+    const plain = hand(layoutScreen(state, vp));
+    const sorted = hand(layoutScreen(state, vp, 0, false, 0, [c, a]));
+    expect(sorted.map(p => p.key)).toEqual([c, a, b, d]);
+    expect(sorted.map(p => p.placement)).toEqual(plain.map(p => p.placement));
+  });
+
+  it.each([['one that fits', 5, 0], ['a scrolled one', 24, 300]])(
+    'handSlotAt finds the nearest slot of a hand, %s', (_, n, offset) => {
+      const fan = layoutHandFan(n, offset, vp);
+      const xs = hand(layoutScreen(handOf(n), vp, 0, false, offset)).map(p => p.placement.x);
+      xs.forEach((x, i) => {
+        if (handFanAlphaAt(fan, x) < 1) return;
+        expect(handSlotAt(fan, n, x)).toBe(i);
+        expect(handSlotAt(fan, n, x + fan.step * 0.4)).toBe(i);
+        expect(handSlotAt(fan, n, x - fan.step * 0.4)).toBe(i);
+      });
+    });
+
+  it('handSlotAt stops at the ends of the hand, and of what a scrolled one shows', () => {
+    const small = layoutHandFan(5, 0, vp);
+    expect(handSlotAt(small, 5, 0)).toBe(0);
+    expect(handSlotAt(small, 5, vp.w)).toBe(4);
+    const scrolled = layoutHandFan(24, 300, vp);
+    const xs = hand(layoutScreen(handOf(24), vp, 0, false, 300)).map(p => p.placement.x);
+    for (const x of [0, vp.w]) {
+      const slot = handSlotAt(scrolled, 24, x);
+      expect(handFanAlphaAt(scrolled, xs[slot]!)).toBeGreaterThan(0.2);
+    }
   });
 });
 

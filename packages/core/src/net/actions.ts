@@ -240,6 +240,7 @@ export function createActions(
     stores.log.setState({ entries: [], unreadChat: 0 });
     stores.pings.setState({ pings: [], count: 0 });
     stores.spots.setState({ spots: {}, gameId: undefined, lastPlaced: undefined });
+    stores.handOrder.setState({ order: [] });
     stores.controls.setState(freshControls());
     stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined, skippedAsk: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
@@ -254,6 +255,11 @@ export function createActions(
     sendGameAction,
     startScenario: startScenarioFlow,
     openScenarioOnConnect,
+
+    /** Keep my hand in this order for the rest of the game. Local: nothing is sent. */
+    reorderHand(order: Id[]): void {
+      stores.handOrder.setState({ order });
+    },
 
     /** Skip menu (§7): the active toggle renders from me.skip — the server
      *  clears skips on its own, and skip:'stack' on an empty stack is a

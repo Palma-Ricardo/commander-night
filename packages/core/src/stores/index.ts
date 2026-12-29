@@ -8,6 +8,7 @@
 import { createConnectionStore } from './connection';
 import { createControlsStore } from './controls';
 import { createGameStore } from './game';
+import { createHandOrderStore } from './hand-order';
 import { createLobbyStore } from './lobby';
 import { createLogStore } from './log';
 import { createNoticesStore } from './notices';
@@ -22,6 +23,7 @@ import type { KV } from './storage';
 export type { ConnectionState, SocketStatus } from './connection';
 export type { ControlsState } from './controls';
 export type { GameStoreState, SyncCounters } from './game';
+export type { HandOrderState } from './hand-order';
 export type { LobbyStoreState } from './lobby';
 export type { LogStoreState } from './log';
 export type { Notice, NoticesState } from './notices';
@@ -41,6 +43,7 @@ export interface Stores {
   log: ReturnType<typeof createLogStore>;
   pings: ReturnType<typeof createPingsStore>;
   spots: ReturnType<typeof createSpotsStore>;
+  handOrder: ReturnType<typeof createHandOrderStore>;
   notices: ReturnType<typeof createNoticesStore>;
   settings: ReturnType<typeof createSettingsStore>;
   controls: ReturnType<typeof createControlsStore>;
@@ -57,6 +60,7 @@ export function createStores(kv: KV): Stores {
     log: createLogStore(),
     pings: createPingsStore(),
     spots: createSpotsStore(),
+    handOrder: createHandOrderStore(),
     notices: createNoticesStore(),
     settings: createSettingsStore(kv),
     controls: createControlsStore(),

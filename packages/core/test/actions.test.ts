@@ -473,3 +473,18 @@ describe('card spots (protocol §10.2)', () => {
     expect(stores.spots.getState()).toEqual({ spots: {}, gameId: undefined, lastPlaced: undefined });
   });
 });
+
+describe('hand order', () => {
+  it('is kept here and never sent', () => {
+    stores.game.setState({ state: { gameId: 'g1' } as never });
+    actions.reorderHand(['b', 'a']);
+    expect(stores.handOrder.getState()).toEqual({ order: ['b', 'a'] });
+    expect(sent).toEqual([]);
+  });
+
+  it('is forgotten on leaving the game', () => {
+    actions.reorderHand(['b', 'a']);
+    actions.leaveGame();
+    expect(stores.handOrder.getState()).toEqual({ order: [] });
+  });
+});
