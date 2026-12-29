@@ -194,14 +194,20 @@ therefore what **open** those windows:
 
 **Full Control** suspends all four automatic behaviors above and any active skip, so the player
 is asked everything (Ricardo, 2026-12-28). While it is on, all seven stops are sent to XMage for
-both turn kinds, and the player's own stops are restored when it goes off. A visible indicator shows when it is on. 
+both turn kinds, and the player's own stops are restored when it goes off. A visible indicator
+shows when it is on; clicking it turns Full Control off. One exception: XMage's own mana
+auto-payment stays on, so a cost that can be paid only one way is still paid without asking.
 
 **Undo**: Z takes back a spell cast or ability activation while the player is still paying or
 choosing, and returns the mana tapped for it, by answering the open ask with its cancel (the same
-answer as Esc). At a plain priority ask it sends a new `game.action {kind:'undo'}`, XMage's `UNDO`,
-which takes back mana tapped there; the board shows that only after the next action. At any other
-ask Z does nothing: `UNDO` during a payment leaves XMage asking for a cast that is gone (found in
-the first live run, 2026-12-29).
+answer as Esc). Like Esc, it also declines an optional ask outside a cast, such as the target of a
+"may" trigger. It never sends XMage's `UNDO` during a payment: that leaves XMage asking for a cast
+that is gone (found in the first live run, 2026-12-29).
+
+Taking back mana tapped at a plain priority ask is what `UNDO` is for, and the protocol and bridge
+carry it as `game.action {kind:'undo'}`. That half is **disabled in the client** until the bridge
+can refresh the view after an `UNDO`: XMage's view after one is stale, so the table would show lands
+tapped that are not. For now Z does nothing at a plain priority ask.
 
 **Quick Tap**: while Q is held, clicking or sweeping across your mana sources selects them; on
 release they are all tapped. **Float All Mana** taps every untapped source you control whose
@@ -293,7 +299,8 @@ its mirror **(call)**.
 
 Written into `docs/protocol/v1.md` before any code.
 
-- `game.action {kind:'undo'}` → XMage `UNDO`, sent only at plain priority.
+- `game.action {kind:'undo'}` → XMage `UNDO`, for plain priority only. The client does not send it yet
+  (§6.1, Undo).
 - `game.action {kind:'prefs', stops:{mine, theirs}, autoOrderTriggers}` → XMage `UserData` for
   the seat (per-step stops and trigger auto-order).
 - **Table relay**, new, bridge-owned state per game:

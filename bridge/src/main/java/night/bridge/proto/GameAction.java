@@ -60,7 +60,10 @@ public record GameAction(
             }
         }
 
-        /** Cancel the in-progress cast or activation, returning mana tapped for it. */
+        /**
+         * Take back mana tapped at priority (XMage {@code UNDO}). Only for a plain priority prompt:
+         * a cast or activation in progress is taken back by canceling its open prompt instead.
+         */
         record Undo() implements Action {
         }
 
