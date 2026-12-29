@@ -65,14 +65,14 @@ describe('key handlers', () => {
     expect(calls()).toEqual([]);
   });
 
-  it('send Space, Enter, Z, L and a bare Ctrl to their actions', () => {
+  it('send Space, Enter, L and a bare Ctrl to their actions, and Z at priority to none', () => {
     const keys = createKeyHandlers();
     press(keys, ' ', BODY);
     expect(actions.answerPrompt).toHaveBeenCalledWith(7, { type: 'confirm', value: false });
     press(keys, 'Enter', BODY);
     expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);
     press(keys, 'z', BODY);
-    expect(actions.sendGameAction.mock.calls).toEqual([[{ kind: 'undo' }]]);
+    expect(actions.sendGameAction).not.toHaveBeenCalled();
     press(keys, 'l', BODY);
     expect(actions.setSetting).toHaveBeenCalledWith('phaseStrip', !appStores.settings.getState().phaseStrip);
     press(keys, 'Control', BODY);
@@ -112,15 +112,16 @@ describe('key handlers', () => {
 
   const ctrlShift = { ctrlKey: true, shiftKey: true };
 
-  it('play Space, Enter and Z, keeping them from the browser, while Full Control is held', () => {
+  it('play Space, Enter and L, keeping them from the browser, while Full Control is held', () => {
     appStores.controls.setState({ fullControlHeld: true });
     const keys = createKeyHandlers();
-    const [space, enter, z] = [' ', 'Enter', 'Z'].map(key => ev(key, BODY, ctrlShift));
-    for (const e of [space!, enter!, z!]) keys.keydown(e);
+    const [space, enter, l] = [' ', 'Enter', 'L'].map(key => ev(key, BODY, ctrlShift));
+    for (const e of [space!, enter!, l!]) keys.keydown(e);
     expect(actions.answerPrompt).toHaveBeenCalledWith(7, { type: 'confirm', value: false });
     expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);   // not the Shift+Enter skip
-    expect(actions.sendGameAction.mock.calls).toEqual([[{ kind: 'undo' }]]);
-    for (const e of [space!, enter!, z!]) expect(e.preventDefault).toHaveBeenCalled();
+    expect(actions.sendGameAction).not.toHaveBeenCalled();
+    expect(actions.setSetting).toHaveBeenCalledTimes(1);
+    for (const e of [space!, enter!, l!]) expect(e.preventDefault).toHaveBeenCalled();
   });
 
   it('drop Ctrl+Space when Full Control is not held', () => {
@@ -207,15 +208,34 @@ describe('key handlers', () => {
   it('do not latch after Ctrl+click or Ctrl+wheel', () => {
     const keys = createKeyHandlers();
     keys.keydown(ev('Control', BODY, { ctrlKey: true }));
-    keys.pointer();
+    keys.pointer({ ctrlKey: true });
     keys.keyup(ev('Control', BODY));
     expect(actions.setFullControl).not.toHaveBeenCalled();
   });
 
-  it('Escape disarms Pass Until Response before anything else', () => {
+  it.each(['Escape', 'Enter'])('%s disarms Pass Until Response, with or without an ask pending', key => {
     appStores.controls.setState({ passUntil: { stackIds: [] } });
-    createKeyHandlers().keydown(ev('Escape', BODY));
-    expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);
+    const keys = createKeyHandlers();
+    keys.keydown(ev(key, BODY));
+    appStores.prompt.setState({ pending: undefined });
+    keys.keydown(ev(key, BODY));
+    expect(actions.passUntilResponse).toHaveBeenCalledTimes(2);
     expect(actions.answerPrompt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a key', (keys: ReturnType<typeof createKeyHandlers>) => keys.keyup(ev('x', BODY))],
+    ['a click', (keys: ReturnType<typeof createKeyHandlers>) => keys.pointer({ ctrlKey: false })],
+  ])('drop a held Full Control whose release was lost, at %s with Ctrl up', (_, event) => {
+    const keys = createKeyHandlers();
+    keys.keydown(ev('Control', BODY, { ctrlKey: true }));
+    keys.keydown(ev('Shift', BODY, ctrlShift));
+    keys.pointer({ ctrlKey: true });
+    expect(actions.setFullControl).toHaveBeenCalledTimes(1);
+    event(keys);
+    expect(actions.setFullControl).toHaveBeenLastCalledWith({ fullControlHeld: false });
+    keys.keydown(ev('Control', BODY, { ctrlKey: true }));   // and the next hold works
+    keys.keydown(ev('Shift', BODY, ctrlShift));
+    expect(actions.setFullControl).toHaveBeenLastCalledWith({ fullControlHeld: true });
   });
 });

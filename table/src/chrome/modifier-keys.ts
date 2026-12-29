@@ -3,10 +3,11 @@
 // tap). Pure reducers over key events, and the guard that says which events may
 // be game shortcuts; chrome/shortcuts.ts does the listening.
 
-/** `cancelTap`: something other than a key (a click, the wheel) used this Ctrl. */
+/** `ctrl` is the event's own word on whether Ctrl is down. `pointer`: a click or
+ *  the wheel, which use Ctrl for something other than a tap. */
 export type CtrlEvent =
-  | { type: 'down' | 'up'; key: string; shift: boolean }
-  | { type: 'cancelTap' };
+  | { type: 'down' | 'up'; key: string; shift: boolean; ctrl: boolean }
+  | { type: 'pointer'; ctrl: boolean };
 export type CtrlOutput = 'toggleLatch' | 'holdStart' | 'holdEnd' | undefined;
 
 export function createCtrlTracker(): (e: CtrlEvent) => CtrlOutput {
@@ -27,7 +28,13 @@ export function createCtrlTracker(): (e: CtrlEvent) => CtrlOutput {
   };
 
   return e => {
-    if (e.type === 'cancelTap') { tap = false; return undefined; }
+    if (ctrl && !e.ctrl && (e.type === 'pointer' || e.key !== 'Control')) {
+      // Ctrl went up and we never heard it (another window took the key-up).
+      ctrl = false;
+      tap = false;
+      return release();
+    }
+    if (e.type === 'pointer') { tap = false; return undefined; }
     const { type, key, shift } = e;
     if (type === 'down') {
       if (key === 'Control') {

@@ -7,7 +7,7 @@
 //    closes an open *browse* fan (a prompt-mode fan is the prompt UI and lives
 //    exactly as long as its ask).
 //  • Game shortcuts — the shared pure resolver (state/shortcuts.ts): Space pass,
-//    Enter primary or Pass Until Response, Shift+Enter/F4/F6 skips, Z undo,
+//    Enter primary or Pass Until Response, Shift+Enter/F4/F6 skips, Z takes a cast back,
 //    L phase strip, A all-attack, Esc decline a declinable prompt.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
@@ -63,8 +63,8 @@ export function createKeyHandlers() {
    *  releases are going somewhere we will not hear them. */
   const release = (): void => {
     clearTimeout(qTimer);
-    ctrl({ type: 'cancelTap' });
-    onCtrl(ctrl({ type: 'up', key: 'Control', shift: false }));
+    ctrl({ type: 'pointer', ctrl: true });   // or the release below would read as a tap
+    onCtrl(ctrl({ type: 'up', key: 'Control', shift: false, ctrl: false }));
     // Not a release over the table, so drop the Quick Tap selection untapped.
     if (q({ type: 'up', repeat: false }) === 'quickTapEnd') getActiveScene()?.endQuickTapSelect();
     ctrl = createCtrlTracker();
@@ -109,15 +109,11 @@ export function createKeyHandlers() {
       const ui = carouselStore.getState();
       const content = carouselContent(appStores.prompt.getState(), game.state, ui.browse, ui.filter);
       if (content?.mode === 'browse') { e.preventDefault(); closeBrowse(); return; }
-      if (appStores.controls.getState().passUntil !== undefined) {
-        e.preventDefault();
-        appActions.passUntilResponse();   // armed, so this disarms
-        return;
-      }
     }
 
+    const passUntilArmed = appStores.controls.getState().passUntil !== undefined;
     const eff = resolveShortcut(
-      e.key, appStores.prompt.getState(), game.over !== undefined, mods);
+      e.key, appStores.prompt.getState(), game.over !== undefined, { ...mods, passUntilArmed });
     if (eff !== undefined) {
       e.preventDefault();
       switch (eff.do) {
@@ -141,7 +137,7 @@ export function createKeyHandlers() {
   return {
     keydown(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
-      onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey }));
+      onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
       const { fullControlHeld } = appStores.controls.getState();
       if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
         if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
@@ -157,15 +153,15 @@ export function createKeyHandlers() {
     },
     keyup(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
-      onCtrl(ctrl({ type: 'up', key: e.key, shift: e.shiftKey }));
+      onCtrl(ctrl({ type: 'up', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
       if (e.key.toLowerCase() === 'q') {
         clearTimeout(qTimer);
         onQ(q({ type: 'up', repeat: false }));
       }
     },
     /** A click or wheel: Ctrl+click and Ctrl+wheel zoom are not Ctrl taps. */
-    pointer(): void {
-      ctrl({ type: 'cancelTap' });
+    pointer(e: { ctrlKey: boolean }): void {
+      onCtrl(ctrl({ type: 'pointer', ctrl: e.ctrlKey }));
     },
     blur: release,
   };

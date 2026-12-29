@@ -1,9 +1,9 @@
 // Keyboard shortcut resolution (design §7): Space pass (priority without
 // combat only), Enter primary affirmative or else Pass Until Response,
-// Shift+Enter and F4 end of turn, F6 my next turn, Z undo (at a plain priority
-// ask; a cast in progress is canceled as Esc would), L phase strip, Esc
-// cancel/decline, A all-attack when offered. Pure and React-free — each
-// client's chrome wires it to document keydown.
+// Shift+Enter and F4 end of turn, F6 my next turn, Z undo (a cast in progress is
+// canceled as Esc would), L phase strip, Esc cancel/decline, A all-attack when
+// offered. While Pass Until Response is armed, Enter and Esc stand it down. Pure
+// and React-free — each client's chrome wires it to document keydown.
 //
 // Since prompts-on-the-table §8, the prompt-answering keys resolve through
 // promptControls — the same module the corner cluster renders from — so a
@@ -29,7 +29,7 @@ export function resolveShortcut(
   key: string,
   prompt: PromptStoreState,
   gameOver: boolean,
-  mods?: { shift: boolean },
+  mods?: { shift: boolean; passUntilArmed?: boolean },
 ): ShortcutEffect | undefined {
   if (gameOver) return undefined;
   const p = prompt.pending;
@@ -40,6 +40,12 @@ export function resolveShortcut(
       : undefined;
   const decline = (): ShortcutEffect | undefined =>
     controls.secondary?.answer.type === 'cancel' ? fire(controls.secondary) : undefined;
+
+  // With or without an ask pending: armed mostly means waiting on other players.
+  // Any ask that is pending is a plain priority one, so this shadows no primary.
+  if (mods?.passUntilArmed === true && (key === 'Escape' || (key === 'Enter' && !mods.shift))) {
+    return { do: 'control', control: 'passUntilResponse' };
+  }
 
   switch (key) {
     case ' ':
@@ -52,10 +58,10 @@ export function resolveShortcut(
 
     case 'z':
     case 'Z':
-      // XMage's UNDO rolls the state back but leaves the ask of a cast in progress
-      // open, so it may only go out at a plain priority ask (protocol §9).
-      if (controls.pass === undefined) return decline();
-      return controls.pass.enabled ? { do: 'action', action: { kind: 'undo' } } : undefined;
+      // Only ever a cancel. The `undo` action is not sent, even at the plain priority
+      // ask it is meant for: the state after it is stale (protocol §9), so the table
+      // would go on showing lands tapped that are not.
+      return decline();
     case 'l':
     case 'L':
       return { do: 'control', control: 'togglePhaseStrip' };

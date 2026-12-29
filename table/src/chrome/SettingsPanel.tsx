@@ -19,7 +19,7 @@ const KEYBINDS: readonly (readonly [key: string, action: string])[] = [
   ['Space', 'Pass priority once'],
   ['Enter', 'Pass Until Response'],
   ['Shift+Enter', 'Pass Turn'],
-  ['Z', 'Undo'],
+  ['Z', 'Take back a cast in progress'],
   ['Q, Q', 'Float All Mana'],
   ['Q (hold)', 'Quick Tap'],
 ];
@@ -49,6 +49,7 @@ export function SettingsControl() {
   return (
     <span className="menu-root" ref={rootRef}>
       <button data-table="settings" aria-label="Settings" title="Settings" aria-expanded={open}
+        onMouseDown={e => e.preventDefault() /* keep focus, or Space would press it again */}
         onClick={() => setOpen(o => !o)}>
         ⚙
       </button>

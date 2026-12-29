@@ -5,8 +5,10 @@ import {
   createCtrlTracker, createQTracker, shortcutMods, type CtrlEvent,
 } from '../src/chrome/modifier-keys';
 
-const down = (key: string, shift = false): CtrlEvent => ({ type: 'down', key, shift });
-const up = (key: string, shift = false): CtrlEvent => ({ type: 'up', key, shift });
+// `ctrl` is the event's own ctrlKey: true throughout, but for a lost release.
+const down = (key: string, shift = false, ctrl = true): CtrlEvent => ({ type: 'down', key, shift, ctrl });
+const up = (key: string, shift = false, ctrl = key !== 'Control'): CtrlEvent => ({ type: 'up', key, shift, ctrl });
+const pointer = (ctrl: boolean): CtrlEvent => ({ type: 'pointer', ctrl });
 const run = (events: CtrlEvent[]) => events.map(createCtrlTracker());
 
 describe('Ctrl tracker', () => {
@@ -35,17 +37,31 @@ describe('Ctrl tracker', () => {
   });
 
   it('a click or wheel while Ctrl is down cancels the tap, and only that tap', () => {
-    expect(run([down('Control'), { type: 'cancelTap' }, up('Control'), down('Control'), up('Control')]))
+    expect(run([down('Control'), pointer(true), up('Control'), down('Control'), up('Control')]))
       .toEqual([undefined, undefined, undefined, undefined, 'toggleLatch']);
   });
 
   it('a click while holding does not end the hold', () => {
-    expect(run([down('Control'), down('Shift', true), { type: 'cancelTap' }, up('Shift')]))
+    expect(run([down('Control'), down('Shift', true), pointer(true), up('Shift')]))
       .toEqual([undefined, 'holdStart', undefined, 'holdEnd']);
   });
 
   it('a click before Ctrl does not spoil the tap', () => {
-    expect(run([{ type: 'cancelTap' }, down('Control'), up('Control')]).at(-1)).toBe('toggleLatch');
+    expect(run([pointer(false), down('Control'), up('Control')]).at(-1)).toBe('toggleLatch');
+  });
+
+  it.each([
+    ['key down', down('x', false, false)],
+    ['key up', up('x', false, false)],
+    ['pointer event', pointer(false)],
+  ])('a %s with Ctrl up ends a hold whose release was lost, and the next hold starts', (_, e) => {
+    expect(run([down('Control'), down('Shift', true), e, down('Control'), down('Shift', true)]))
+      .toEqual([undefined, 'holdStart', 'holdEnd', undefined, 'holdStart']);
+  });
+
+  it('a lost Ctrl release does not spoil or become a tap', () => {
+    expect(run([down('Control'), down('x', false, false), down('Control'), up('Control')]))
+      .toEqual([undefined, undefined, undefined, 'toggleLatch']);
   });
 
   it('Shift alone does nothing', () => {

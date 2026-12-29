@@ -100,8 +100,19 @@ describe('resolveShortcut', () => {
       { do: 'answer', promptId: 7, answer: { type: 'confirm', value: true } });
   });
 
-  it('Enter with no prompt does nothing', () => {
+  it('Enter with no prompt does nothing unless Pass Until Response is armed', () => {
     expect(resolveShortcut('Enter', withPrompt(undefined), false)).toBeUndefined();
+  });
+
+  it('Enter and Escape stand an armed Pass Until Response down, ask or no ask', () => {
+    const armed = { shift: false, passUntilArmed: true };
+    for (const key of ['Enter', 'Escape']) {
+      for (const p of [withPrompt(undefined), withPrompt(priority), withPrompt(priority, { inflight: true })]) {
+        expect(resolveShortcut(key, p, false, armed)).toEqual({ do: 'control', control: 'passUntilResponse' });
+      }
+    }
+    expect(resolveShortcut('Enter', withPrompt(undefined), false, { shift: true, passUntilArmed: true }))
+      .toEqual({ do: 'action', action: { kind: 'skip', mode: 'endOfTurn' } });
   });
 
   it('Shift+Enter skips to end of turn, even over a primary', () => {
@@ -116,10 +127,9 @@ describe('resolveShortcut', () => {
     const paying: Prompt = { ...base, kind: 'payMana', remaining: '{1}', canCancel: true };
     const targeting: Prompt = { ...base, kind: 'chooseTargets', candidates: ['a'], min: 1, max: 1, required: false };
 
-    it('sends undo at a plain priority ask', () => {
+    it('does nothing at a plain priority ask: no undo action is sent', () => {
       for (const key of ['z', 'Z']) {
-        expect(resolveShortcut(key, withPrompt(priority), false)).toEqual(
-          { do: 'action', action: { kind: 'undo' } });
+        expect(resolveShortcut(key, withPrompt(priority), false)).toBeUndefined();
       }
     });
 
