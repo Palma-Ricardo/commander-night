@@ -13,6 +13,7 @@ export { createStores } from './stores';
 export type {
   Stores,
   ConnectionState,
+  ControlsState,
   SocketStatus,
   GameStoreState,
   SyncCounters,
@@ -26,6 +27,8 @@ export type {
   SettingsState,
 } from './stores';
 export { freshGame } from './stores/game';
+export { freshControls, isFullControl } from './stores/controls';
+export { DEFAULT_SETTINGS } from './stores/settings';
 export { browserKV, memoryKV, KEYS } from './stores/storage';
 export type { KV } from './stores/storage';
 
@@ -36,6 +39,10 @@ export { createActions } from './net/actions';
 
 // State application (keyframe / patch)
 export { applyKeyframe, applyStatePatch } from './state/apply';
+
+// Seat preferences (priority stops, trigger auto-order)
+export { effectivePrefs, wirePrefsSync } from './state/prefs';
+export type { SeatPrefs } from './state/prefs';
 
 // Image resolution (shared Scryfall layer, §11)
 export { createScryfallResolver } from './images/scryfall';

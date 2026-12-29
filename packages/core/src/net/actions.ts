@@ -9,11 +9,12 @@ import {
   chatSend, defaultContext, gameAction, gameAnswer, gameResync,
   lobbyCreate, lobbyDeck, lobbyJoin, lobbyReady, lobbyStart,
 } from '../protocol/commands';
-import type { AnswerValue, GameActionValue, Id } from '../protocol/protocol';
+import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type StopStep } from '../protocol/protocol';
 import type { Stores } from '../stores';
+import { freshControls, isFullControl, type ControlsState } from '../stores/controls';
 import { freshGame } from '../stores/game';
 import { dismissNotice as dismissNoticeIn, pushNotice } from '../stores/notices';
-import { persistSettings } from '../stores/settings';
+import { persistSettings, type SettingsState } from '../stores/settings';
 import { emptyScratch } from '../stores/prompt';
 import { noScenario } from '../stores/scenario';
 import { KEYS, type KV } from '../stores/storage';
@@ -114,6 +115,22 @@ export function createActions(
     unwrap(await manager.send(gameAction(ctx, { gameId, action })));
   }
 
+  /** autoMana has no state echo (§9) — the game store holds the
+   *  ack-confirmed last value instead (server default ON). */
+  async function setAutoMana(enabled: boolean): Promise<void> {
+    await sendGameAction({ kind: 'autoMana', enabled });
+    stores.game.setState({ autoMana: enabled });
+  }
+
+  /** Change one setting and persist the lot. Auto Tap also reaches a live game. */
+  function setSetting<K extends keyof SettingsState>(key: K, value: SettingsState[K]): void {
+    stores.settings.setState({ [key]: value } as Pick<SettingsState, K>);
+    persistSettings(kv, stores.settings.getState());
+    if (key === 'autoTap') {
+      void setAutoMana(value as boolean).catch(e => console.warn('[autoMana]', e));
+    }
+  }
+
   /** chooseTargets scratch: toggle a candidate in/out, capped at `max`.
    *  Local (also reachable via the returned actions) so pointTarget composes it. */
   function toggleTarget(promptId: number, id: Id): void {
@@ -205,6 +222,7 @@ export function createActions(
   function resetGameStores(opts: { keepLobby: boolean }): void {
     stores.game.setState(freshGame());
     stores.log.setState({ entries: [], unreadChat: 0 });
+    stores.controls.setState(freshControls());
     stores.prompt.setState({ pending: undefined, ...emptyScratch(), intent: undefined, lastAnswer: undefined });
     if (!opts.keepLobby) stores.lobby.setState({ state: undefined });
     if (!opts.keepLobby) stores.scenario.setState(noScenario());
@@ -226,11 +244,34 @@ export function createActions(
       await sendGameAction({ kind: 'skip', mode });
     },
 
-    /** autoMana has no state echo (§9) — the game store holds the
-     *  ack-confirmed last value instead (server default ON). */
-    async setAutoMana(enabled: boolean): Promise<void> {
-      await sendGameAction({ kind: 'autoMana', enabled });
-      stores.game.setState({ autoMana: enabled });
+    setAutoMana,
+    setSetting,
+
+    /** Add or remove one priority stop, on own or opponents' turns. */
+    toggleStop(turn: 'mine' | 'theirs', step: StopStep): void {
+      const { stops } = stores.settings.getState();
+      const had = stops[turn].includes(step);
+      const next = STOP_STEPS.filter(s => s === step ? !had : stops[turn].includes(s));
+      setSetting('stops', { ...stops, [turn]: next });
+    },
+
+    /** Latch or hold Full Control. Turning it on drops whatever was passing or
+     *  tapping on the player's behalf, including a server-side skip. */
+    setFullControl(patch: Partial<Pick<ControlsState, 'fullControlLatched' | 'fullControlHeld'>>): void {
+      const before = stores.controls.getState();
+      const turnedOn = !isFullControl(before) && isFullControl({ ...before, ...patch });
+      stores.controls.setState({
+        ...patch,
+        ...(turnedOn ? { passUntil: undefined, tapQueue: [] } : {}),
+      });
+      if (turnedOn && stores.game.getState().state?.me.skip !== undefined) {
+        void sendGameAction({ kind: 'skip', mode: 'cancel' }).catch(e => console.warn('[skip]', e));
+      }
+    },
+
+    /** Take back the cast or activation in progress (protocol §9). */
+    async undo(): Promise<void> {
+      await sendGameAction({ kind: 'undo' });
     },
 
     /** Gated by GameState.rollbackTurnsAllowed (§6) — the UI hides this
@@ -386,9 +427,7 @@ export function createActions(
 
     /** Debug toggle (§6/§12); takes effect on the next connect's hello. */
     toggleKeyframesMode(): void {
-      const next = { keyframesMode: !stores.settings.getState().keyframesMode };
-      stores.settings.setState(next);
-      persistSettings(kv, next);
+      setSetting('keyframesMode', !stores.settings.getState().keyframesMode);
     },
   };
 }

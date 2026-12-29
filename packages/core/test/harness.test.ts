@@ -70,6 +70,13 @@ const lastAnswer = (): Answer => {
   return msg;
 };
 
+describe('setSetting', () => {
+  it('changes a setting through the store action', () => {
+    night.setSetting('autoPass', false);
+    expect(stores.settings.getState().autoPass).toBe(false);
+  });
+});
+
 describe('snapshot', () => {
   it('reports the sync health, the seat count and the pending prompt', () => {
     const before = night.snapshot();

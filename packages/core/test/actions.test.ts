@@ -7,6 +7,7 @@ import type { CommandReply } from '../src/net/pending';
 import type { SocketManager } from '../src/net/socket';
 import type { ClientMsg } from '../src/protocol/protocol';
 import { createStores, type Stores } from '../src/stores';
+import { DEFAULT_SETTINGS } from '../src/stores/settings';
 import { KEYS, memoryKV, type KV } from '../src/stores/storage';
 
 let kv: KV;
@@ -331,7 +332,7 @@ describe('persistence', () => {
     expect(stores.settings.getState().keyframesMode).toBe(false);
     actions.toggleKeyframesMode();
     expect(stores.settings.getState().keyframesMode).toBe(true);
-    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 3, keyframesMode: true });
+    expect(JSON.parse(kv.get(KEYS.settings)!)).toEqual({ v: 4, ...DEFAULT_SETTINGS, keyframesMode: true });
   });
 });
 

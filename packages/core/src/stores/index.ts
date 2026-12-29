@@ -6,6 +6,7 @@
 // run isolated client stacks; the app's singletons live in src/app.ts.
 
 import { createConnectionStore } from './connection';
+import { createControlsStore } from './controls';
 import { createGameStore } from './game';
 import { createLobbyStore } from './lobby';
 import { createLogStore } from './log';
@@ -17,6 +18,7 @@ import { createSettingsStore } from './settings';
 import type { KV } from './storage';
 
 export type { ConnectionState, SocketStatus } from './connection';
+export type { ControlsState } from './controls';
 export type { GameStoreState, SyncCounters } from './game';
 export type { LobbyStoreState } from './lobby';
 export type { LogStoreState } from './log';
@@ -35,6 +37,7 @@ export interface Stores {
   log: ReturnType<typeof createLogStore>;
   notices: ReturnType<typeof createNoticesStore>;
   settings: ReturnType<typeof createSettingsStore>;
+  controls: ReturnType<typeof createControlsStore>;
   scenario: ReturnType<typeof createScenarioStore>;
 }
 
@@ -48,6 +51,7 @@ export function createStores(kv: KV): Stores {
     log: createLogStore(),
     notices: createNoticesStore(),
     settings: createSettingsStore(kv),
+    controls: createControlsStore(),
     scenario: createScenarioStore(),
   };
 }
