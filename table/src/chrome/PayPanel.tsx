@@ -29,17 +29,17 @@ export function PayPanel() {
   if (p?.kind !== 'payMana' || state === undefined) return null;
   const stackTop = state.stack[state.stack.length - 1];
   return <Panel key={p.promptId} p={p} prompt={prompt}
-    stackTopId={stackTop?.card?.id ?? stackTop?.id}
+    stackTopIds={[stackTop?.card?.id, stackTop?.id]}
     pool={me(state)?.manaPool} />;
 }
 
-function Panel({ p, prompt, stackTopId, pool }: {
+function Panel({ p, prompt, stackTopIds, pool }: {
   p: Extract<Prompt, { kind: 'payMana' }>;
   prompt: PromptStoreState;
-  stackTopId: Id | undefined;
+  stackTopIds: (Id | undefined)[];
   pool: Record<(typeof POOL_ORDER)[number], number> | undefined;
 }) {
-  const anchor = useLiveAnchor([p.for, stackTopId]);
+  const anchor = useLiveAnchor([p.for, ...stackTopIds]);
   const busy = prompt.inflight;
   const held = pool !== undefined ? POOL_ORDER.filter(c => pool[c] > 0) : [];
 

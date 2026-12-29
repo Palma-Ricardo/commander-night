@@ -258,4 +258,13 @@ describe('installHarness', () => {
     expect(s.animating).toBe(false);
     for (const a of s.actors) expect(a.zone).toBeTruthy();
   });
+
+  it('an ability on the stack goes by its own id, as prompts name it', () => {
+    const state = structuredClone(keyframe.state);
+    const card = state.players[0]!.battlefield[0]!;
+    state.stack = [{ id: 'trigger', kind: 'ability', text: [], card }];
+    stores.game.setState({ state });
+    expect(night.cards().filter(c => c.zone === 'stack')).toMatchObject([{ id: 'trigger', name: card.name }]);
+    expect(sceneFromState(state).actors.filter(a => a.zone === 'stack')).toMatchObject([{ objectId: 'trigger' }]);
+  });
 });

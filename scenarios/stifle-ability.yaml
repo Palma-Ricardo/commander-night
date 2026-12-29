@@ -1,0 +1,14 @@
+name: stifle-ability
+description: >
+  The hero's second turn with two Prodigal Pyromancers ready to tap, and an Island for a Stifle.
+  Two, because XMage picks a spell's only possible target by itself and never asks. For choosing
+  an ability on the stack as a target.
+startAt: { turn: 2 }
+opponents: passive
+seats:
+  hero:
+    battlefield: [Island, Prodigal Pyromancer x2]
+    hand: [Stifle]
+  ai1: {}
+  ai2: {}
+  ai3: {}

@@ -24,7 +24,7 @@ import type {
 } from '@night/core';
 import { moveInOrder, orderHand } from '@night/core/state/hand-order';
 import { quickTapSources } from '@night/core/state/quicktap';
-import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer } from '@night/core/state/selectors';
+import { affordanceFor, commanderDamageRows, commanderNames, me as myPlayer, stackObjectId } from '@night/core/state/selectors';
 import { seatColor, seatColorNumber } from '@night/core/state/seat-colors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
@@ -660,14 +660,14 @@ export class TableScene implements DirectorSink {
     const flewIn = new Set<string>();   // hidden arrivals that DID create an actor
 
     // Cache what the per-frame tether redraw needs: the stackLink bindings and the
-    // actor key of the top-of-stack item (matched by its card view id, which is the
-    // one field adoption leaves untouched on the placed stack actor).
+    // actor key of the top-of-stack item (matched by its object id, which
+    // adoption leaves untouched on the placed stack actor).
     this.stackLinks = links;
     this.topStackKey = undefined;
     const topItem = to.stack[to.stack.length - 1];
     if (topItem !== undefined) {
       for (const [key, pp] of placed) {
-        if (pp.placement.zone === 'stack' && pp.objectId === topItem.card?.id) { this.topStackKey = key; break; }
+        if (pp.placement.zone === 'stack' && pp.objectId === stackObjectId(topItem)) { this.topStackKey = key; break; }
       }
     }
 
@@ -1132,9 +1132,8 @@ export class TableScene implements DirectorSink {
   }
 
   /** The live actor carrying object `id` (juice targets objects, not layout keys).
-   *  An ability's stack card shares its source permanent's objectId (§3), so a
-   *  bare id can be ambiguous: `zone` pins the lookup to the actor actually in
-   *  that zone; without one, the non-stack actor (the real card) wins. */
+   *  `zone` pins the lookup to the actor in that zone; without one, a non-stack actor
+   *  wins. */
   private actorByObject(id: Id | undefined, zone?: Zone): CardActor | undefined {
     if (id === undefined) return undefined;
     let fallback: CardActor | undefined;
@@ -2483,7 +2482,9 @@ export class TableScene implements DirectorSink {
     const state = this.director?.presented;
     if (pointer === undefined || state === undefined) return undefined;
     const over = this.pointerOverKey !== undefined ? this.actors.get(this.pointerOverKey) : undefined;
-    if (over?.objectId !== undefined && PUBLIC_ZONES.has(over.placement.zone)) return { card: over.objectId };
+    if (over?.objectId !== undefined && PUBLIC_ZONES.has(over.placement.zone)) {
+      return { card: over.card?.id ?? over.objectId };   // an ability's card is its source
+    }
     for (const a of this.actors.values()) {
       // A hand card scrolled out of the fan's window is not there to point at.
       if (a.placement.zone !== 'hand' || (a.space === 'screen' && a.view.eventMode === 'none')) continue;

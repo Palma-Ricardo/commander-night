@@ -122,7 +122,7 @@ describe('a prompt with a candidate on the hidden stack', () => {
     t.scene.setPrompt(asking(['howl']));
     t.settle();
     expect(t.shown()).toBe(true);
-    expect(t.pile()).toEqual([stackAnchor(VP).x]);
+    expect(t.pile()).toEqual([VP.w / 2]);   // in the clickable row
     t.scene.setPrompt(asking());
     t.settle();
     expect(t.pile()).toEqual([HIDDEN.x]);
@@ -141,7 +141,9 @@ describe('a prompt with a candidate on the hidden stack', () => {
     ['priority with only mana to tap for', { kind: 'priority', canPass: true, playable: { wolf: [{ kind: 'mana', text: 'Add {G}' }] } }],
     ['payMana', { kind: 'payMana', remaining: '{1}', sources: ['wolf'], canCancel: true }],
   ])('stays hidden on %s, though a usable permanent has an ability on the stack', (_name, pending) => {
-    const t = setup(table([wolf]));   // an ability's stack card has its source's id
+    const state = table([]);
+    state.stack = [{ id: 'howl', controllerId: 'p2', kind: 'ability', text: [], card: wolf }];
+    const t = setup(state);
     t.scene.setPrompt({ ...asking(), pending: { promptId: 1, message: '', ...pending } } as unknown as PromptStoreState);
     t.settle();
     expect(t.shown()).toBe(false);

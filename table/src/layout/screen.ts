@@ -10,6 +10,7 @@
 
 import type { GameState, Id, StackItem } from '@night/core';
 import { orderHand } from '@night/core/state/hand-order';
+import { stackObjectId } from '@night/core/state/selectors';
 import { chosenX, substituteX } from '../text';
 import type { ActorPlacement, PlacedActor, Point, Size } from './types';
 
@@ -334,7 +335,7 @@ function layoutStackHidden(state: GameState, viewport: Size, rightInset: number,
   for (const item of state.stack) {
     const effect = stackEffectText(item);
     out.push({
-      key: item.id, card: item.card, objectId: item.card?.id, space: 'screen',
+      key: item.id, card: item.card, objectId: stackObjectId(item), space: 'screen',
       placement: {
         ...at, rotation: 0, scale, zone: 'stack', ownerId: item.controllerId, faceUp: true,
         ...(effect ? { stackEffect: effect } : {}),
@@ -356,7 +357,7 @@ function layoutStack(state: GameState, viewport: Size, rightInset: number, out: 
     const d = Math.min(depth, STACK_DEPTH_CAP);
     const effect = stackEffectText(item);
     out.push({
-      key: item.id, card: item.card, objectId: item.card?.id, space: 'screen',
+      key: item.id, card: item.card, objectId: stackObjectId(item), space: 'screen',
       placement: {
         x: frontX - depth * step,
         y: frontY + d * 5,                 // gentle downward-left arc, like a held fan
@@ -402,7 +403,7 @@ function layoutStackSpread(state: GameState, viewport: Size, rightInset: number,
   items.forEach((item, i) => {
     const effect = stackEffectText(item);
     out.push({
-      key: item.id, card: item.card, objectId: item.card?.id, space: 'screen',
+      key: item.id, card: item.card, objectId: stackObjectId(item), space: 'screen',
       placement: {
         x: cx - totalW / 2 + i * stepX,
         y: cy,

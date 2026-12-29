@@ -52,10 +52,10 @@ export function canonicalKey(rawKey: string, links: StackLinks): string {
  *  adopted only when its target object is **not** already on the board off the
  *  stack. A cast's source has left its origin zone, so it is absent and the stack
  *  actor adopts it — unifying cast → resolve onto one actor. An **ability**'s
- *  `stackLink` points at a permanent that is still on the battlefield; adopting it
- *  would drag that permanent onto the stack (one permanent can even stack several
- *  abilities at once), so the stack item keeps its own ephemeral key and the
- *  source stays put — the scene flies an ephemeral ghost toward the stack instead. */
+ *  `stackLink` is never adopted: it points at a source that usually still lies on the
+ *  battlefield and may have several abilities on the stack at once, so each keeps its
+ *  own ephemeral key and the source stays put — the scene flies an ephemeral ghost
+ *  toward the stack instead. */
 export function layoutKeyed(
   state: GameState, spots: Readonly<Record<Id, Spot>>, viewport: Size, links: StackLinks,
   rightInset = 0, spreadStack = false, handOffset = 0, handOrder: readonly Id[] = [],
@@ -73,10 +73,11 @@ export function layoutKeyed(
   for (const p of all) {
     if (p.placement.zone !== 'stack' && p.objectId !== undefined) offStack.add(p.objectId);
   }
+  const abilities = new Set(state.stack.filter(s => s.kind === 'ability').map(s => s.id));
   const out = new Map<string, PlacedActor>();
   for (const p of all) {
     const link = links.get(p.key);
-    const key = link !== undefined && !offStack.has(link) ? link : p.key;
+    const key = link !== undefined && !abilities.has(p.key) && !offStack.has(link) ? link : p.key;
     out.set(key, { ...p, key });
   }
   return out;
