@@ -166,7 +166,7 @@ describe('reading an ability on the stack', () => {
     t.scene.setStackHidden(false);
     t.settle();
     const centre = (key: string) => {
-      const b = t.actor(key).bounds();
+      const b = t.boundsOf(t.actor(key));
       return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
     };
     const [source, target] = tether.mock.calls.slice(-2);

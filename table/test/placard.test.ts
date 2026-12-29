@@ -3,14 +3,15 @@
 
 import { seatColorNumber, type GameState, type Id, type Player, type PromptStoreState } from '@night/core';
 import 'pixi.js/events';   // the hit-test methods, which the browser build adds by itself
-import { EventBoundary, type Container, type Text } from 'pixi.js';
+import { EventBoundary, type Container, type Text, type Texture } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { screenToWorld, worldToScreen } from '../src/camera/camera';
 import { seatLayouts, type SeatLayout } from '../src/layout/world';
 import type { Point, Rect } from '../src/layout/types';
 import type { Effects } from '../src/render/Effects';
+import type { Quad } from '../src/render/world/geometry';
 import { fourSeats, mkCommander, mkCreature, mkPerm } from './helpers';
-import { mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas(0.6);   // about what the placard's fonts measure in the browser
 
@@ -22,8 +23,8 @@ interface Shape { rect: Rect; fill?: { color: number }; stroke?: { width: number
 
 interface Labels { view: Container; entries: Map<string, { node: Text; anchor: Point }> }
 
-function table(state: GameState, prompt?: PromptStoreState) {
-  const t = mountScene();
+function table(state: GameState, prompt?: PromptStoreState, face?: Texture) {
+  const t = mountScene(face);
   t.scene.present(state, []);
   if (prompt !== undefined) t.scene.setPrompt(prompt);
   t.settle();
@@ -32,7 +33,8 @@ function table(state: GameState, prompt?: PromptStoreState) {
     world: {
       view: Container; effects: Effects; shapeSpecs: Shape[]; placardSpecs: Shape[];
       furnitureLabels: Labels; placardLabels: Labels;
-      worldActors: Container; placardLayer: Container; placardShapes: Container;
+      cards: Map<string, { view: Container }>; worldActors: Container;
+      cardQuad(key: string): Quad | undefined; placardLayer: Container; placardShapes: Container;
     };
     handleActorTap(a: unknown, e: unknown): void;
     handleActorDown(a: unknown, e: unknown, carousel: boolean): void;
@@ -286,7 +288,7 @@ describe('the placard layer', () => {
   it('is above the cards on the felt and below the effects', () => {
     const { inner } = table(crowded().state);
     const order = (c: Container): number => inner.world.view.getChildIndex(c);
-    expect(inner.actors.get('diagonal')!.view.parent).toBe(inner.world.worldActors);
+    expect(inner.world.cards.get('diagonal')!.view.parent).toBe(inner.world.worldActors);
     expect(inner.world.placardShapes.parent).toBe(inner.world.placardLayer);
     expect(inner.world.placardLabels.view.parent).toBe(inner.world.placardLayer);
     expect(order(inner.world.placardLayer)).toBeGreaterThan(order(inner.world.worldActors));
@@ -301,13 +303,14 @@ describe('the placard layer', () => {
     const onObjectClick = vi.fn();
     Object.assign(t.scene, { onObjectClick });
     const card = t.inner.actors.get('diagonal')!;
-    const b = card.bounds();
+    const b = t.boundsOf(card);
     const at = middle({ x: b.left, y: b.top, w: b.width, h: b.height });
     const world = screenToWorld(t.inner.director.cameraPreset(), at);
     const under = seatLayouts(state).find(({ placard: r }) =>
       world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
     expect(under).toBeDefined();
-    expect(new EventBoundary(t.inner.world.view).hitTest(at.x, at.y) === card.view).toBe(true);
+    expect(new EventBoundary(t.inner.world.view).hitTest(at.x, at.y) === t.inner.world.view
+      && t.scene.scene().pickAt!(at) === card.key).toBe(true);
 
     const tap = (): void => { t.inner.handleActorTap(card, { global: at, pointerType: 'mouse' }); };
     t.scene.setPrompt(targeting('diagonal'));
@@ -359,8 +362,11 @@ describe('a player as a target', () => {
     const p = t.toScreen(middle(t.seat('p3').placard));
     const wall = state.players[2]!.battlefield[0]!.id;
     // the harness's card faces have no size, so give this one its reach
-    vi.spyOn(t.inner.actors.get(wall)!, 'bounds')
-      .mockReturnValue({ left: p.x - 20, top: p.y - 20, width: 40, height: 40 });
+    const reach: Quad = [
+      { x: p.x - 20, y: p.y - 20 }, { x: p.x + 20, y: p.y - 20 },
+      { x: p.x + 20, y: p.y + 20 }, { x: p.x - 20, y: p.y + 20 },
+    ];
+    vi.spyOn(t.inner.world, 'cardQuad').mockImplementation(key => (key === wall ? reach : undefined));
     expect(t.inner.dropTargetAt(p, 'x')).toBe(wall);
     t.scene.setPrompt(targeting('p3'));
     expect(t.inner.dropTargetAt(p, 'x')).toBe('p3');
@@ -373,12 +379,10 @@ describe('one gesture on a placard over a card', () => {
   function over(prompt: PromptStoreState) {
     const { state } = crowded();
     state.players[0]!.battlefield.push(mkPerm('p1', { ...mkCreature('Second'), id: second }));
-    const t = table(state, prompt);
+    const t = table(state, prompt, cardFace());
     const calls = { onObjectClick: vi.fn(), onPointTarget: vi.fn(), onInspect: vi.fn() };
     Object.assign(t.scene, calls);
     const at = t.toScreen(middle(t.seat('p3').placard));
-    vi.spyOn(t.inner.actors.get('diagonal')!, 'bounds')
-      .mockReturnValue({ left: at.x - 20, top: at.y - 20, width: 40, height: 40 });
     const event = (p: Point, button = 0) => ({ global: p, clientX: p.x, clientY: p.y, button, pointerType: 'mouse' });
     const press = (id: Id, p: Point): void => {
       t.inner.handleActorDown(t.inner.actors.get(id)!, event(p), false);
@@ -408,7 +412,7 @@ describe('one gesture on a placard over a card', () => {
   it('only inspects on a right-click', () => {
     const t = over(targeting('p3'));
     const card = t.inner.actors.get('diagonal')!;
-    card.view.emit('rightclick', t.event(t.at, 2) as never);
+    for (const type of ['pointerdown', 'rightclick']) t.emit(card, type, t.event(t.at, 2));
     t.inner.handleActorTap(card, t.event(t.at, 2));
     t.inner.handleFeltTap(t.event(t.at, 2));
     expect(t.onInspect.mock.calls.map(c => c[0])).toEqual(['diagonal']);

@@ -34,7 +34,7 @@ function table() {
   const toScreen = (p: Point) => worldToScreen(inner.director.cameraPreset(), p);
   /** Rest the pointer on an actor, as Pixi would report it. */
   const hover = (a: CardActor): void => {
-    const b = a.bounds();
+    const b = m.boundsOf(a);
     inner.pointer = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
     inner.handleActorOver(a, { pointerType: 'mouse', buttons: 0 });
   };

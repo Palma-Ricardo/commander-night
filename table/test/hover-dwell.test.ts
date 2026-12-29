@@ -1,7 +1,6 @@
 // Resting the pointer on a card opens its preview after HOVER_DWELL_MS, and Alt opens
 // it at once. Time is the scene's own dt.
 
-import type { FederatedPointerEvent } from 'pixi.js';
 import type { Card, GameState, Id, Permanent, PromptStoreState } from '@night/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Point } from '../src/layout/types';
@@ -51,13 +50,11 @@ function setup() {
   };
   const actor = (id: Id): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
   const center = (a: CardActor): Point => {
-    const b = a.hitBounds();
+    const b = a.space === 'world' ? t.boundsOf(a) : a.hitBounds();
     return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
   };
   const fire = (type: string, a: CardActor, buttons = 0): void => {
-    a.view.emit(type as 'pointerover', {
-      button: 0, buttons, pointerType: 'mouse', global: scene.pointer,
-    } as unknown as FederatedPointerEvent);
+    t.emit(a, type, { button: 0, buttons, pointerType: 'mouse', global: scene.pointer });
   };
   let on: CardActor | undefined;
   /** Move the pointer, as Pixi reports it: out of the old card, over the new. */

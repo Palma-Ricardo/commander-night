@@ -2,7 +2,6 @@
 // tap wears until the state confirms it.
 
 import { describe, expect, it, vi } from 'vitest';
-import type { FederatedPointerEvent } from 'pixi.js';
 import type { GameEvent, GameState, Permanent, PromptStoreState } from '@night/core';
 import { TAP_ANGLE } from '../src/layout/world';
 import type { CardActor } from '../src/render/CardActor';
@@ -42,20 +41,19 @@ function setup(prompt = priority) {
   t.settle();
   const actor = (id: string): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
   const fire = (type: string, id: string, buttons = 1): void => {
-    const b = actor(id).bounds();
-    actor(id).view.emit(type as 'pointerdown', {
-      button: 0, buttons, pointerType: 'mouse', global: { x: b.left + 5, y: b.top + 5 },
-    } as unknown as FederatedPointerEvent);
+    const b = t.boundsOf(actor(id));
+    const global = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    t.emit(actor(id), type, { button: 0, buttons, pointerType: 'mouse', global });
   };
   const click = (id: string): void => { fire('pointerdown', id); fire('pointertap', id, 0); };
   /** How far the card is drawn turned, from its projected top edge. */
   const turn = (id: string): number => {
-    const [tl, tr] = (actor(id) as unknown as { corners: { x: number; y: number }[] }).corners;
-    return Math.atan2(tr!.y - tl!.y, tr!.x - tl!.x);
+    const [tl, tr] = t.inner.world.cardQuad(actor(id).key)!;
+    return Math.atan2(tr.y - tl.y, tr.x - tl.x);
   };
   /** A tap on the felt, at the bear's spot in my quadrant. */
   const felt = (): void => {
-    const b = actor('bear').bounds();
+    const b = t.boundsOf(actor('bear'));
     (t.scene as unknown as { handleFeltTap(e: unknown): void })
       .handleFeltTap({ global: { x: b.left + b.width / 2, y: b.top + b.height / 2 } });
   };

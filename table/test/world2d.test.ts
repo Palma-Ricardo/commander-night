@@ -5,8 +5,7 @@ import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { WORLD } from '../src/layout/world';
-import type { ActorPlacement, Point, Size } from '../src/layout/types';
-import { CardActor } from '../src/render/CardActor';
+import type { Point, Size } from '../src/layout/types';
 import type { CardPose } from '../src/render/card-pose';
 import { World2D } from '../src/render/world/World2D';
 
@@ -58,27 +57,6 @@ describe('cards', () => {
     expect(gone.destroyed).toBe(false);   // the cache owns it
     expect(cards).toHaveLength(1);
     expect([...world.texturesInUse()]).toEqual([kept.source]);
-  });
-
-  it('can be drawn by the view an actor brings along, and leave with it', () => {
-    const { world, cards } = mount();
-    const actor = new CardActor('a', 'a', Texture.WHITE);
-    const at: ActorPlacement = { x: 600, y: 700, rotation: 0, scale: 1, zone: 'battlefield', faceUp: true };
-    actor.snapTo(at);
-    world.adoptCard('a', actor.view2d);
-    world.putCard('a', actor.takePose());
-    expect(cards).toEqual([actor.view]);
-    const { left, top, width, height } = actor.bounds();
-    const center = world.toScreen(at);
-    expect(center.x).toBeGreaterThan(left);
-    expect(center.x).toBeLessThan(left + width);
-    expect(center.y).toBeGreaterThan(top);
-    expect(center.y).toBeLessThan(top + height);
-
-    world.releaseCard('a');
-    expect(cards).toHaveLength(0);
-    expect(actor.view.destroyed).toBe(false);
-    expect([...world.texturesInUse()]).toEqual([]);
   });
 });
 
