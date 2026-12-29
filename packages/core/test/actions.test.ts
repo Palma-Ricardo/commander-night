@@ -186,6 +186,30 @@ describe('chat (§8, protocol §10)', () => {
   });
 });
 
+describe('ping (protocol §10.1)', () => {
+  beforeEach(() => {
+    stores.game.setState({ state: { gameId: 'g1' } as never });
+  });
+
+  it('sends table.ping for the current game; renders nothing locally (echo-only)', async () => {
+    await actions.ping({ seat: 'p2', u: 0.25, v: 0.5 });
+    expect(sent).toMatchObject([{ t: 'table.ping', gameId: 'g1', target: { seat: 'p2', u: 0.25, v: 0.5 } }]);
+    expect(stores.pings.getState().pings).toEqual([]);
+  });
+
+  it('no-ops outside a game', async () => {
+    stores.game.setState({ state: undefined });
+    await actions.ping({ card: 'sig-1' });
+    expect(sent).toEqual([]);
+  });
+
+  it('leaving the game clears the pings', () => {
+    stores.pings.setState({ pings: [{ n: 1, playerId: 'p2', target: { card: 'sig-1' } }], count: 1 });
+    actions.leaveGame();
+    expect(stores.pings.getState()).toEqual({ pings: [], count: 0 });
+  });
+});
+
 describe('rematch flow (§10 — pure client convention)', () => {
   beforeEach(() => {
     actions.setDisplayName('Ricardo');

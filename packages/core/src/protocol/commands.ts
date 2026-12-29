@@ -6,7 +6,7 @@
 // session across reconnects — hence randomUUID, never a counter.
 
 import type {
-  Answer, AnswerValue, ChatSend, GameAction, GameActionValue, Hello, Id,
+  Answer, AnswerValue, ChatSend, GameAction, GameActionValue, Hello, Id, PingTarget, TablePing,
   LobbyCreate, LobbyDeck, LobbyJoin, LobbyReady, LobbyStart, Resync,
 } from './protocol';
 
@@ -83,4 +83,8 @@ export function gameAction(ctx: CommandContext, opts: { gameId: Id; action: Game
 
 export function chatSend(ctx: CommandContext, opts: { gameId: Id; text: string }): ChatSend {
   return { t: 'chat.send', id: ctx.mintId(), gameId: opts.gameId, text: opts.text };
+}
+
+export function tablePing(ctx: CommandContext, opts: { gameId: Id; target: PingTarget }): TablePing {
+  return { t: 'table.ping', id: ctx.mintId(), gameId: opts.gameId, target: opts.target };
 }

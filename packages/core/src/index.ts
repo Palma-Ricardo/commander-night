@@ -21,12 +21,15 @@ export type {
   LogStoreState,
   Notice,
   NoticesState,
+  Ping,
+  PingsState,
   PromptStoreState,
   ResumeAnchor,
   SessionState,
   SettingsState,
 } from './stores';
 export { freshGame } from './stores/game';
+export { createPingsStore } from './stores/pings';
 export { freshControls, isFullControl } from './stores/controls';
 export { DEFAULT_SETTINGS } from './stores/settings';
 export { browserKV, memoryKV, KEYS } from './stores/storage';
@@ -39,6 +42,9 @@ export { createActions } from './net/actions';
 
 // State application (keyframe / patch)
 export { applyKeyframe, applyStatePatch } from './state/apply';
+
+// Seat colors (§6.3)
+export { SEAT_COLORS, seatColor } from './state/seat-colors';
 
 // Seat preferences (priority stops, trigger auto-order)
 export { effectivePrefs, wirePrefsSync } from './state/prefs';
