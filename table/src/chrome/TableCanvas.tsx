@@ -52,6 +52,11 @@ export function TableCanvas(): React.JSX.Element {
       // the next prompt consumes or drops (core state/intent.ts).
       scene.onPointTarget = (id) => appActions.pointTarget(id);
 
+      // A dragged card's position (protocol §10.2). Only while connected: a command
+      // parked during a drop would be replayed on reconnect.
+      scene.onMoveCard = (id, u, v, final) =>
+        appStores.connection.getState().status === 'ready' ? appActions.moveCard(id, u, v, final) : undefined;
+
       // A graveyard/exile pile click (top card or bare footprint) toggles the
       // §4.4 browse fan on that pile.
       scene.onPileOpen = (playerId, zone) => toggleBrowse({ playerId, zone });

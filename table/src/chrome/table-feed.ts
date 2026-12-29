@@ -12,7 +12,8 @@ import { SPOT_MOVE_MS } from '../tuning';
 /** The scene, as far as the feed drives it. */
 export interface TableView {
   present(state: GameState, events: readonly GameEvent[]): void;
-  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number): void;
+  /** `ownLive`: the change is this player's own drag in progress coming back. */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, ownLive: boolean): void;
 }
 
 /** `painted` runs after each state handed over, `first` for the first of all.
@@ -51,9 +52,7 @@ export function followTable(
     const placed = now.lastPlaced === lastPlaced ? undefined : now.lastPlaced;   // else a whole new layout
     lastPlaced = now.lastPlaced;
     if (!laidOut()) return;
-    // The pointer already holds that card; its final move is the one to show.
-    if (placed !== undefined && isOwnLiveDrag(placed)) return;
-    view.setSpots(now.spots, placed === undefined ? 0 : SPOT_MOVE_MS);
+    view.setSpots(now.spots, placed === undefined ? 0 : SPOT_MOVE_MS, placed !== undefined && isOwnLiveDrag(placed));
     paint();
   };
 

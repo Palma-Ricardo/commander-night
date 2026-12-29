@@ -20,6 +20,14 @@ export const PAGE_TURN_MS = 160;
  *  player's drag arrives as a stream of these. */
 export const SPOT_MOVE_MS = 120;
 
+/** The least time between two relayed positions of a card being dragged (ms). The
+ *  protocol's limit (§10.2). */
+export const LIVE_MOVE_GAP_MS = 50;
+
+/** How long a dropped card waits where it was dropped for the bridge to confirm the
+ *  move (ms), before it goes back to where the table has it. */
+export const DROP_CONFIRM_MS = 2000;
+
 /** A ping's ripple: how long it runs (ms), and the radius it starts and ends at
  *  and the ring's width (table units; a permanent is about 124 wide). */
 export const PING_MS = 900;

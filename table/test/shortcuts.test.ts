@@ -185,6 +185,18 @@ describe('key handlers', () => {
       expect(actions.quickTap.mock.calls).toEqual([[['land1', 'land2']]]);
     });
 
+  it('undo a card move on Escape before anything else, once', () => {
+    const cancelCardMove = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const releaseCamera = vi.fn();
+    setActiveScene({ cancelCardMove, releaseCamera } as unknown as TableScene);
+    appStores.prompt.setState({ pending: undefined });
+    const keys = createKeyHandlers();
+    keys.keydown(ev('Escape', BODY));
+    expect(releaseCamera).not.toHaveBeenCalled();
+    keys.keydown(ev('Escape', BODY));
+    expect(releaseCamera).toHaveBeenCalledTimes(1);
+  });
+
   it('ping what is under the pointer on Tab, once per press, keeping it from the browser', () => {
     stubScene();
     const keys = createKeyHandlers();

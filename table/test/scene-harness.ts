@@ -40,7 +40,10 @@ interface Internals {
 export function mountScene() {
   const scene = new TableScene();
   const inner = scene as unknown as Internals;
-  inner.app = { screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } } };
+  inner.app = {
+    screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+  };
   inner.textures = { face: () => Texture.WHITE, faceDown: () => Texture.WHITE };
   inner.feltTex = Texture.WHITE;   // already baked
   inner.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 2, verticesY: 2 });

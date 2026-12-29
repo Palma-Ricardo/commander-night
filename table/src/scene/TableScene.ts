@@ -34,6 +34,7 @@ import {
   layoutWorld, NAMEPLATE, OPP_HAND_MAX, OPP_HAND_SCALE, PILE_FOOTPRINT, PILE_LABEL, RAIL,
   opponentHandHalfWidth, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
+import { worldToSpot } from '../layout/board-rect';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
@@ -45,7 +46,8 @@ import { Director, type DirectorSink } from './Director';
 import { FurnitureLabels, labelWidth } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
-import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, PAGE_TURN_MS } from '../tuning';
+import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
+import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, PAGE_TURN_MS } from '../tuning';
 import { handFanAlphaAt, layoutHandFan, stackAnchor, type HandFan } from '../layout/screen';
 import {
   carouselContent, layoutCarouselStrip, stripAlphaAt,
@@ -190,6 +192,14 @@ interface FurnitureShape {
   stroke?: { width: number; color: number; alpha: number };
 }
 
+/** A battlefield card in hand (the 'move' drag). */
+interface CardLift {
+  home: Spot;          // where it lay before the drag
+  grab: Point;         // from the pointer to its center, table units
+  relayed: boolean;    // the other seats have seen it move
+  relay: ReturnType<typeof createMoveThrottle>;
+}
+
 /** The inputs `paint` reads that are cheap to compare, as of its last run. */
 interface PaintedInputs {
   preset: CameraPreset;
@@ -308,16 +318,19 @@ export class TableScene implements DirectorSink {
   private altHeld = false;
   private pointer: Point | undefined;
   private detachPointer?: () => void;
-  /** The armed drag, two modes (prompts-on-the-table §9 / §4.2):
+  /** The armed drag, three modes (prompts-on-the-table §9 / §4.2, protocol §10.2):
    *   • 'cast' — a press on a castable hand card; past DRAG_SLOP_PX the card
    *     lifts and follows the pointer, and the release side of CAST_THRESHOLD
    *     decides cast vs slide home.
    *   • 'point' — pointer-to-target: the subject stays put, a chalk line (in
    *     `color`) follows the pointer, and the release resolves a drop target
-   *     for pointTarget / the §4.3 intent buffer. */
+   *     for pointTarget / the §4.3 intent buffer.
+   *   • 'move' — one of my battlefield cards goes to a new spot, relayed as it
+   *     goes. `lift` is set once it moves. */
   private drag?: {
-    mode: 'cast' | 'point'; color: number;
+    mode: 'cast' | 'point' | 'move'; color: number;
     key: string; objectId: Id; startX: number; startY: number; moved: boolean;
+    lift?: CardLift;
   };
   /** Pixi still fires `pointertap` after a moved drag (the card follows the
    *  pointer, so down and up land on the same object) — the release handler
@@ -341,6 +354,9 @@ export class TableScene implements DirectorSink {
   private spreadStack = false;
   /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
   private spots: Readonly<Record<Id, Spot>> = {};
+  /** Where cards I moved lie, ahead of `spots`: the one being dragged, and any
+   *  dropped one until the bridge confirms it. */
+  private readonly held = new Map<Id, Spot>();
   /** px the open log sidebar steals from the right (§8): the world is framed clear
    *  of it by the camera's own inset, and the hand fan re-centres in the felt that
    *  is left. Kept here so every layout (transition + recentre) uses one value. */
@@ -353,6 +369,9 @@ export class TableScene implements DirectorSink {
    *  this to actions.pointTarget: an immediate target click when the matching
    *  chooseTargets is already pending, else the buffered intent. */
   onPointTarget?: (objectId: Id) => void;
+  /** Relay where I moved a card (protocol §10.2); `final` is the drop. Undefined
+   *  when it could not be sent, and rejects when the bridge refuses it. */
+  onMoveCard?: (objectId: Id, u: number, v: number, final: boolean) => Promise<void> | undefined;
   onObjectHover?: (objectId: Id | undefined, anchor?: ScreenAnchor) => void;
   /** Open the inspect sheet on a card (mobile plan §3): a touch tap on a card
    *  whose tap would otherwise do nothing (or deliberately does nothing — a
@@ -529,11 +548,25 @@ export class TableScene implements DirectorSink {
 
   /** Where the battlefield cards lie now. Each card this gives a new resting place
    *  goes there over `durationMs` (0 = at once), redirected if it was in flight;
-   *  every other card is left alone. */
-  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number): void {
+   *  every other card is left alone, and so is one I am dragging. `ownLive` marks my
+   *  own drag coming back, which does not confirm a drop. */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, ownLive = false): void {
+    const dragged = this.drag?.lift !== undefined ? this.drag.objectId : undefined;
+    for (const id of this.held.keys()) {
+      if (!ownLive && id !== dragged && spots[id] !== this.spots[id]) this.held.delete(id);
+    }
     this.spots = spots;
+    this.relayBoard(durationMs);
+  }
+
+  /** The spots to lay the table out by. */
+  private tableSpots(): Readonly<Record<Id, Spot>> {
+    return this.held.size === 0 ? this.spots : { ...this.spots, ...Object.fromEntries(this.held) };
+  }
+
+  private relayBoard(durationMs: number): void {
     if (this.shownState === undefined) return;
-    for (const { key, placement: p } of layoutWorld(this.shownState, spots)) {
+    for (const { key, placement: p } of layoutWorld(this.shownState, this.tableSpots())) {
       const actor = this.actors.get(key);
       if (actor === undefined || p.zone !== 'battlefield') continue;
       if (actor.placement.x === p.x && actor.placement.y === p.y) continue;
@@ -553,7 +586,7 @@ export class TableScene implements DirectorSink {
     this.shownState = to;
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
-    const placed = layoutKeyed(to, this.spots, size, links, this.rightInset, this.spreadStack,
+    const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
       this.handFan.offset);
     const preset = this.director.cameraPreset();          // §6.2: camera at start
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
@@ -640,6 +673,7 @@ export class TableScene implements DirectorSink {
       const hv = this.actors.get(this.hoveredKey);
       if (hv !== undefined && hv.space === 'screen') this.screenActors.addChild(hv.view);
     }
+    if (this.drag?.lift !== undefined) this.raiseOnFelt(this.drag.key);   // likewise the card being moved
 
     this.rebuildFelt();
     this.drawFurniture(to);
@@ -1705,7 +1739,10 @@ export class TableScene implements DirectorSink {
   /** A press arms a drag when the subject supports one. Arming is not dragging:
    *  the press stays an ordinary click until the pointer travels DRAG_SLOP_PX.
    *
-   *  Three subjects, in precedence order:
+   *  Four subjects, in precedence order:
+   *   • one of my permanents while nothing is asked of me but plain priority
+   *     (canMove) — a drag moves it. Mouse only: a finger's tap wanders past the
+   *     slop, and must stay a tap.
    *   • a combat candidate (§5.1) — the toggle-in `{object}` sends on the press
    *     itself (the wire is one toggle per round trip); the same hold becomes
    *     the attack/block pointer, and the release records the §4.3 intent for
@@ -1716,6 +1753,11 @@ export class TableScene implements DirectorSink {
    *     never a click target either), and target/source affordances on hand
    *     cards keep their click-select meaning. */
   private maybeBeginDrag(actor: CardActor): void {
+    if (actor.placement.zone === 'battlefield' && !actor.travelling
+      && this.press?.touch === false && this.canMove(actor.objectId!)) {
+      this.armDrag('move', 0, actor);
+      return;
+    }
     const prompt = this.currentPrompt;
     if (this.pointer === undefined || prompt === undefined || prompt.inflight) return;
     if (actor.objectId === undefined) return;
@@ -1750,7 +1792,7 @@ export class TableScene implements DirectorSink {
     this.armDrag('cast', 0, actor);   // cast mode draws no line — color unused
   }
 
-  private armDrag(mode: 'cast' | 'point', color: number, actor: CardActor): void {
+  private armDrag(mode: 'cast' | 'point' | 'move', color: number, actor: CardActor): void {
     this.drag = {
       mode, color, key: actor.key, objectId: actor.objectId!,
       startX: this.pointer!.x, startY: this.pointer!.y, moved: false,
@@ -1765,11 +1807,13 @@ export class TableScene implements DirectorSink {
     const d = this.drag;
     if (d === undefined) return;
     const actor = this.actors.get(d.key);
+    if (d.mode === 'move' && (actor === undefined || !this.canMove(d.objectId))) { this.cancelDrag(); return; }
     if (actor === undefined) { this.drag = undefined; this.dragLine.clear(); return; }   // re-keyed away mid-drag
     const p = this.pointer;
     if (p === undefined) return;                                  // off-canvas: hold the last pin
     if (!d.moved) {
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
+      if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
       this.hidePreview();
       if (d.mode === 'cast') {
@@ -1779,6 +1823,10 @@ export class TableScene implements DirectorSink {
         } else {
           this.worldActors.addChild(actor.view);     // a lifted commander reads above the felt
         }
+      } else if (d.mode === 'move') {
+        d.lift = this.liftCard(d.objectId, actor, { x: d.startX, y: d.startY });
+        this.raiseOnFelt(d.key);
+        this.dragSwallowsTap = true;   // Pixi's tap comes before our own pointerup
       }
     }
     // Only the cast lift pins the card to the pointer; a point drag leaves the
@@ -1789,7 +1837,96 @@ export class TableScene implements DirectorSink {
     if (d.mode === 'cast') {
       const at = actor.space === 'screen' ? p : screenToWorld(this.director.cameraPreset(), p);
       actor.seedCurrent({ x: at.x, y: at.y, rotation: 0, scale: actor.placement.scale });
+    } else if (d.lift !== undefined) {
+      const spot = this.spotAt(p, d.lift);
+      const was = this.held.get(d.objectId);
+      if (was?.u !== spot.u || was.v !== spot.v) {
+        this.held.set(d.objectId, spot);
+        this.relayBoard(0);
+      }
+      d.lift.relay.update(spot.u, spot.v);
     }
+  }
+
+  // ── moving my battlefield cards (protocol §10.2) ─────────────────────────────
+  // A held card is laid out at its `held` spot like any other, so its attachments
+  // come along and what is on screen is what is sent.
+
+  /** Whether a drag may move the card now. The table on screen can trail the real
+   *  one, so both have to allow it. */
+  private canMove(id: Id): boolean {
+    const { currentPrompt: prompt, latestState, shownState } = this;
+    return prompt !== undefined && latestState !== undefined && shownState !== undefined
+      && canMoveCards(prompt, latestState)
+      && [latestState, shownState].every(s => isMovable(s, s.me.playerId, id) && !isFighting(s, id));
+  }
+
+  private liftCard(id: Id, actor: CardActor, press: Point): CardLift {
+    const state = this.shownState!;
+    const me = state.me.playerId;
+    const from = screenToWorld(this.director.cameraPreset(), press);
+    const lift: CardLift = {
+      home: this.tableSpots()[id] ?? { seat: me, ...worldToSpot(seatLayouts(state), me, actor.pos) },
+      grab: { x: actor.pos.x - from.x, y: actor.pos.y - from.y },
+      relayed: false,
+      relay: createMoveThrottle((u, v) => {
+        const sent = this.onMoveCard?.(id, u, v, false);
+        if (sent === undefined) return;
+        lift.relayed = true;
+        sent.catch(() => {});   // the drop settles where the card goes
+      }, () => performance.now()),
+    };
+    return lift;
+  }
+
+  /** My spot for a lifted card with the pointer at `p`, kept on my board. */
+  private spotAt(p: Point, { grab }: CardLift): Spot {
+    const state = this.shownState!;
+    const me = state.me.playerId;
+    const at = screenToWorld(this.director.cameraPreset(), p);
+    return { seat: me, ...worldToSpot(seatLayouts(state), me, { x: at.x + grab.x, y: at.y + grab.y }) };
+  }
+
+  /** Put a card down and tell the table. It waits there for the bridge's word, or
+   *  goes back to where the table has it. False if it could not be sent. */
+  private putDown(id: Id, spot: Spot, durationMs: number): boolean {
+    this.held.set(id, spot);
+    this.relayBoard(durationMs);
+    const sent = this.onMoveCard?.(id, spot.u, spot.v, true);
+    if (sent === undefined) return false;
+    const giveUp = (): void => { if (this.held.get(id) === spot) this.letGo(id); };
+    sent.catch(giveUp);
+    this.after(DROP_CONFIRM_MS, giveUp);
+    return true;
+  }
+
+  /** Back to where the table has the card. */
+  private letGo(id: Id): void {
+    if (this.held.delete(id)) this.relayBoard(DRAG_HOME_MS);
+  }
+
+  /** A cancelled move goes back to where it started, for every seat: the others
+   *  have followed the card, so they are told. Offline, the layout that comes with
+   *  the reconnect settles it. */
+  private undoMove(id: Id, lift: CardLift): void {
+    const state = this.latestState;
+    if (lift.relayed && state !== undefined && isMovable(state, state.me.playerId, id)) {
+      this.putDown(id, lift.home, DRAG_HOME_MS);
+    } else {
+      this.letGo(id);
+    }
+  }
+
+  /** Esc: undo the card move in progress. False when there is none. */
+  cancelCardMove(): boolean {
+    if (this.drag?.lift === undefined) return false;
+    this.cancelDrag();
+    return true;
+  }
+
+  private raiseOnFelt(key: string): void {
+    const actor = this.actors.get(key);
+    if (actor !== undefined) this.worldActors.addChild(actor.view);
   }
 
   /** The §4.2 chalk line, redrawn each frame of a moved point drag: subject's
@@ -1811,10 +1948,13 @@ export class TableScene implements DirectorSink {
    *  Point mode: resolve what the release landed on and hand it to
    *  onPointTarget; landing on nothing means the line just evaporates (§4.2).
    *  The felt never sees this release (the press began on a card, so no felt
-   *  tap can fire). */
+   *  tap can fire).
+   *  Move mode: the card stays where it was dropped (putDown). */
   private endDrag(e: PointerEvent): void {
     const d = this.drag;
     if (d === undefined) return;
+    // A prompt can land between the last frame and the release.
+    if (d.lift !== undefined && !this.canMove(d.objectId)) { this.cancelDrag(); return; }
     this.drag = undefined;
     this.dragLine.clear();
     if (!d.moved) return;                        // plain click — pointertap handles it
@@ -1826,6 +1966,10 @@ export class TableScene implements DirectorSink {
       if (target !== undefined) this.onPointTarget?.(target);
       return;
     }
+    if (d.lift !== undefined) {
+      if (!this.putDown(d.objectId, this.spotAt(p, d.lift), 0)) this.letGo(d.objectId);
+      return;
+    }
     const actor = this.actors.get(d.key);
     if (actor === undefined) return;
     if (p.y < this.size.h * (1 - CAST_THRESHOLD)) this.onObjectClick?.(d.objectId);
@@ -1833,7 +1977,7 @@ export class TableScene implements DirectorSink {
   }
 
   /** pointercancel (tab switch, pen lift-off): never cast, never target — the
-   *  card just comes home / the line evaporates. */
+   *  card just comes home / the line evaporates. Also how a card move is undone. */
   private cancelDrag(): void {
     const d = this.drag;
     if (d === undefined) return;
@@ -1844,6 +1988,7 @@ export class TableScene implements DirectorSink {
     if (d.mode === 'cast') {
       this.actors.get(d.key)?.animateTo(this.actors.get(d.key)!.placement, DRAG_HOME_MS);
     }
+    if (d.lift !== undefined) this.undoMove(d.objectId, d.lift);
   }
 
   /** What a point-drag release landed on, as an id the shared affordance/intent
@@ -2567,7 +2712,8 @@ export class TableScene implements DirectorSink {
   }
 
   /** §12 scene accessor — real actor positions + the live camera for the harness.
-   *  `animating` is the director's "board caught up" signal (§6.4). */
+   *  `animating` is the director's "board caught up" signal (§6.4), or a card
+   *  sliding to a new spot, which the director knows nothing about. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
     for (const a of this.actors.values()) {
@@ -2583,7 +2729,8 @@ export class TableScene implements DirectorSink {
     const preset = this.director?.cameraPreset() ?? camera({ kind: 'table' }, this.size);
     return {
       actors,
-      animating: this.director !== undefined && !this.director.settled,
+      animating: (this.director !== undefined && !this.director.settled)
+        || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
         x: preset.x, y: preset.y, scale: preset.scale,

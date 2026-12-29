@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { appActions, appStores } from '../app';
 import type { GameState } from '@night/core/protocol/protocol';
+import { canMoveCards } from '../scene/move-drag';
 import { useCompact } from './compact';
 import { SettingsControl } from './SettingsPanel';
 
@@ -77,6 +78,7 @@ export function TurnControls() {
       <button data-table="trigger-reset" onClick={() => send(appActions.resetTriggerOrder())}>
         Reset trigger ordering
       </button>
+      <TidyItem state={state} />
       <FullscreenItem />
     </>
   );
@@ -116,6 +118,17 @@ export function TurnControls() {
 
       <ConcedeControl />
     </span>
+  );
+}
+
+/** Lay my battlefield out on the default grid again (protocol §10.2). */
+export function TidyItem({ state }: { state: GameState }) {
+  const enabled = useStore(appStores.prompt, p => canMoveCards(p, state));
+  return (
+    <button data-table="tidy" disabled={!enabled}
+      onClick={() => void appActions.tidy().catch(e => console.warn('[tidy]', e))}>
+      Tidy
+    </button>
   );
 }
 
