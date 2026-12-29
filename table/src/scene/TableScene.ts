@@ -2353,8 +2353,7 @@ export class TableScene implements DirectorSink {
     for (const a of this.actors.values()) {
       // A hand card scrolled out of the fan's window is not there to point at.
       if (a.placement.zone !== 'hand' || (a.space === 'screen' && a.view.eventMode === 'none')) continue;
-      // `hitBounds` reads a hand card's position as screen px: your own hand only.
-      if (anchorContains(a.space === 'screen' ? a.hitBounds() : a.bounds(), pointer)) return undefined;
+      if (anchorContains(a.hitBounds(), pointer)) return undefined;
     }
     return worldToSeatPoint(seatLayouts(state), screenToWorld(this.director.cameraPreset(), pointer));
   }

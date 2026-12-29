@@ -89,6 +89,8 @@ The `bridge/build.sh` + `run-spike.sh` scripts are retired once the Maven build 
 ## 4. Threading model
 
 Rule: **every piece of mutable state has exactly one owning executor; nothing else touches it.**
+The one exception is `TableSpots`, the card positions (protocol §10.2): it is per game, shared by
+every seat pump, guarded by a single private lock, and never calls out while holding it.
 
 | Executor | Cardinality | Owns |
 |---|---|---|

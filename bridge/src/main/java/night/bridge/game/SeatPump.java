@@ -454,7 +454,8 @@ public final class SeatPump implements AutoCloseable {
      * Another pump's news, or this seat's own move coming back. A default this seat already
      * heard is skipped. A player's move is not: a drop usually lands where the last live move
      * left the card, and clients need it to end the drag. Either way a spot is skipped when the
-     * seat already heard a newer one from the table, so late relays never move a card back.
+     * seat already holds the table's current one. If the table has moved on again, an older spot
+     * may still go out; the relay of the current one follows it, so every seat ends there.
      */
     private void relayPlaced(TablePlaced msg) {
         List<CardSpot> news = new ArrayList<>();

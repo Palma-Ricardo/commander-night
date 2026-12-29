@@ -619,6 +619,19 @@ describe('combat: the three battle lanes (§7.2/§9)', () => {
     expect(attacker.placement.rotation).toBeCloseTo(Math.PI / 4, 5);
   });
 
+  it('an attacker sent at a planeswalker takes the lane toward its controller', () => {
+    const state = fourSeats();
+    const atk = state.players[0]!.battlefield.find(p => p.types.includes('CREATURE'))!;
+    const walker = mkPerm('p4', mkCard('Walker', ['PLANESWALKER']));
+    state.players[3]!.battlefield.push(walker);
+    const attackerOf = (defenderId: Id): PlacedActor => byKey(layoutWorld({
+      ...state, combat: [{ attackerIds: [atk.id], defenderId, blockerIds: [], blocked: false }],
+    }, {})).get(atk.id)!;
+    const attacker = attackerOf(walker.id);
+    expect(attacker.placement.y).toBeLessThan(SEAM_Y);   // over the horizontal seam, onto p4's side
+    expect(attacker.placement).toEqual(attackerOf('p4').placement);
+  });
+
   it('combatants are placed exactly once — no double placement with the grid', () => {
     const { state } = combatState(true);
     const placed = layoutWorld(state, {});
