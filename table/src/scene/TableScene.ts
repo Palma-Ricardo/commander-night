@@ -149,7 +149,8 @@ const COUNTER_ICON: Record<string, string> = {
   energy: '⚡ energy', experience: '✦ xp',
 };
 interface SeatChip { key: string; label: string }
-interface PlacardChip { key: string; label: string; fill: number; edge?: number; ink: number }
+/** `short` is the label to fall back on when the whole one leaves no room. */
+interface PlacardChip { key: string; label: string; short?: string; fill: number; edge?: number; ink: number }
 const HAND_RECENTRE_MS = 200;   // the fan slides (not snaps) when the log opens/closes
 const HOVER_GRACE_MS = 140;     // let the pointer cross the gap from a card to its preview
 // Wheel zoom on the raised hand card (Alt+wheel, #13). The ceiling is a hover
@@ -359,6 +360,7 @@ export class TableScene implements DirectorSink {
     key: string; objectId: Id; startX: number; startY: number; moved: boolean; fanOffset: number;
     lift?: CardLift;
     handOrder?: Id[];
+    attacking?: boolean;   // a 'point' drag from a creature I am declaring as an attacker
   };
   /** Pixi still fires `pointertap` after a moved drag (the card follows the
    *  pointer, so down and up land on the same object) — the release handler
@@ -1490,10 +1492,15 @@ export class TableScene implements DirectorSink {
   private handleActorTap(actor: CardActor, e: FederatedPointerEvent): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
     if (this.quickTapPicked !== undefined) return;
+    if (e.button === 2) return;   // Pixi taps for the right button too; `rightclick` inspects
     // A placard lies over the cards on the felt, so its player is what was clicked.
     const player = actor.space === 'world' && this.currentPrompt?.inflight !== true
-      ? this.placardCandidateAt(e.global) : undefined;
-    if (player !== undefined) { this.onObjectClick?.(player); return; }
+      ? this.placardTargetAt(e.global) : undefined;
+    if (player !== undefined) {
+      // After a drag the release answers (endDrag, which runs next), so not twice.
+      if (this.drag?.moved !== true) this.onObjectClick?.(player);
+      return;
+    }
     if (actor.objectId === undefined) return;
     const touch = isTouchPointer(e.pointerType);
     const zone = actor.placement.zone;
@@ -1813,7 +1820,7 @@ export class TableScene implements DirectorSink {
     if (aff?.kind === 'combatCandidate') {
       this.dragSwallowsTap = true;   // the press already acted — the release tap must not re-toggle
       this.onObjectClick?.(actor.objectId);
-      this.armDrag('point', HL_COMBAT, actor);
+      this.armDrag('point', HL_COMBAT, actor, aff.role === 'attackers');
       return;
     }
     // `aff === undefined` matters: when the ask targets stack items (a
@@ -1840,11 +1847,13 @@ export class TableScene implements DirectorSink {
     this.armDrag('cast', 0, actor);   // cast mode draws no line — color unused
   }
 
-  private armDrag(mode: 'cast' | 'point' | 'move' | 'sort', color: number, actor: CardActor): void {
+  private armDrag(
+    mode: 'cast' | 'point' | 'move' | 'sort', color: number, actor: CardActor, attacking = false,
+  ): void {
     this.drag = {
       mode, color, key: actor.key, objectId: actor.objectId!,
       startX: this.pointer!.x, startY: this.pointer!.y, moved: false,
-      fanOffset: this.handFan?.offset ?? 0,
+      fanOffset: this.handFan?.offset ?? 0, attacking,
     };
   }
 
@@ -2084,7 +2093,7 @@ export class TableScene implements DirectorSink {
     const r = this.app.canvas.getBoundingClientRect();
     const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     if (d.mode === 'point') {
-      const target = this.dropTargetAt(p, d.objectId);
+      const target = this.dropTargetAt(p, d.objectId, d.attacking);
       if (target !== undefined) this.onPointTarget?.(target);
       return;
     }
@@ -2136,13 +2145,15 @@ export class TableScene implements DirectorSink {
   /** What a point-drag release landed on, as an id the shared affordance/intent
    *  layer can judge (§5.1: "a nameplate, quadrant, or planeswalker/battle" —
    *  §5.3 blockers: the attacking creature). Precedence: a live candidate of the
-   *  pending chooseTargets, topmost first (screen card → placard → felt card) → a
-   *  nameplate's player → any other actor hit → the quadrant's seat. The legality check stays with pointTarget/the intent buffer — an off-target
-   *  drop records an intent that expires harmlessly. */
-  private dropTargetAt(p: Point, sourceId: Id): Id | undefined {
+   *  pending chooseTargets, topmost first (screen card → placard → felt card) → the
+   *  placard of a player being attacked → a nameplate's player → any other actor
+   *  hit → the quadrant's seat. The legality check stays with pointTarget/the intent
+   *  buffer — an off-target drop records an intent that expires harmlessly.
+   *  `attacking`: the drag is one of my attackers looking for its defender. */
+  private dropTargetAt(p: Point, sourceId: Id, attacking = false): Id | undefined {
     const pending = this.currentPrompt?.pending;
     const candidates = pending?.kind === 'chooseTargets' ? new Set(pending.candidates) : undefined;
-    const onPlacard = this.placardCandidateAt(p);
+    const onPlacard = this.placardTargetAt(p, attacking);
     let anyHit: Id | undefined;
     for (const a of this.actors.values()) {
       if (a.objectId === undefined || a.objectId === sourceId) continue;
@@ -2165,15 +2176,19 @@ export class TableScene implements DirectorSink {
     return anyHit;
   }
 
-  /** The player whose placard is at a screen point, while the pending chooseTargets
-   *  wants them. Any other press on a placard goes to whatever is under it. */
-  private placardCandidateAt(p: Point): Id | undefined {
-    const pending = this.currentPrompt?.pending;
+  /** The player whose placard is at a screen point, if they can be picked there: the
+   *  pending chooseTargets wants them, or, before it has come, an attacker is being
+   *  dragged at them. Any other press on a placard goes to whatever is under it. */
+  private placardTargetAt(p: Point, attacking = false): Id | undefined {
     const state = this.director.presented;
-    if (pending?.kind !== 'chooseTargets' || state === undefined) return undefined;
+    if (state === undefined) return undefined;
     const w = screenToWorld(this.director.cameraPreset(), p);
-    return seatLayouts(state)
-      .find(s => rectContains(s.placard, w) && pending.candidates.includes(s.player.id))?.player.id;
+    const player = seatLayouts(state).find(s => rectContains(s.placard, w))?.player;
+    if (player === undefined) return undefined;
+    const pending = this.currentPrompt?.pending;
+    const wanted = pending?.kind === 'chooseTargets' ? pending.candidates.includes(player.id)
+      : attacking && player.id !== state.me.playerId && !isOut(player);
+    return wanted ? player.id : undefined;
   }
 
   private handleActorOver(actor: CardActor, e: FederatedPointerEvent): void {
@@ -2331,6 +2346,7 @@ export class TableScene implements DirectorSink {
   private handleFeltTap(e: FederatedPointerEvent): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
     if (this.quickTapPicked !== undefined) return;
+    if (e.button === 2) return;
     const state = this.director.presented;
     if (state === undefined) return;
     // worldLayer is identity now — the tap arrives in screen space; unproject it
@@ -2344,13 +2360,9 @@ export class TableScene implements DirectorSink {
     // drag release (dropTargetAt).
     const pending = this.currentPrompt?.pending;
     if (pending?.kind === 'chooseTargets' && this.currentPrompt?.inflight !== true) {
-      for (const seat of seatLayouts(state)) {
-        const onPlate = rectContains(seat.nameplate, local) || rectContains(seat.placard, local);
-        if (onPlate && pending.candidates.includes(seat.player.id)) {
-          this.onObjectClick?.(seat.player.id);
-          return;
-        }
-      }
+      const player = this.placardTargetAt(e.global) ?? seatLayouts(state).find(s =>
+        rectContains(s.nameplate, local) && pending.candidates.includes(s.player.id))?.player.id;
+      if (player !== undefined) { this.onObjectClick?.(player); return; }
     }
     // A graveyard/exile footprint click opens the §4.4 browse fan — checked
     // before the quadrant focus, or an *empty* pile (no top-card actor to tap)
@@ -2860,14 +2872,19 @@ export class TableScene implements DirectorSink {
     };
     const all = this.placardChips(p, state, incoming).map(put);
     const start = PLACARD_PAD + labelWidth(life.node) + PLACARD_LIFE_GAP;
-    const fits = (chips: { w: number }[]): boolean =>
+    const fits = (chips: { w: number }[]): boolean => chips.length === 0 ||
       start + chips.reduce((sum, c) => sum + c.w, 0) + PLACARD_CHIP_GAP * (chips.length - 1) <= box.w - PLACARD_PAD;
+    const more = (n: number) => put({ key: `+${n}`, label: `+${n}`, fill: BRASS_FILL, edge: BRASS, ink: INK });
     let chips = all;
-    for (let kept = all.length - 1; kept >= 0 && !fits(chips); kept--) {
-      const label = `+${all.length - kept}`;
-      const more = put({ key: label, label, fill: BRASS_FILL, edge: BRASS, ink: INK });
-      chips = [...all.slice(0, kept), more];
+    for (let kept = all.length - 1; kept > 0 && !fits(chips); kept--) {
+      chips = [...all.slice(0, kept), more(all.length - kept)];
     }
+    // Beside a long life total one named chip may be too much; its amount is not.
+    const { short, key } = all[0] ?? {};
+    if (!fits(chips) && short !== undefined) {
+      chips = [put({ ...all[0]!, key: `${key}:short`, label: short }), ...chips.slice(1)];
+    }
+    if (!fits(chips)) chips = [more(all.length)];
     for (const c of measured) c.item.node.visible = chips.includes(c);
 
     let d = start;
@@ -2896,7 +2913,7 @@ export class TableScene implements DirectorSink {
       const named = (this.commanderCounts.get(ownerId) ?? 0) > 1;
       chips.push({
         key, label: named ? `${row.commander.slice(0, 3)} ${row.amount}` : `${row.amount}`,
-        fill, ink: isPale(fill) ? PALE_CHIP_INK : INK,
+        short: `${row.amount}`, fill, ink: isPale(fill) ? PALE_CHIP_INK : INK,
       });
     }
     for (const c of p.counters ?? []) {

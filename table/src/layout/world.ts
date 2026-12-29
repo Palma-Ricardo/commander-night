@@ -98,8 +98,9 @@ const LAND_GAP = 10;             // clear gap between the (tapped-aware) land ro
 // a counter would be worse than a plate one row further in.
 const CHIP_ROOM = 22;
 
-// h matches the held-fan (see OPP_HAND_SCALE). The width carries the turn
-// mark and the player over their commander; life is on the placard. A long commander name is cut to fit (`maxWidth`).
+// h matches the held-fan (see OPP_HAND_SCALE). The width carries the turn mark and
+// the player over their commander; life is on the placard. A long commander name is
+// cut to fit (`maxWidth`).
 export const NAMEPLATE = { w: 200, h: 63 } as const;
 /** A seat's life placard, in its quadrant's corner at the table center. It fits
  *  the two zones already kept clear there: SEAM_MARGIN and CORNER_CLEAR. */

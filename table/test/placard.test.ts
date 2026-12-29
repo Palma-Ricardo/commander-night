@@ -12,7 +12,7 @@ import type { Effects } from '../src/render/Effects';
 import { fourSeats, mkCommander, mkCreature, mkPerm } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
 
-standInCanvas();
+standInCanvas(0.6);   // about what the placard's fonts measure in the browser
 
 const RED = 0xe5484d;
 const DARK_RED = 0x7a2318;
@@ -32,6 +32,9 @@ function table(state: GameState, prompt?: PromptStoreState) {
     furnitureLabels: Labels; placardLabels: Labels;
     worldLayer: Container; worldActors: Container; placardLayer: Container; placardShapes: Container;
     handleActorTap(a: unknown, e: unknown): void;
+    handleActorDown(a: unknown, e: unknown, carousel: boolean): void;
+    endDrag(e: unknown): void;
+    pointer?: Point;
     handleFeltTap(e: unknown): void;
     dropTargetAt(p: Point, sourceId: Id): Id | undefined;
   };
@@ -120,7 +123,7 @@ describe('the placards', () => {
     });
 
   it('name the commander when its owner has two, even once they leave the command zone', () => {
-    const state = seated({ p2: hitBy(['cmd-1', 7], ['cmd-2', 4]) });
+    const state = seated({ p2: { life: 9, ...hitBy(['cmd-1', 7], ['cmd-2', 4]) } });
     const partner = { ...mkCommander('Tymna the Weaver'), id: 'cmd-2' };
     state.players[0]!.commandZone.push(partner);
     const t = table(state);
@@ -191,6 +194,26 @@ describe('the placards', () => {
     t.settle();
     expect(t.placard('p2').chips).toEqual(['☠ 3']);
     expect(t.label('p2:placard:poison')!.node.visible).toBe(true);
+  });
+
+  it.each([
+    ['three', [['cmd-1', 12], ['cmd-2', 11], ['cmd-1b', 10]], ['12', '+2']],
+    ['one too long for its name', [['cmd-1', 123]], ['123']],
+  ] as [string, [Id, number][], string[]][])('keep a chip beside a long life total: %s', (_, rows, expected) => {
+    const state = seated({ p2: { life: rows.length === 1 ? 1400 : 140, ...hitBy(...rows) } });
+    for (const id of ['cmd-2', 'cmd-1b']) {
+      state.players[0]!.commandZone.push({ ...mkCommander('Tymna the Weaver'), id });
+    }
+    const t = table(state);
+    expect(t.placard('p2').chips).toEqual(expected);
+    const box = t.seat('p2').placard;
+    for (const { rect: r } of t.shapesOn('p2')) {
+      expect(r.x).toBeGreaterThanOrEqual(box.x);
+      expect(r.x + r.w).toBeLessThanOrEqual(box.x + box.w);
+    }
+    const shown = [...t.inner.placardLabels.entries]
+      .filter(([key, e]) => key.startsWith('p2:') && e.node.visible).map(([, e]) => e.node.text);
+    expect(shown.sort()).toEqual([`${state.players[1]!.life}`, ...expected].sort());
   });
 
   it('keep life on the seam side of either hand', () => {
@@ -321,6 +344,72 @@ describe('a player as a target', () => {
     expect(t.inner.dropTargetAt(p, 'x')).toBe(wall);
     t.scene.setPrompt(targeting('p3'));
     expect(t.inner.dropTargetAt(p, 'x')).toBe('p3');
+  });
+});
+
+describe('one gesture on a placard over a card', () => {
+  const second = 'second';
+  /** p3's placard with p1's attacker `diagonal` under its middle; `second` is p1's too. */
+  function over(prompt: PromptStoreState) {
+    const { state } = crowded();
+    state.players[0]!.battlefield.push(mkPerm('p1', { ...mkCreature('Second'), id: second }));
+    const t = table(state, prompt);
+    const calls = { onObjectClick: vi.fn(), onPointTarget: vi.fn(), onInspect: vi.fn() };
+    Object.assign(t.scene, calls);
+    const at = t.toScreen(middle(t.seat('p3').placard));
+    vi.spyOn(t.inner.actors.get('diagonal')!, 'bounds')
+      .mockReturnValue({ left: at.x - 20, top: at.y - 20, width: 40, height: 40 });
+    const event = (p: Point, button = 0) => ({ global: p, clientX: p.x, clientY: p.y, button, pointerType: 'mouse' });
+    const press = (id: Id, p: Point): void => {
+      t.inner.handleActorDown(t.inner.actors.get(id)!, event(p), false);
+    };
+    const moveTo = (p: Point): void => { t.inner.pointer = p; t.inner.director.tick(16); };
+    return { ...t, ...calls, at, event, press, moveTo };
+  }
+  const attackers = {
+    selected: [], inflight: false, cantPay: [],
+    pending: {
+      kind: 'priority', promptId: 1, message: '', playable: {},
+      combat: { role: 'attackers', candidates: [second], declared: ['diagonal'] },
+    },
+  } as unknown as PromptStoreState;
+
+  it('answers once for a drag that ends where it began', () => {
+    const t = over(targeting('p3'));
+    const card = t.inner.actors.get('diagonal')!;
+    t.press('diagonal', { x: t.at.x - 10, y: t.at.y });
+    t.moveTo(t.at);
+    t.inner.handleActorTap(card, t.event(t.at));   // Pixi's tap comes before our own release
+    t.inner.endDrag(t.event(t.at));
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expect(t.onPointTarget.mock.calls).toEqual([['p3']]);
+  });
+
+  it('only inspects on a right-click', () => {
+    const t = over(targeting('p3'));
+    const card = t.inner.actors.get('diagonal')!;
+    card.view.emit('rightclick', t.event(t.at, 2) as never);
+    t.inner.handleActorTap(card, t.event(t.at, 2));
+    t.inner.handleFeltTap(t.event(t.at, 2));
+    expect(t.onInspect.mock.calls.map(c => c[0])).toEqual(['diagonal']);
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+  });
+
+  it('attacks the player, not the card under their placard', () => {
+    const t = over(attackers);
+    t.press(second, { x: 0, y: 0 });
+    t.moveTo(t.at);
+    t.inner.endDrag(t.event(t.at));
+    expect(t.onPointTarget.mock.calls).toEqual([['p3']]);
+  });
+
+  it('still blocks the card under the placard', () => {
+    const combat = { role: 'blockers', candidates: [second], declared: [] };
+    const t = over({ ...attackers, pending: { ...attackers.pending, combat } } as unknown as PromptStoreState);
+    t.press(second, { x: 0, y: 0 });
+    t.moveTo(t.at);
+    t.inner.endDrag(t.event(t.at));
+    expect(t.onPointTarget.mock.calls).toEqual([['diagonal']]);
   });
 });
 
