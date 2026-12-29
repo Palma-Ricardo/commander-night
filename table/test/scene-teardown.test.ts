@@ -19,6 +19,7 @@ class Listeners {
     const i = this.live.findIndex(([t, f]) => t === type && f === fn);
     if (i >= 0) this.live.splice(i, 1);
   };
+  fire(type: string): void { for (const [t, fn] of [...this.live]) if (t === type) (fn as (e: object) => void)({}); }
   get types(): string[] { return this.live.map(([t]) => t); }
 }
 
@@ -90,6 +91,20 @@ function setup() {
 
 beforeEach(() => { FakeImage.pending = []; });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('losing the window ends the drag: its release may never come', async () => {
+  const t = setup();
+  t.rendererReady();
+  await tick();
+  await t.settleImages();
+  await t.settleImages();
+  await t.mounted;
+  const inner = t.scene as unknown as { drag?: object; press?: object };
+  Object.assign(inner, { drag: { mode: 'move', key: 'c1', objectId: 'c1', moved: false }, press: {} });
+  t.win.fire('blur');
+  expect([inner.drag, inner.press]).toEqual([undefined, undefined]);
+  t.scene.destroy();
+});
 
 describe('destroying the scene during startup', () => {
   it('while the renderer is starting', async () => {

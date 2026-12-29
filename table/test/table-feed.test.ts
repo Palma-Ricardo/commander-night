@@ -42,7 +42,7 @@ describe('the paint gate', () => {
     const latest = t.state();
     expect(t.view.present).not.toHaveBeenCalled();
     t.layout();
-    expect(t.view.setSpots).toHaveBeenLastCalledWith(SPOTS, 0, false);
+    expect(t.view.setSpots).toHaveBeenLastCalledWith(SPOTS, 0, undefined);
     expect(t.view.present).toHaveBeenCalledTimes(1);
     expect(t.view.present).toHaveBeenCalledWith(latest, []);
     expect(t.view.setSpots.mock.invocationCallOrder.at(-1)!)
@@ -87,27 +87,23 @@ describe('a change of spots alone', () => {
   };
 
   it.each([
-    ['an opponent\'s drag', 'p2', true],
-    ['my own finished move', 'p1', false],
-    ['a default spot', undefined, false],
-  ])('slides the cards of %s', (_, by, live) => {
+    ['an opponent\'s drag', 'p2', true, undefined],
+    ['an opponent\'s finished move', 'p2', false, undefined],
+    ['a default spot', undefined, false, undefined],
+    ['my own finished move', 'p1', false, 'final'],
+    ['my own drag', 'p1', true, 'live'],
+  ])('slides the cards of %s, saying which are mine', (_, by, live, own) => {
     const t = open();
     const moved = t.placed(by, live);
-    expect(t.view.setSpots.mock.calls).toEqual([[moved, SPOT_MOVE_MS, false]]);
+    expect(t.view.setSpots.mock.calls).toEqual([[moved, SPOT_MOVE_MS, own]]);
     expect(t.view.present).not.toHaveBeenCalled();
-  });
-
-  it('is marked when it is my own drag coming back', () => {
-    const t = open();
-    const moved = t.placed('p1', true);
-    expect(t.view.setSpots.mock.calls).toEqual([[moved, SPOT_MOVE_MS, true]]);
   });
 
   it('snaps to a new layout', () => {
     const t = open();
     t.placed('p2', false);
     t.layout();
-    expect(t.view.setSpots).toHaveBeenLastCalledWith(SPOTS, 0, false);
+    expect(t.view.setSpots).toHaveBeenLastCalledWith(SPOTS, 0, undefined);
   });
 
   it('is ignored once stopped', () => {

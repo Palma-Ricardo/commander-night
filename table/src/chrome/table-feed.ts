@@ -12,8 +12,9 @@ import { SPOT_MOVE_MS } from '../tuning';
 /** The scene, as far as the feed drives it. */
 export interface TableView {
   present(state: GameState, events: readonly GameEvent[]): void;
-  /** `ownLive`: the change is this player's own drag in progress coming back. */
-  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, ownLive: boolean): void;
+  /** `own`: the change is this player's own move coming back, still being dragged
+   *  ('live') or done ('final': a drop, or Tidy). */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, own?: 'live' | 'final'): void;
 }
 
 /** `painted` runs after each state handed over, `first` for the first of all.
@@ -26,8 +27,10 @@ export function followTable(
     const gameId = game.getState().state?.gameId;
     return gameId !== undefined && (gameId === demoKeyframe.gameId || gameId === spots.getState().gameId);
   };
-  const isOwnLiveDrag = (placed: LastPlaced): boolean =>
-    placed.live && placed.by === game.getState().state?.me.playerId;
+  const ownMove = (placed: LastPlaced): 'live' | 'final' | undefined => {
+    if (placed.by === undefined || placed.by !== game.getState().state?.me.playerId) return undefined;
+    return placed.live ? 'live' : 'final';
+  };
 
   // The director (§6.3) diffs consecutive states itself, so hand it the
   // authoritative state + the advisory events that rode on the transition into it
@@ -52,7 +55,7 @@ export function followTable(
     const placed = now.lastPlaced === lastPlaced ? undefined : now.lastPlaced;   // else a whole new layout
     lastPlaced = now.lastPlaced;
     if (!laidOut()) return;
-    view.setSpots(now.spots, placed === undefined ? 0 : SPOT_MOVE_MS, placed !== undefined && isOwnLiveDrag(placed));
+    view.setSpots(now.spots, placed === undefined ? 0 : SPOT_MOVE_MS, placed && ownMove(placed));
     paint();
   };
 

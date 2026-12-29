@@ -493,7 +493,7 @@ export class TableScene implements DirectorSink {
       this.press = undefined;
       if (isTouchPointer(e.pointerType)) this.pointer = undefined;
     };
-    const onCancel = (): void => { this.cancelDrag(); this.press = undefined; };
+    const onCancel = (): void => this.interrupt();
     // The canvas never shows the browser's context menu: right-click inspects a
     // card (rightclick on the actor), and a touch long-press is ours too.
     const onContextMenu = (e: Event): void => e.preventDefault();
@@ -505,10 +505,11 @@ export class TableScene implements DirectorSink {
     // pressing or releasing Alt must open/close the preview for the card already
     // under the pointer — no mouse movement required. `blur` matters: alt-tabbing
     // away never delivers the keyup, which would otherwise leave the scene
-    // believing Alt is still down for as long as the tab stays open.
+    // believing Alt is still down for as long as the tab stays open. A pointerup can
+    // go missing the same way, so blur ends the drag too.
     const onKeyDown = (e: KeyboardEvent): void => { if (e.altKey) this.setAltHeld(true); };
     const onKeyUp = (e: KeyboardEvent): void => { if (!e.altKey) this.setAltHeld(false); };
-    const onBlur = (): void => this.setAltHeld(false);
+    const onBlur = (): void => { this.setAltHeld(false); this.interrupt(); };
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -557,12 +558,16 @@ export class TableScene implements DirectorSink {
 
   /** Where the battlefield cards lie now. Each card this gives a new resting place
    *  goes there over `durationMs` (0 = at once), redirected if it was in flight;
-   *  every other card is left alone, and so is one I am dragging. `ownLive` marks my
-   *  own drag coming back, which does not confirm a drop. */
-  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, ownLive = false): void {
+   *  every other card is left alone, and so is one I am dragging. `own` marks a move
+   *  of mine coming back. Only the drop I am waiting on settles a dropped card, not a
+   *  live move or an earlier drop; anyone else's word on it does. */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, own?: 'live' | 'final'): void {
     const dragged = this.drag?.lift !== undefined ? this.drag.objectId : undefined;
-    for (const id of this.held.keys()) {
-      if (!ownLive && id !== dragged && spots[id] !== this.spots[id]) this.held.delete(id);
+    for (const [id, { u, v }] of this.held) {
+      const now = spots[id];
+      if (id === dragged || own === 'live' || now === this.spots[id]) continue;
+      if (own === 'final' && (now?.u !== u || now.v !== v)) continue;
+      this.held.delete(id);
     }
     this.spots = spots;
     this.relayBoard(durationMs);
@@ -1674,9 +1679,13 @@ export class TableScene implements DirectorSink {
    *  left `pointer` unset and no drag could ever arm on touch — then tracks the
    *  press for the touch gestures and arms the board drags (felt actors only). */
   private handleActorDown(actor: CardActor, e: FederatedPointerEvent, carousel: boolean): void {
-    this.dragSwallowsTap = false;   // a fresh press always clears a stale swallow
+    // A press while something is still being dragged means its release got lost. That
+    // press only ends the drag.
+    const stale = this.drag?.moved === true;
+    this.interrupt();
+    this.dragSwallowsTap = stale;   // a fresh press always clears a stale swallow
     this.pointer = { x: e.global.x, y: e.global.y };
-    this.press = undefined;
+    if (stale) return;
     if (this.quickTapPicked !== undefined) {
       this.dragSwallowsTap = true;   // Q may be released before the button is
       if (e.button === 0) this.quickTapPick(actor);
@@ -2061,6 +2070,12 @@ export class TableScene implements DirectorSink {
       if (order !== undefined) this.onReorderHand?.(order);
     }
     this.sendHome(actor);
+  }
+
+  /** The press in progress is over, with no release to act on. */
+  private interrupt(): void {
+    this.cancelDrag();
+    this.press = undefined;
   }
 
   /** pointercancel (tab switch, pen lift-off): never cast, never target — the

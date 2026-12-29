@@ -50,7 +50,8 @@ function setup(prompt = PRIORITY) {
   t.scene.setPrompt(prompt);
   t.settle();
   const scene = t.scene as unknown as {
-    pointer: { x: number; y: number }; drag?: { mode: string }; endDrag(e: unknown): void; cancelDrag(): void;
+    pointer: { x: number; y: number }; drag?: { mode: string }; endDrag(e: unknown): void; interrupt(): void;
+    held: Map<Id, Spot>;
   };
   const tick = (ms = 16): void => { now += ms; t.inner.director.tick(ms); };
   const pos = (id: Id) => ({ ...t.inner.actors.get(id)!.pos });
@@ -74,9 +75,9 @@ function setup(prompt = PRIORITY) {
     scene.endDrag({ clientX: scene.pointer.x, clientY: scene.pointer.y });
   };
   /** A table.placed as the feed hands it on: a new spot object for each card. */
-  const placed = (moved: Record<Id, Spot>, ownLive = false): void => {
+  const placed = (moved: Record<Id, Spot>, own?: 'live' | 'final'): void => {
     spots = { ...spots, ...structuredClone(moved) };
-    t.scene.setSpots(spots, SPOT_MOVE_MS, ownLive);
+    t.scene.setSpots(spots, SPOT_MOVE_MS, own);
   };
   const expectAt = (id: Id, spot: Spot): void => {
     const at = spotToWorld(seatLayouts(board()), spot)!;
@@ -155,7 +156,7 @@ describe('dragging my permanent', () => {
     t.press('bear');
     t.by(80, 0);
     const held = t.pos('bear');
-    t.placed({ bear: { seat: 'p1', u: 0.1, v: 0.1 } }, true);      // my own live move, late
+    t.placed({ bear: { seat: 'p1', u: 0.1, v: 0.1 } }, 'live');      // my own live move, late
     const wolf = { seat: 'p2', u: 0.8, v: 0.5 };
     t.placed({ theirs: wolf });
     t.scene.present(board(), [{ k: 'tap', objectId: 'theirs', forMana: false }]);
@@ -227,7 +228,7 @@ describe('a dropped card', () => {
     const t = setup();
     t.press('bear');
     t.by(80, 0);
-    t.placed({ bear: t.lastSpot() }, true);
+    t.placed({ bear: t.lastSpot() }, 'live');
     t.by(80, 0);
     t.replyWith(reply);
     const stored = t.lastSpot();
@@ -237,16 +238,32 @@ describe('a dropped card', () => {
 
   it('stays put through late live moves until its own final comes back', () => {
     const t = dropped();
-    t.placed({ bear: t.stored }, true);
+    t.placed({ bear: t.stored }, 'live');
     t.tick();
     t.expectAt('bear', t.drop);
-    t.placed({ bear: t.drop });
+    t.placed({ bear: t.drop }, 'final');
     t.tick();
     t.expectAt('bear', t.drop);
     const next = { seat: 'p1', u: 0.2, v: 0.2 };        // confirmed, so the table moves it again
     t.placed({ bear: next });
     t.tick(SPOT_MOVE_MS);
     t.expectAt('bear', next);
+  });
+
+  it('is not pulled back by the echo of an earlier drop', () => {
+    const t = dropped();
+    t.press('bear');
+    t.by(-60, 0);
+    t.release('bear');
+    const second = t.lastSpot();
+    expect(second).not.toEqual(t.drop);
+    t.placed({ bear: t.drop }, 'final');
+    t.settle();
+    t.expectAt('bear', second);
+    t.placed({ bear: second }, 'final');
+    t.settle();
+    t.expectAt('bear', second);
+    expect(t.inScene.held.size).toBe(0);
   });
 
   it.each([
@@ -269,6 +286,7 @@ describe('a cancelled drag', () => {
     ['a prompt', t => t.scene.setPrompt(TARGETS)],
     ['Escape', t => expect(t.scene.cancelCardMove()).toBe(true)],
     ['Quick Tap', t => t.scene.beginQuickTapSelect()],
+    ['the window losing focus', t => t.inScene.interrupt()],
     ['combat', t => t.scene.setPrompt(asking({
       kind: 'priority', promptId: 3, playable: {}, combat: { role: 'attackers', candidates: ['bear'], declared: [] },
     }))],
@@ -279,13 +297,46 @@ describe('a cancelled drag', () => {
     t.press('bear');
     t.by(80, 0);
     expect(t.sent(false).length).toBeGreaterThan(0);
-    t.placed({ bear: t.lastSpot() }, true);
+    t.placed({ bear: t.lastSpot() }, 'live');
     cancel(t);
     t.release('bear');
     expect(t.sent(true)).toEqual([['bear', HOME['bear']!.u, HOME['bear']!.v, true]]);
     expect(t.onObjectClick).not.toHaveBeenCalled();
     t.settle();
     t.expectAt('bear', HOME['bear']!);
+  });
+
+  it('is over for good once the window lost focus and the release never came', () => {
+    const t = setup();
+    t.press('bear');
+    t.by(80, 0);
+    t.inScene.interrupt();
+    expect(t.inScene.drag).toBeUndefined();
+    t.placed({ bear: HOME['bear']! }, 'final');
+    expect(t.inScene.held.size).toBe(0);
+    t.onMoveCard.mockClear();
+    t.by(80, 0);
+    t.settle();
+    expect(t.onMoveCard).not.toHaveBeenCalled();
+    t.expectAt('bear', HOME['bear']!);
+  });
+
+  it('ends at the next press, which does nothing else, when the release was lost', () => {
+    const t = setup();
+    t.press('land');
+    t.by(80, 0);
+    t.press('land');
+    expect(t.inScene.drag).toBeUndefined();
+    t.release('land');
+    expect(t.sent(true)).toEqual([['land', HOME['land']!.u, HOME['land']!.v, true]]);
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    t.placed({ land: HOME['land']! }, 'final');
+    expect(t.inScene.held.size).toBe(0);
+    t.settle();
+    t.expectAt('land', HOME['land']!);
+    t.press('land');                    // and the one after is a click again
+    t.release('land');
+    expect(t.onObjectClick.mock.calls).toEqual([['land']]);
   });
 
   it('sends nothing when the other seats never saw it move', () => {
@@ -305,7 +356,7 @@ describe('a cancelled drag', () => {
     const t = setup();
     t.press('bear');
     t.by(80, 0);
-    t.placed({ bear: t.lastSpot() }, true);
+    t.placed({ bear: t.lastSpot() }, 'live');
     t.replyWith(() => undefined);
     t.scene.setPrompt(TARGETS);
     t.settle();
