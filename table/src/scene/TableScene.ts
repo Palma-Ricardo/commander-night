@@ -2085,8 +2085,11 @@ export class TableScene implements DirectorSink {
 
   /** Draw a ping's ripple in the pinger's seat color. A card with no place on the
    *  felt (a spell on the stack, or one already gone) ripples on their nameplate.
-   *  Information, not juice, so reduced motion does not silence it. */
+   *  Information, not juice, so reduced motion does not silence it. Nothing in a
+   *  hidden tab: the ticker is stopped there, so ripples would pile up and all
+   *  play at once on return. */
   showPing(ping: Ping, state: GameState): void {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const { target } = ping;
     const world = 'card' in target
       ? this.worldPointOf(target.card) ?? this.seatPoint(ping.playerId, state)

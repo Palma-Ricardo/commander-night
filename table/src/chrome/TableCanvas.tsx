@@ -76,7 +76,7 @@ export function TableCanvas(): React.JSX.Element {
       // into a store so the compass minimap + override badge track it (§7.3).
       scene.onCameraView = (view, following) => setCameraHud(view, following);
 
-      const sounds = createSoundBoard(pixiPlayer);
+      const sounds = createSoundBoard(pixiPlayer, () => performance.now());
       const syncSounds = (): void => {
         const { volume, muted } = appStores.settings.getState();
         sounds.setVolume(volume);

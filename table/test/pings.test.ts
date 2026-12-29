@@ -2,7 +2,7 @@
 // which entries of the pings store still need drawing.
 
 import { createPingsStore, seatColor, type Ping, type PingTarget } from '@night/core';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worldToScreen } from '../src/camera/camera';
 import { followPings } from '../src/chrome/pings';
 import { seatPointToWorld } from '../src/layout/seat-point';
@@ -82,6 +82,8 @@ describe('pingTargetAtPointer', () => {
 });
 
 describe('showPing', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   const shown = (target: (t: ReturnType<typeof table>) => PingTarget, playerId = 'p3') => {
     const t = table();
     const ripple = vi.spyOn(t.inner.effects, 'pingRipple');
@@ -110,6 +112,11 @@ describe('showPing', () => {
 
   it('draws nothing for a seat that is not at the table', () => {
     expect(shown(() => ({ seat: 'nobody', u: 0, v: 0 })).calls).toEqual([]);
+  });
+
+  it.each([[true, 0], [false, 1]])('with the tab hidden %s, draws %i ripples', (hidden, count) => {
+    vi.stubGlobal('document', { hidden });
+    expect(shown(() => SEAT_POINT).calls).toHaveLength(count);
   });
 
   it('leaves no effect behind once the ripple has run', () => {

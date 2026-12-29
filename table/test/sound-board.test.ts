@@ -2,10 +2,12 @@ import { freshGame, type GameStoreState } from '@night/core/stores/game';
 import { describe, expect, it, vi } from 'vitest';
 import { createSoundBoard, paintCues } from '../src/audio/sound-board';
 import { demoKeyframe } from '../src/fixtures/keyframe';
+import { PING_SOUND_GAP_MS } from '../src/tuning';
 
 const board = () => {
   const play = vi.fn<(name: string, volume: number) => void>();
-  return { play, board: createSoundBoard({ play }) };
+  const clock = { now: 0 };
+  return { play, clock, board: createSoundBoard({ play }, () => clock.now) };
 };
 
 describe('sound board', () => {
@@ -21,6 +23,19 @@ describe('sound board', () => {
     t.board.setVolume(0.25);
     t.board.play('ping');
     expect(t.play).toHaveBeenCalledWith('ping', 0.25);
+  });
+
+  it('plays at most one ping per gap, and holds no other cue back', () => {
+    const t = board();
+    t.board.play('ping');
+    t.clock.now = PING_SOUND_GAP_MS - 1;
+    t.board.play('ping');
+    t.board.play('turn');
+    t.board.play('turn');
+    expect(t.play.mock.calls.map(([name]) => name)).toEqual(['ping', 'turn', 'turn']);
+    t.clock.now = PING_SOUND_GAP_MS;   // from the ping that played, not the one dropped
+    t.board.play('ping');
+    expect(t.play).toHaveBeenCalledTimes(4);
   });
 
   it('never calls the player while muted, and restores the volume on unmute', () => {

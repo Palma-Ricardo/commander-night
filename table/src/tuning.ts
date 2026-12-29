@@ -21,3 +21,7 @@ export const PAGE_TURN_MS = 160;
 export const PING_MS = 900;
 export const PING_RADIUS = { from: 16, to: 120 } as const;
 export const PING_WIDTH = 7;
+
+/** The least time between two ping sounds on this client (ms): four seats
+ *  pinging at once should not become a drum roll. */
+export const PING_SOUND_GAP_MS = 150;
