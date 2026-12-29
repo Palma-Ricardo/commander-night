@@ -343,7 +343,8 @@ export class TableScene implements DirectorSink {
   /** The non-hand card the pointer is over, whether or not the preview is up: the
    *  one a rest of HOVER_DWELL_MS opens, or Alt at once. */
   private pointerOverKey: string | undefined;
-  /** How long the pointer has rested on `pointerOverKey`. */
+  /** How long the pointer has rested on `pointerOverKey`. -Infinity once that rest is
+   *  spent: it opens nothing until the pointer is on another card, or back on this one. */
   private dwellMs = 0;
   /** The open preview has been rested for, so it needs no Alt to stay. */
   private previewEarned = false;
@@ -1698,7 +1699,7 @@ export class TableScene implements DirectorSink {
    *  no thought about what happens to be under the pointer:
    *  **wheel scrolls, Alt+wheel zooms.** */
   private handleWheel(e: WheelEvent): void {
-    this.dwellMs = 0;
+    this.dwellMs = Math.min(this.dwellMs, 0);   // a spent rest stays spent
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
@@ -1894,7 +1895,6 @@ export class TableScene implements DirectorSink {
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
       if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
-      this.dwellMs = 0;
       this.hidePreview();
       // Pixi's tap comes before our own pointerup. A finger's still counts: it wanders
       // past the slop, and its tap on a castable card inspects it.
@@ -2243,11 +2243,12 @@ export class TableScene implements DirectorSink {
     this.dwellMs = 0;
   }
 
-  /** Any button, anywhere on the canvas: a press is not a rest. It closes a preview
-   *  that Alt is not holding open. */
+  /** Any button, anywhere on the canvas. A press says the pointer came to act, not to
+   *  read: it closes a preview that Alt is not holding open, and spends the rest, so
+   *  a card just clicked does not pop its preview under the pointer left on it. */
   private handlePointerDown(): void {
     this.buttonHeld = true;
-    this.dwellMs = 0;
+    this.dwellMs = -Infinity;
     this.previewEarned = false;
     if (!this.altHeld) this.hidePreview();
   }

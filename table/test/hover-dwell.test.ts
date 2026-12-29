@@ -72,8 +72,10 @@ function setup() {
   const run = (ms: number): void => { for (let i = 0; i < ms; i += 10) t.inner.director.tick(10); };
   /** What is previewed now. */
   const open = (): Id | undefined => seen.mock.lastCall?.[0];
+  const click = (): void => { scene.handlePointerDown(); scene.buttonHeld = false; };
+  const wheel = (): void => scene.handleWheel({ deltaY: 100, deltaX: 0, preventDefault() {} });
   return {
-    ...t, seen, inScene: scene, actor, center, fire, moveTo, run, open,
+    ...t, seen, inScene: scene, click, wheel, actor, center, fire, moveTo, run, open,
     setPanel: (r: ScreenAnchor | undefined) => { panel = r; },
   };
 }
@@ -122,18 +124,49 @@ describe('resting on a card', () => {
     expect(t.seen.mock.calls.map(c => c[0])).toEqual(['elk']);
   });
 
-  it.each([
-    ['a press', (t: ReturnType<typeof setup>) => { t.inScene.handlePointerDown(); t.inScene.buttonHeld = false; }],
-    ['the wheel', (t: ReturnType<typeof setup>) => t.inScene.handleWheel({ deltaY: 100, deltaX: 0, preventDefault() {} })],
-  ])('starts over after %s', (_, act) => {
+  it('starts over after the wheel', () => {
     const t = setup();
     t.moveTo('bear');
     t.run(300);
-    act(t);
+    t.wheel();
     t.run(HOVER_DWELL_MS - 10);
     expect(t.seen).not.toHaveBeenCalled();
     t.run(10);
     expect(t.open()).toBe('bear');
+  });
+
+  it('opens nothing more on a pressed card until the pointer has left it', () => {
+    const t = setup();
+    t.moveTo('bear');
+    t.run(300);
+    t.click();
+    t.run(1000);
+    t.wheel();
+    t.run(1000);
+    expect(t.seen).not.toHaveBeenCalled();
+    t.moveTo(FELT);
+    t.run(10);
+    t.moveTo('bear');
+    t.run(HOVER_DWELL_MS - 10);
+    expect(t.seen).not.toHaveBeenCalled();
+    t.run(10);
+    expect(t.open()).toBe('bear');
+  });
+
+  it('opens nothing for a card just dropped under the pointer', () => {
+    const t = setup();
+    t.scene.onMoveCard = () => Promise.resolve();   // so it stays where it is dropped
+    t.moveTo('bear');
+    t.inScene.handlePointerDown();
+    t.fire('pointerdown', t.actor('bear'), 1);
+    t.inScene.pointer = { x: t.inScene.pointer!.x + 60, y: t.inScene.pointer!.y };
+    t.run(50);
+    expect(t.inScene.drag).toMatchObject({ mode: 'move', moved: true });
+    t.inScene.endDrag({ clientX: t.inScene.pointer.x, clientY: t.inScene.pointer.y });
+    t.inScene.buttonHeld = false;
+    t.run(1000);
+    expect(t.scene.pingTargetAtPointer()).toEqual({ card: 'bear' });   // still under it
+    expect(t.seen).not.toHaveBeenCalled();
   });
 
   it('never opens while a button is down', () => {
@@ -233,9 +266,11 @@ describe('an open preview', () => {
     expect(t.open()).toBe('elk');
   });
 
-  it('closes on a press', () => {
+  it('closes on a press, and stays closed', () => {
     const t = opened();
-    t.inScene.handlePointerDown();
+    t.click();
+    expect(t.open()).toBeUndefined();
+    t.run(1000);
     expect(t.open()).toBeUndefined();
   });
 
@@ -254,6 +289,17 @@ describe('Alt', () => {
     t.inScene.setAltHeld(true);
     expect(t.open()).toBe('bear');
     t.run(100);
+    t.inScene.setAltHeld(false);
+    expect(t.open()).toBeUndefined();
+  });
+
+  it('opens a pressed card at once', () => {
+    const t = setup();
+    t.moveTo('bear');
+    t.click();
+    t.inScene.setAltHeld(true);
+    expect(t.open()).toBe('bear');
+    t.run(1000);
     t.inScene.setAltHeld(false);
     expect(t.open()).toBeUndefined();
   });
