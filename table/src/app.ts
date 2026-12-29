@@ -68,8 +68,7 @@ wireAutoManaSolver(appStores, {
 // Pass Until Response).
 wirePrefsSync(
   appStores,
-  prefs => void appActions.sendGameAction({ kind: 'prefs', ...prefs })
-    .catch(err => console.warn('[prefs]', err)),
+  prefs => appActions.sendGameAction({ kind: 'prefs', ...prefs }),
   enabled => void appActions.setAutoMana(enabled).catch(err => console.warn('[autoMana]', err)),
 );
 wireAutoReplacement(appStores, (pid, a) => void appActions.answerPrompt(pid, a));

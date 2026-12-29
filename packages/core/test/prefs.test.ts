@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createActions, type Actions } from '../src/net/actions';
 import type { SocketManager } from '../src/net/socket';
 import { decode } from '../src/protocol/codec';
@@ -25,6 +25,7 @@ let sent: ClientMsg[];
 let actions: Actions;
 let prefs: SeatPrefs[];
 let autoMana: boolean[];
+let reply: () => Promise<void>;
 
 beforeEach(() => {
   kv = memoryKV();
@@ -32,6 +33,7 @@ beforeEach(() => {
   sent = [];
   prefs = [];
   autoMana = [];
+  reply = () => Promise.resolve();
   const manager: SocketManager = {
     connect() {}, disconnect() {}, resyncNow() {}, dispose() {},
     send(cmd) { sent.push(cmd); return Promise.resolve({ t: 'ack', re: cmd.id }); },
@@ -40,7 +42,7 @@ beforeEach(() => {
 });
 
 const wire = (): (() => void) =>
-  wirePrefsSync(stores, p => prefs.push(p), enabled => autoMana.push(enabled));
+  wirePrefsSync(stores, async p => { prefs.push(p); await reply(); }, enabled => autoMana.push(enabled));
 const enterGame = (gameId = state.gameId): void =>
   stores.game.setState({ state: { ...state, gameId } });
 const gameActions = () => sent.flatMap(m => m.t === 'game.action' ? [m.action] : []);
@@ -111,6 +113,39 @@ describe('wirePrefsSync', () => {
     expect(autoMana).toEqual([false]);
     // the solver's switch is off before any ack can come back
     expect(stores.game.getState().autoMana).toBe(false);
+  });
+
+  it('sends refused preferences again at the next change or game event, then settles', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const settle = () => new Promise(resolve => setTimeout(resolve));
+    wire();
+    reply = () => Promise.reject(new Error('reconnecting'));
+    enterGame();
+    await settle();
+    expect(prefs).toHaveLength(1);                          // not in a loop of its own
+    reply = () => Promise.resolve();
+    enterGame();                                            // same game, a new state
+    await settle();
+    expect(prefs).toEqual([prefs[0], prefs[0]]);
+    enterGame();
+    expect(prefs).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('a late refusal of older preferences does not resend newer ones', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let refuse = (): void => {};
+    reply = () => new Promise((_, reject) => { refuse = () => reject(new Error('timeout')); });
+    wire();
+    enterGame();
+    reply = () => Promise.resolve();
+    actions.toggleStop('theirs', 'END_TURN');
+    refuse();
+    await new Promise(resolve => setTimeout(resolve));
+    enterGame();
+    expect(prefs).toHaveLength(2);
+    warn.mockRestore();
   });
 
   it('stops sending after unsubscribe', () => {

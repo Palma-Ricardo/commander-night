@@ -24,10 +24,11 @@ export function effectivePrefs(s: SettingsState, c: ControlsState): SeatPrefs {
 /** Send the seat's preferences when a game's first state arrives and whenever
  *  they change after that. The game start also applies the persisted Auto Tap
  *  choice, both to the solver's switch and (through `setAutoMana`) to XMage.
+ *  Preferences that are refused go out again at the next change or game event.
  *  Returns the unsubscribe. */
 export function wirePrefsSync(
   stores: Stores,
-  send: (p: SeatPrefs) => void,
+  send: (p: SeatPrefs) => Promise<void>,
   setAutoMana: (enabled: boolean) => void,
 ): () => void {
   let gameId: string | undefined;
@@ -43,7 +44,10 @@ export function wirePrefsSync(
     const key = JSON.stringify(prefs);
     if (started || key !== lastSent) {
       lastSent = key;
-      send(prefs);
+      send(prefs).catch(err => {
+        console.warn('[prefs]', err);
+        if (lastSent === key) lastSent = undefined;   // newer ones may have gone out since
+      });
     }
     if (started) {
       const { autoTap } = stores.settings.getState();
