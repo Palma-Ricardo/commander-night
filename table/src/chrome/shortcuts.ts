@@ -91,9 +91,10 @@ export function createKeyHandlers() {
   };
 
   /** Kept from the browser, or the letter would land in the chat input that
-   *  opening focuses. A held T toggles once. */
+   *  opening focuses. A held T toggles once. Plain T only: Shift counts, like
+   *  Ctrl, only as part of a held Full Control. */
   const onChatKey = (e: KeyboardEvent): void => {
-    if (!isTableKey(e)) return;
+    if (!isTableKey(e) || (e.shiftKey && !appStores.controls.getState().fullControlHeld)) return;
     e.preventDefault();
     if (!e.repeat) toggleChat();
   };

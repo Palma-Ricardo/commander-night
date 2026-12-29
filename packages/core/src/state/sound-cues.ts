@@ -13,7 +13,8 @@ function cueFor(event: GameEvent, me: Id | undefined): SoundCue | undefined {
     case 'damage': return me !== undefined && event.targetId === me ? 'damage' : undefined;
     case 'life': return event.playerId === me && event.to < event.from ? 'damage' : undefined;
     // A step event carries activePlayerId only when it changes, i.e. on a turn's
-    // first step (which is not always UNTAP: that step has no priority).
+    // first step (which is not always UNTAP: that step has no priority). So an
+    // extra turn right after my own plays no `turn` cue: the event omits the field.
     case 'step': return me !== undefined && event.activePlayerId === me ? 'turn' : undefined;
     default: return undefined;
   }

@@ -250,17 +250,26 @@ describe('key handlers', () => {
     expect(chatStore.getState().open).toBe(true);
   });
 
-  it.each(['ctrlKey', 'altKey', 'metaKey'])('leave T with %s to the browser', mod => {
-    const t = ev('t', BODY, { [mod]: true });
-    createKeyHandlers().keydown(t);
-    expect(chatStore.getState().open).toBe(false);
-    expect(t.preventDefault).not.toHaveBeenCalled();
-  });
-
-  it('toggle chat on T while Full Control is held', () => {
-    appStores.controls.setState({ fullControlHeld: true });
-    createKeyHandlers().keydown(ev('T', BODY, ctrlShift));
-    expect(chatStore.getState().open).toBe(true);
+  it.each([
+    // key, modifiers, Full Control held, ours
+    ['Tab', { altKey: true }, false, false],
+    ['Tab', { metaKey: true }, false, false],
+    ['Tab', { ctrlKey: true }, false, false],
+    ['Tab', ctrlShift, true, true],
+    ['t', { altKey: true }, false, false],
+    ['t', { metaKey: true }, false, false],
+    ['t', { ctrlKey: true }, false, false],
+    ['T', { shiftKey: true }, false, false],
+    ['T', {}, false, true],   // Caps Lock
+    ['T', ctrlShift, true, true],
+  ] as const)('%s with %o, Full Control held %s: ours is %s', (key, mods, held, ours) => {
+    stubScene();
+    appStores.controls.setState({ fullControlHeld: held });
+    const e = ev(key, BODY, mods);
+    createKeyHandlers().keydown(e);
+    expect(actions.ping).toHaveBeenCalledTimes(ours && key === 'Tab' ? 1 : 0);
+    expect(chatStore.getState().open).toBe(ours && key !== 'Tab');
+    expect(e.preventDefault).toHaveBeenCalledTimes(ours ? 1 : 0);
   });
 
   it('close the chat when the overlay goes, so the next game starts with its keys live', () => {

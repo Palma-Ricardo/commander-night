@@ -2067,7 +2067,8 @@ export class TableScene implements DirectorSink {
 
   /** What a ping from here points at (protocol §10.1): the public card under the
    *  pointer, else the point on the felt. Undefined over a card in any hand, off
-   *  the felt, and with the pointer off the canvas. */
+   *  the felt, and with the pointer off the canvas. A face-down permanent or exiled
+   *  card, or a card in the open carousel strip, gives the felt point, not an id. */
   pingTargetAtPointer(): PingTarget | undefined {
     const pointer = this.pointer;
     const state = this.director?.presented;

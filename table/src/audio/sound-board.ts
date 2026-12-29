@@ -30,7 +30,8 @@ export function createSoundBoard(player: SoundPlayer, now: () => number) {
 
 /** The cues for a paint of the game store. None on the first paint after mount,
  *  which shows events that are already past, nor for a keyframe, which is a new
- *  baseline (join, resume, resync) rather than a transition. */
+ *  baseline (join, resume, resync) rather than a transition. So keyframes mode
+ *  and the `?demo=juice` reel, all keyframes, have no event sounds. */
 export function paintCues(game: GameStoreState, firstPaint: boolean): SoundCue[] {
   if (firstPaint || !game.lastAppliedWasPatch || game.state === undefined) return [];
   return soundCues(game.lastEvents, game.state);
