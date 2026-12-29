@@ -10,6 +10,7 @@ import {
   lobbyCreate, lobbyDeck, lobbyJoin, lobbyReady, lobbyStart,
 } from '../protocol/commands';
 import { STOP_STEPS, type AnswerValue, type GameActionValue, type Id, type StopStep } from '../protocol/protocol';
+import { promptControls } from '../state/prompt-controls';
 import type { Stores } from '../stores';
 import { freshControls, isFullControl, type ControlsState } from '../stores/controls';
 import { freshGame } from '../stores/game';
@@ -267,6 +268,25 @@ export function createActions(
       if (turnedOn && stores.game.getState().state?.me.skip !== undefined) {
         void sendGameAction({ kind: 'skip', mode: 'cancel' }).catch(e => console.warn('[skip]', e));
       }
+    },
+
+    /** Pass the pending priority ask and keep passing until an opponent does
+     *  something the player can respond to (state/autopass.ts). While that is
+     *  running, stop it instead. */
+    passUntilResponse(): void {
+      if (stores.controls.getState().passUntil !== undefined) {
+        stores.controls.setState({ passUntil: undefined });
+        return;
+      }
+      const prompt = stores.prompt.getState();
+      const { pass } = promptControls(prompt);
+      const { state } = stores.game.getState();
+      if (prompt.pending === undefined || pass?.enabled !== true || state === undefined) return;
+      if (isFullControl(stores.controls.getState())) return;
+      // Answer first: armed with the ask still open, the wiring would judge it
+      // too, and a stop here would disarm what the player just asked for.
+      void answerPrompt(prompt.pending.promptId, pass.answer);
+      stores.controls.setState({ passUntil: { stackIds: state.stack.map(item => item.id) } });
     },
 
     /** Take back the cast or activation in progress (protocol §9). */
