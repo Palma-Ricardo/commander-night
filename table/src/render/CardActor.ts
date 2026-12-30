@@ -15,6 +15,7 @@
 
 import { Rectangle, type Container, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
+import { LYING } from '../camera/stance';
 import type { CardChrome, CardPose, HighlightSpec as HaloSpec } from './card-pose';
 import { CardView2D } from './CardView2D';
 import { identityColor } from './textures';
@@ -493,6 +494,8 @@ export class CardActor {
       restScale: this.current.scale,
       // `arc` bows the path up mid-tween
       lift: Math.sin(Math.PI * this.lastT) * this.arc + hover.lift,
+      ...LYING,
+      layer: 0,
       // `squash` compresses the face vertically on landing
       stretch: { x: 1 + 0.16 * this.squash, y: 1 - 0.26 * this.squash },
       texture: this.texture,

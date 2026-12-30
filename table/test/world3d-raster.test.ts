@@ -8,6 +8,7 @@ import { Container, Text, Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, type CameraPose } from '../src/camera/pose';
+import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
@@ -85,7 +86,7 @@ function mount(rasterMs = 2) {
   const card = (key: string, x: number, pt: string, over: Partial<CardPose> = {}): void => {
     const chrome: CardChrome = { counters: [], tapped: false, faceDown: false, pt };
     world.putCard(key, {
-      x, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 },
+      x, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
       texture: face, tint: 0xffffff, alpha: 1, fade: 1, flash: 0, chrome, ...over,
     });
   };

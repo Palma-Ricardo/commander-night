@@ -2,15 +2,17 @@
 // painted with and in what order, and when its pictures are made and freed. What it looks
 // like is checked in a browser (scripts/shoot.mjs).
 
-import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
+import { Container3D, Quaternion, Vector3, View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
 import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
+import { poseOf } from '../src/camera/pose';
+import { corners, LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { TAP_ANGLE } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { World2D } from '../src/render/world/World2D';
-import { cardTransform3d, chromeAnchor, rasterStep } from '../src/render/world3d/cards';
+import { cardTransform3d, chromeAnchor, placed, rasterStep } from '../src/render/world3d/cards';
 import { ORDER } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import { standInCanvas } from './scene-harness';
@@ -23,7 +25,7 @@ const image = (w = FACE.w, h = FACE.h): Texture => new Texture({ source: new Tex
 const bare: CardChrome = { counters: [], tapped: false, faceDown: false };
 
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
-  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 },
+  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0, chrome: bare, ...over,
 });
 
@@ -384,5 +386,129 @@ describe('at a seat view', () => {
     world.frame(0);
     world.putCard('a', pose({ x: 1800, y: 300, facing: Math.PI, chrome: { ...bare, pt: '2/2' } }));
     near(corner(drawn()[1]!.mesh, 1, -1), world.toScreen({ x: 1850, y: 346 }), 0.01);
+  });
+});
+
+describe('a card off the table', () => {
+  const STANDING: Partial<CardPose> = { height: 75, yaw: 0.4, pitch: -Math.PI / 12, rotation: 0.1, lift: 10, layer: 2 };
+  /** A tile's corners in space, from the card's top left clockwise. By hand, since the
+   *  library's matrices are of 32-bit floats, which are off by more than is asked here. */
+  const inSpace = ({ position: p, scale, quaternion: { x, y, z, w } }: Mesh3D) =>
+    [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => {
+      const c = new Vector3(sx! / 2 * scale.x, sy! / 2 * scale.y, 0).applyQuaternion(new Quaternion(x, y, z, w));
+      return { x: p.x + c.x, y: p.y + c.y, z: p.z + c.z };
+    });
+
+  it.each([0, 0.1, Math.PI / 2].flatMap(rotation => [[rotation, 0], [rotation, Math.PI]]))(
+    'lies exactly as it did when it was turned by Euler angles (turned %s, facing %s)', (rotation, facing) => {
+      const { world, drawn } = mount();
+      const p = pose({ rotation: rotation!, facing: facing! });
+      world.putCard('a', p);
+      const old = new Container3D({
+        position: { x: 600, y: 0, z: 700 }, rotation: { x: -Math.PI / 2, y: 0, z: -(rotation! + facing!) },
+        scale: { x: FACE.w * p.scale, y: FACE.h * p.scale, z: 1 },
+      });
+      const now = [...drawn()[0]!.mesh.getGlobalTransform().toArray()];
+      [...old.getGlobalTransform().toArray()].forEach((v, i) =>
+        expect(Math.abs(now[i]! - v), `element ${i}`).toBeLessThan(1e-12));
+    });
+
+  it('stands where `corners` says', () => {
+    const { world, drawn } = mount();
+    const p = pose({ ...STANDING, facing: 0.3, stretch: { x: 1.1, y: 0.9 } });
+    world.putCard('a', p);
+    const want = corners({
+      x: 600, y: 690, height: 75, yaw: 0.4, pitch: -Math.PI / 12, rotation: 0.4, w: 200 * 0.5 * 1.1, h: 184 * 0.5 * 0.9,
+    });
+    expect(placed(p)).toEqual(expect.objectContaining({ x: 600, y: 690, height: 75 }));
+    inSpace(drawn()[0]!.mesh).forEach((c, i) =>
+      expect(Math.hypot(c.x - want[i]!.x, c.y - want[i]!.y, c.z - want[i]!.z)).toBeLessThan(1e-6));
+  });
+
+  it('is on the screen where it is drawn, and its box is cut at the eye', () => {
+    const { world, drawn, corner } = mount();
+    world.frame(0);
+    world.putCard('a', pose(STANDING));
+    const { mesh } = drawn()[0]!;
+    [corner(mesh, -1, 1), corner(mesh, 1, 1), corner(mesh, 1, -1), corner(mesh, -1, -1)]
+      .forEach((c, i) => near(c, world.cardQuad('a')![i]!, 0.01));
+    const preset = camera(TABLE_VIEW, VP);
+    const eye = { x: 600, y: 75, z: 700 };
+    const shot = { ...poseOf(preset, VP), eye, viewOffset: { x: 0, y: 0 } };
+    // The eye is at the middle of a card lying in the air, looking along it.
+    world.setCamera({ preset, pose: { ...shot, yaw: 0, pitch: 0 } }, VP);
+    world.putCard('a', pose({ height: 60, layer: 1 }));
+    const [tl, tr, br, bl] = world.cardQuad('a')!;
+    expect([tl.y, tl.x, br.x, br.y]).toEqual([tr.y, bl.x, tr.x, bl.y]);
+    expect(tl.y).toBeGreaterThan(VP.h / 2);
+    world.putCard('a', pose({ height: 60, layer: 1, y: 900 }));
+    expect(world.cardQuad('a')).toBeUndefined();
+  });
+
+  it('is drawn in the band of its layer, over the placards, and moves with it', () => {
+    const { world, drawn } = mount();
+    const FACE_PLACE = 2;
+    const bands = [1000, 200000, 300000, 400000];
+    ([0, 1, 2, 3] as const).forEach(layer => {
+      world.putCard('a', pose({ layer }));
+      expect(drawn().map(d => d.order)).toEqual([bands[layer]! + FACE_PLACE]);
+    });
+    expect(ORDER.pile).toBeGreaterThan(ORDER.placards);
+  });
+
+  it('keeps every piece in its own plane', () => {
+    const { world, drawn } = mount();
+    world.putCard('a', pose({
+      ...STANDING, flash: 1, glow: { color: 1, amount: 1 }, highlight: { color: 2, width: 1, pulse: 1, fill: 0 },
+      chrome: { ...bare, pt: '2/2' },
+    }));
+    const [tl, tr, , bl] = inSpace(drawn()[2]!.mesh);
+    const of = (a: typeof tl, b: typeof tl) => ({ x: a!.x - b!.x, y: a!.y - b!.y, z: a!.z - b!.z });
+    const u = of(tr, tl), v = of(bl, tl);
+    const n = { x: u.y * v.z - u.z * v.y, y: u.z * v.x - u.x * v.z, z: u.x * v.y - u.y * v.x };
+    const size = Math.hypot(n.x, n.y, n.z);
+    expect(drawn()).toHaveLength(5);
+    for (const { mesh } of drawn()) {
+      for (const c of inSpace(mesh)) {
+        const d = of(c, tl);
+        expect(Math.abs(d.x * n.x + d.y * n.y + d.z * n.z) / size).toBeLessThan(1e-6);
+      }
+    }
+    // The stand-in picture of a badge ends in the card's bottom right corner.
+    const br = inSpace(drawn()[2]!.mesh)[2]!, badge = inSpace(drawn()[4]!.mesh)[2]!;
+    expect(Math.hypot(br.x - badge.x, br.y - badge.y, br.z - badge.z)).toBeLessThan(1e-6);
+  });
+
+  it('has a back, if given one, that is seen only from behind and reads the right way round', () => {
+    const { world, view3d, drawn } = mount();
+    const back = image();
+    world.putCard('a', pose({ ...STANDING, tint: 0x8b8b8b, alpha: 0.5, fade: 0.5, back }));
+    expect(drawn()).toHaveLength(2);
+    const face = drawn().find(d => d.material.textures.baseColor !== back)!;
+    const behind = drawn().find(d => d.material.textures.baseColor === back)!;
+    expect([behind.material.baseColor, behind.material.alpha]).toEqual([0x8b8b8b, 0.25]);
+    expect(behind.material.doubleSided).toBe(false);
+    // The same rectangle with left and right changed over: so it looks the other way.
+    const f = inSpace(face.mesh), b = inSpace(behind.mesh);
+    [1, 0, 3, 2].forEach((at, i) =>
+      expect(Math.hypot(b[i]!.x - f[at]!.x, b[i]!.y - f[at]!.y, b[i]!.z - f[at]!.z)).toBeLessThan(1e-6));
+    expect([...world.texturesInUse()]).toContain(back.source);
+    world.putCard('a', pose(STANDING));
+    expect(drawn()).toHaveLength(1);
+    expect([...world.texturesInUse()]).not.toContain(back.source);
+    expect(view3d.root.children.some(c => (c as Mesh3D).material !== undefined
+      && ((c as Mesh3D).material as FlatMaterial).textures.baseColor === back)).toBe(false);
+  });
+
+  it('is drawn again for a new height alone, and not for an equal pose', () => {
+    const { world, drawn } = mount();
+    const p = pose(STANDING);
+    world.putCard('a', p);
+    const { mesh } = drawn()[0]!;
+    mesh.position.x = -1;   // a mark that drawing wipes out
+    world.putCard('a', { ...p });
+    expect(mesh.position.x).toBe(-1);
+    world.putCard('a', { ...p, height: 76 });
+    expect([mesh.position.x, mesh.position.y]).toEqual([600, 76]);
   });
 });

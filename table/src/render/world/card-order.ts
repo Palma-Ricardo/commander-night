@@ -12,10 +12,12 @@ export class CardOrder {
   private keys: readonly string[] = [];
   /** Where each of `keys` is in it. */
   private places = new Map<string, number>();
-  private readonly quads = new Map<string, Quad>();
+  /** Of every card put; undefined for one in the air, which no point here finds. */
+  private readonly quads = new Map<string, Quad | undefined>();
 
-  /** A card is drawn at `quad`. One the scene has not ordered comes in on top. */
-  put(key: string, quad: Quad): void {
+  /** A card is drawn at `quad`, or in the air without one. One the scene has not
+   *  ordered comes in on top. */
+  put(key: string, quad: Quad | undefined): void {
     if (!this.quads.has(key) && !this.places.has(key)) this.setKeys([...this.keys, key]);
     this.quads.set(key, quad);
   }

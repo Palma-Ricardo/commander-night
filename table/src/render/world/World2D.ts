@@ -20,6 +20,7 @@ import type { WorldHit, WorldRenderer } from './WorldRenderer';
 
 export class World2D implements WorldRenderer {
   readonly view = new Container();
+  readonly deep = false;
   readonly effects = new Effects();
   readonly sharpening = false;   // its text is drawn once, and scaled
   readonly loading = false;
@@ -62,7 +63,7 @@ export class World2D implements WorldRenderer {
   putCard(key: string, pose: CardPose): void {
     const had = this.cards.get(key);
     const card = had ?? new CardView2D(pose.texture);
-    card.apply(pose, this);
+    card.apply({ ...pose, facing: 0 }, this);   // every card here faces me
     this.order.put(key, card.corners);
     if (had !== undefined) return;
     // A new card goes under the next one above it in the order, or on top of them all.

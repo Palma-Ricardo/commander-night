@@ -1,12 +1,12 @@
 // The tiles the 3D table is made of. The felt lies in one plane, and the furniture in it:
-// its shapes and its text, which reads from its own seat's side of the table. Only the badges of cards
-// stand up to the camera (`standTile`). The painter's order (`ORDER`, through
-// `renderOrder`) decides what covers what among them, as blended surfaces write no depth.
+// its shapes and its text, which reads from its own seat's side of the table. Only the
+// badges of the cards on it stand up to the camera (`standTile`). The painter's order
+// (`ORDER`, through `renderOrder`) decides what covers what, as blended surfaces write no depth.
 // They are tested against the room's (room.ts), which is solid and drawn first.
 
 import { FlatMaterial, Mesh3D, PlaneGeometry, Quaternion, type Container3D } from '@pixi/3d';
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
-import { basis, focalOf, projectFace, rayThrough, type CameraPose } from '../../camera/pose';
+import { basis, focalOf, projectFace, rayThrough, type CameraPose, type Vec3 } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
 import type { FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels, type HalfTurn, type KeyedLabelSpec } from '../../scene/FurnitureLabels';
@@ -15,7 +15,9 @@ import { CPU_CANVAS } from '../canvas2d';
 import { FREE_TREE } from '../free';
 
 /** Where each layer starts in the painter's order. */
-export const ORDER = { felt: 0, furniture: 100, cards: 1000, placards: 100000 } as const;
+export const ORDER = {
+  felt: 0, furniture: 100, cards: 1000, placards: 100000, pile: 200000, hand: 300000, held: 400000,
+} as const;
 
 export const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
 
@@ -100,9 +102,9 @@ export interface UprightView extends Projector {
   readonly resolution: number;
 }
 
-/** The camera's own turn: about the vertical, then up or down. Euler angles here go the
- *  other way round, so they cannot say it. */
-export function cameraTurn({ yaw, pitch }: CameraPose): Quaternion {
+/** The turn of a camera, or of a card square to it: about the vertical, then up or down.
+ *  Euler angles here go the other way round, so they cannot say it. */
+export function cameraTurn({ yaw, pitch }: Pick<CameraPose, 'yaw' | 'pitch'>): Quaternion {
   return new Quaternion().setFromAxisAngle({ x: 0, y: 1, z: 0 }, yaw)
     .multiply(new Quaternion().setFromAxisAngle({ x: 1, y: 0, z: 0 }, pitch));
 }
@@ -166,8 +168,13 @@ export interface SoftImage {
 
 /** Whether any of a rect on the table is in the window. */
 export function inWindow({ x, y, w, h }: Rect, pose: CameraPose, viewport: Size): boolean {
-  const seen = projectFace(pose, viewport, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
-    .map(([px, py]) => ({ x: px!, y: 0, z: py! })));
+  return faceInWindow([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    .map(([px, py]) => ({ x: px!, y: 0, z: py! })), pose, viewport);
+}
+
+/** Whether any of a flat face in space is. */
+export function faceInWindow(face: readonly Vec3[], pose: CameraPose, viewport: Size): boolean {
+  const seen = projectFace(pose, viewport, face);
   if (seen.length === 0) return false;
   const xs = seen.map(p => p.x), ys = seen.map(p => p.y);
   return Math.max(...xs) > 0 && Math.min(...xs) < viewport.w && Math.max(...ys) > 0 && Math.min(...ys) < viewport.h;

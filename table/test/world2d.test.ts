@@ -5,6 +5,7 @@ import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { camera, lerpPreset, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
 import { poseOf } from '../src/camera/pose';
+import { LYING } from '../src/camera/stance';
 import { WORLD } from '../src/layout/world';
 import type { Point, Size } from '../src/layout/types';
 import type { CardPose } from '../src/render/card-pose';
@@ -14,7 +15,7 @@ const VP: Size = { w: 1920, h: 1080 };
 const face = (): Texture => new Texture({ source: new TextureSource({ width: 200, height: 280 }) });
 
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
-  x: 0, y: 0, rotation: 0, facing: 0, scale: 1, restScale: 1, lift: 0, stretch: { x: 1, y: 1 },
+  x: 0, y: 0, rotation: 0, facing: 0, scale: 1, restScale: 1, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: Texture.WHITE, tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
   chrome: { counters: [], tapped: false, faceDown: false }, ...over,
 });

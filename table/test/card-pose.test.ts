@@ -31,6 +31,7 @@ describe('CardActor.pose', () => {
     const texture = mkTexture();
     expect(actorAt(at(), bear, texture).pose()).toEqual({
       x: 300, y: 400, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0,
+      height: 0, yaw: 0, pitch: -Math.PI / 2, layer: 0,
       stretch: { x: 1, y: 1 }, texture, tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
       glow: undefined, highlight: undefined,
       chrome: { pt: '2/2', ptEdge: identityColor(bear), counters: [], tapped: false, faceDown: false, stackEffect: undefined },

@@ -7,6 +7,7 @@ import { FlatMaterial, getAttributeData, Light, Mesh3D, View3D, type BaseMateria
 import { Texture, TextureSource } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf } from '../src/camera/pose';
+import { LYING } from '../src/camera/stance';
 import type { Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
@@ -222,7 +223,7 @@ describe('World3D in its room', () => {
   const model = (over: Partial<FurnitureModel> = {}): FurnitureModel =>
     ({ shapes: [], labels: [], placardShapes: [], placardLabels: [], ...over });
   const pose: CardPose = {
-    x: 600, y: 700, rotation: 0.4, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 },
+    x: 600, y: 700, rotation: 0.4, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
     texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
     chrome: { counters: [], tapped: true, faceDown: false, pt: '2/2' },
   };

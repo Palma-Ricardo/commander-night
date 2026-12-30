@@ -8,7 +8,8 @@ import type { CardPose } from '../card-pose';
 /** Top left, top right, bottom right, bottom left, as the card itself is read. */
 export type Quad = readonly [Point, Point, Point, Point];
 
-/** A card's face on the screen. `size` is its texture's. */
+/** A lying card's face on the screen, turned by its rotation and its facing. `size` is its
+ *  texture's. */
 export function cardQuad(pose: CardPose, size: Size, project: Projector): Quad {
   return paddedQuad(pose, size, project, 0, 0);
 }
@@ -18,8 +19,9 @@ export function paddedQuad(pose: CardPose, size: Size, project: Projector, padX:
   const w = (size.w * pose.scale * pose.stretch.x) / 2 + padX;
   const h = (size.h * pose.scale * pose.stretch.y) / 2 + padY;
   const cy = pose.y - pose.lift;
-  const cos = Math.cos(pose.rotation);
-  const sin = Math.sin(pose.rotation);
+  const turn = pose.rotation + pose.facing;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
   // a corner from unit signs (sx, sy) ∈ {−1, +1}, rotated, placed and projected
   const corner = (sx: number, sy: number): Point => {
     const x = sx * w;
@@ -44,7 +46,7 @@ export function pointInQuad(p: Point, q: Quad): boolean {
 }
 
 /** The topmost card at a point. `order` is bottom to top; a key with no quad is not drawn. */
-export function pickCard(p: Point, order: readonly string[], quads: ReadonlyMap<string, Quad>): string | undefined {
+export function pickCard(p: Point, order: readonly string[], quads: ReadonlyMap<string, Quad | undefined>): string | undefined {
   return order.findLast(key => {
     const quad = quads.get(key);
     return quad !== undefined && pointInQuad(p, quad);

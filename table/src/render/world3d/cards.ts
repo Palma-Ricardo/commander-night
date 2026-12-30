@@ -1,27 +1,30 @@
-// A CardPose on the 3D table: the face lies on the felt, turned to its controller, with
-// its halo and glow under it and a flash over it. The badges are an overlay: upright on
-// the screen, at the viewer's corners of the card, however the card or the camera turns.
+// A CardPose on the 3D table: the face, with its halo and glow under it and a flash over
+// it. On the felt it is turned to its controller, and the badges are an overlay: upright on
+// the screen, at the viewer's corners of the card, however the card or the camera turns. A
+// card in the air has them in its own plane, like all the rest, and may have a back.
 // All of it is blended, and drawn in the painter's order (`renderOrder`).
 
-import { FlatMaterial, Mesh3D, type Container3D, type PlaneGeometry } from '@pixi/3d';
+import { FlatMaterial, Mesh3D, Quaternion, Vector3, type Container3D, type PlaneGeometry } from '@pixi/3d';
 import { Container, Graphics, Rectangle, Sprite, Text, Texture, type Renderer } from 'pixi.js';
-import type { CameraPose } from '../../camera/pose';
+import { project, type CameraPose, type Projected } from '../../camera/pose';
+import { corners, type Placed } from '../../camera/stance';
 import type { Point, Rect, Size } from '../../layout/types';
 import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
 import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
 import { FREE_TREE } from '../free';
 import {
-  FLAT, inWindow, labelRect, RASTER_MAX_RATIO, rasterLabel, sharpEnough, standTile, type SoftImage, type UprightView,
+  cameraTurn, faceInWindow, inWindow, labelRect, RASTER_MAX_RATIO, rasterLabel, sharpEnough, standTile,
+  type SoftImage, type UprightView,
 } from './surfaces';
 
-/** Where a card's face lies: its center, its turn about the table's up axis (clockwise
- *  as seen from above, like a pose's rotation) and its extent. */
+/** Where a card's face is: its center, its turn in its own plane (clockwise as it is read,
+ *  like a pose's rotation) and its extent. */
 export function cardTransform3d(
   pose: CardPose,
 ): { x: number; y: number; z: number; yaw: number; sx: number; sz: number } {
   return {
     x: pose.x,
-    y: 0,
+    y: pose.height,
     // `lift` is a slide on the table, not a height (see tableToWorld3d).
     z: pose.y - pose.lift,
     yaw: pose.rotation + pose.facing,
@@ -29,6 +32,24 @@ export function cardTransform3d(
     sz: pose.texture.height * pose.scale * pose.stretch.y,
   };
 }
+
+/** The card in space, for what is asked of its corners. */
+export function placed(pose: CardPose): Placed {
+  const { x, z, yaw: rotation, sx: w, sz: h } = cardTransform3d(pose);
+  return { x, y: z, height: pose.height, yaw: pose.yaw, pitch: pose.pitch, rotation, w, h };
+}
+
+/** Whether a card is in the air rather than on the table. */
+export const floating = ({ layer }: CardPose): boolean => layer !== 0;
+
+/** A card's turn in space: as a camera with its yaw and pitch, then in its own plane.
+ *  With `cardTransform3d` that is where its tiles go. */
+function turnOf(pose: CardPose): Quaternion {
+  return cameraTurn(pose)
+    .multiply(new Quaternion().setFromAxisAngle({ x: 0, y: 0, z: 1 }, -(pose.rotation + pose.facing)));
+}
+/** To its other side, on top of that. */
+const ABOUT = new Quaternion().setFromAxisAngle({ x: 0, y: 1, z: 0 }, Math.PI);
 
 /** Where on the table a badge is pinned: on the edge of the card, toward its `corner` (−1
  *  or 1 on each axis, 0,0 for the middle) as the viewer sees it, from a camera turned by
@@ -135,7 +156,8 @@ export function rasterStep(scale: number): number {
 
 /** Places in the painter's order that each card takes up. */
 export const CARD_STRIDE = 8;
-const PLACE = { glow: 0, halo: 1, face: 2, flash: 3, badges: 4 } as const;
+// The back can share the face's place: only one of them is ever seen.
+const PLACE = { glow: 0, halo: 1, face: 2, back: 2, flash: 3, badges: 4 } as const;
 
 /** A tile with a material of its own, and the shared picture on it if it has one. */
 class Piece {
@@ -149,7 +171,7 @@ class Piece {
 
   constructor(parent: Container3D, geometry: PlaneGeometry, private readonly place: number, texture: Texture = Texture.WHITE) {
     this.material = new FlatMaterial({ baseColorTexture: texture, alphaMode: 'blend' });
-    this.tile = new Mesh3D({ geometry, material: this.material, rotation: FLAT, parent });
+    this.tile = new Mesh3D({ geometry, material: this.material, parent });
   }
 
   order(base: number): void { this.tile.renderOrder = base + this.place; }
@@ -193,9 +215,11 @@ export class CardView3D {
   private glow?: Piece;
   private halo?: Piece;
   private flash?: Piece;
+  private back?: Piece;
   private chrome?: CardChrome;
-  /** `middle` and `size` are where a badge was last drawn on the screen. */
-  private badges: { badge: Badge; piece: Piece; middle?: Point; size?: Size }[] = [];
+  /** `middle` and `size` are where a badge was last drawn on the screen; one in the card's
+   *  own plane has none. */
+  private badges: { badge: Badge; piece: Piece; middle?: Point | undefined; size?: Size | undefined }[] = [];
   private base = 0;
   /** What it was last drawn from. */
   pose: CardPose;
@@ -210,8 +234,11 @@ export class CardView3D {
     this.face = new Piece(parent, geometry, PLACE.face, pose.texture);
   }
 
-  /** What the face shows. The cache may not destroy it before the next `apply`. */
-  get texture(): Texture { return this.pose.texture; }
+  /** What its two sides show. The cache may not destroy them before the next `apply`. */
+  get textures(): Texture[] {
+    const { texture, back } = this.pose;
+    return back === undefined ? [texture] : [texture, back];
+  }
 
   /** Take `CARD_STRIDE` places in the painter's order from `base` up. */
   order(base: number): void {
@@ -239,15 +266,19 @@ export class CardView3D {
     const { x, z } = cardTransform3d(this.pose);
     const reach = this.pose.texture.width + this.pose.texture.height;   // past any halo, and any turn
     const r = reach * this.pose.scale;
-    const box = { x: x - r, y: z - r, w: 2 * r, h: 2 * r };
+    const air = floating(this.pose);
+    const around = (from: CameraPose): boolean => (air
+      ? faceInWindow(corners({ ...placed(this.pose), w: 2 * r, h: 2 * r }), from, viewport)
+      : inWindow({ x: x - r, y: z - r, w: 2 * r, h: 2 * r }, from, viewport));
+    const center = (): Point => (air ? inSpace(this.pose, world) : undefined) ?? world.toScreen({ x, y: z });
     return soft.flatMap(piece => {
       const { middle, size } = this.badges.find(b => b.piece === piece) ?? {};
-      const seen = pose === undefined || (middle === undefined || size === undefined ? inWindow(box, pose, viewport)
+      const seen = pose === undefined || (middle === undefined || size === undefined ? around(pose)
         : Math.abs(middle.x - viewport.w / 2) < (viewport.w + size.w) / 2
           && Math.abs(middle.y - viewport.h / 2) < (viewport.h + size.h) / 2);
       if (!seen) return [];
       const raster = (): void => { piece.sharp = true; this.draw(world); };
-      return [{ at: middle ?? world.toScreen({ x, y: z }), raster }];
+      return [{ at: middle ?? center(), raster }];
     });
   }
 
@@ -257,13 +288,15 @@ export class CardView3D {
     const { material } = this.face;
     if (material.textures.baseColor !== texture) material.textures.baseColor = texture;
     this.face.paint(pose.tint, alpha * fade);
-    const at = cardTransform3d(pose);
+    const at = { ...cardTransform3d(pose), turn: turnOf(pose) };
     lay(this.face.tile, at, at.sx, at.sz);
+    this.drawBack(pose, at);
 
     // screen px per texture px, as the 2D view has it
-    const scale = pose.scale * world.scaleAt({ x: at.x, y: at.z });
-    if (scale === 0) {   // its middle is behind the eye: whatever else shows is the bare face
-      for (const piece of this.pieces()) show(piece, piece === this.face);
+    const scale = pose.scale * (floating(pose)
+      ? inSpace(pose, world)?.scale ?? 0 : world.scaleAt({ x: at.x, y: at.z }));
+    if (scale === 0) {   // its middle is behind the eye: whatever else shows is the bare card
+      for (const piece of this.pieces()) if (piece !== this.back) show(piece, piece === this.face);
       return;
     }
     const finest = world.pose === undefined ? Infinity
@@ -301,11 +334,24 @@ export class CardView3D {
     }
     show(this.flash, flash > 0);
 
-    this.drawBadges(pose, world, scale, exact);
+    this.drawBadges(pose, at, world, scale, exact);
+  }
+
+  private drawBack({ back, tint, alpha, fade }: CardPose, at: At): void {
+    show(this.back, back !== undefined);
+    if (back === undefined) {
+      // The cache may destroy the one it had.
+      if (this.back !== undefined) this.back.material.textures.baseColor = Texture.WHITE;
+      return;
+    }
+    this.back ??= this.piece(PLACE.back);
+    if (this.back.material.textures.baseColor !== back) this.back.material.textures.baseColor = back;
+    this.back.paint(tint, alpha * fade);
+    lay(this.back.tile, { ...at, turn: at.turn.clone().multiply(ABOUT) }, at.sx, at.sz);
   }
 
   /** `exact` is the resolution at which a badge's picture is as large as the badge. */
-  private drawBadges(pose: CardPose, world: UprightView, scale: number, exact: number): void {
+  private drawBadges(pose: CardPose, card: At, world: UprightView, scale: number, exact: number): void {
     // At rest a badge is drawn pixel for pixel, as its text is a few px tall. Cards in one
     // row are at one scale, so they still share.
     const resolutions = { resolution: Math.round(exact * 1000) / 1000, passing: rasterStep(exact) };
@@ -331,6 +377,12 @@ export class CardView3D {
       const { corner } = badge;
       const rect = piece.show(this.bakes, badge.key, resolutions, world.pose, badge.make);
       piece.paint(0xffffff, pose.alpha * pose.fade);
+      if (floating(pose)) {
+        shown.middle = shown.size = undefined;
+        show(piece, true);
+        layBadge(piece.tile, card, rect, corner, pose);
+        continue;
+      }
       const pin = chromeAnchor(pose, size, corner, world.pose?.yaw ?? 0);
       if (world.scaleAt(pin) === 0) { show(piece, false); continue; }   // behind the eye
       const at = world.toScreen(pin);
@@ -354,7 +406,7 @@ export class CardView3D {
 
   private *pieces(): Iterable<Piece> {
     yield this.face;
-    for (const piece of [this.glow, this.halo, this.flash]) if (piece !== undefined) yield piece;
+    for (const piece of [this.back, this.glow, this.halo, this.flash]) if (piece !== undefined) yield piece;
     for (const { piece } of this.badges) yield piece;
   }
 
@@ -363,11 +415,27 @@ export class CardView3D {
   }
 }
 
-/** Lay a tile on the felt at a card's center, in its turn. */
-function lay(tile: Mesh3D, { x, y, z, yaw }: ReturnType<typeof cardTransform3d>, w: number, d: number): void {
+/** A card's middle on the screen, wherever in space it is; nothing behind the eye. */
+const inSpace = (pose: CardPose, { standing, viewport }: UprightView): Projected | undefined =>
+  project(standing, viewport, { x: pose.x, y: pose.height, z: pose.y - pose.lift });
+
+type At = ReturnType<typeof cardTransform3d> & { turn: Quaternion };
+
+/** Put a tile at a card's center, in its turn. Never by its Euler angles, which would undo
+ *  the quaternion. */
+function lay(tile: Mesh3D, { x, y, z, turn }: Omit<At, 'yaw' | 'sx' | 'sz'>, w: number, h: number): void {
   tile.position.set(x, y, z);
-  tile.rotation.set(FLAT.x, 0, -yaw);   // about its own up, which turns the other way
-  tile.scale.set(w, d, 1);
+  tile.quaternion = turn;
+  tile.scale.set(w, h, 1);
+}
+
+/** Put a badge on the card itself, by its `corner`. `rect` is its picture's place on the
+ *  card, in texture px from the middle. */
+function layBadge(tile: Mesh3D, card: At, rect: Rect, corner: Point, { scale, texture }: CardPose): void {
+  const right = rect.x + rect.w / 2 + corner.x * (card.sx / scale - texture.width) / 2;
+  const down = rect.y + rect.h / 2 + corner.y * (card.sz / scale - texture.height) / 2;
+  const off = new Vector3(right * scale, -down * scale, 0).applyQuaternion(card.turn);
+  lay(tile, { x: card.x + off.x, y: card.y + off.y, z: card.z + off.z, turn: card.turn }, rect.w * scale, rect.h * scale);
 }
 
 function show(piece: Piece | undefined, visible: boolean): void {

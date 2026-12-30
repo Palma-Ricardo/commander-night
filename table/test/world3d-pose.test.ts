@@ -8,6 +8,7 @@ import { Texture, TextureSource, type Container, type Text } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, project, type CameraPose, type CameraShot } from '../src/camera/pose';
+import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { seatLayouts, TAP_ANGLE, WORLD } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
@@ -27,7 +28,7 @@ const PRESET = camera(TABLE_VIEW, VP);
 const image = (w = FACE.w, h = FACE.h): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
 const bare: CardChrome = { counters: [], tapped: false, faceDown: false };
 const card = (over: Partial<CardPose> = {}): CardPose => ({
-  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 },
+  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0, chrome: bare, ...over,
 });
 

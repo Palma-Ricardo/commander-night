@@ -19,6 +19,8 @@ export interface WorldRenderer extends Projector {
   /** Everything the renderer draws; the bottom of the stage. The scene listens for the
    *  pointer here, and asks `pick` what it met: nothing inside is an event target. */
   readonly view: Container;
+  /** Whether a card can have a height and stand: the 3D table. */
+  readonly deep: boolean;
   readonly effects: WorldEffects;
 
   /** Draw a card, creating it if the key is new. */

@@ -1,16 +1,20 @@
 // What is under a point on the table: the shared geometry, the 2D renderer's answer
 // from it, and the scene's.
 
-import { Texture } from 'pixi.js';
+import { View3D } from '@pixi/3d';
+import { Texture, TextureSource } from 'pixi.js';
 import type { GameState, Id, PromptStoreState } from '@night/core';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { poseOf, project, type CameraPose } from '../src/camera/pose';
+import { LYING } from '../src/camera/stance';
 import { spotToWorld } from '../src/layout/board-rect';
 import type { Point } from '../src/layout/types';
 import { seatLayouts, WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { cardQuad, pickCard, pointInQuad, type Quad } from '../src/render/world/geometry';
 import { World2D } from '../src/render/world/World2D';
+import { World3D } from '../src/render/world3d/World3D';
 import type { Projector } from '../src/scene/interaction';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
@@ -20,7 +24,7 @@ standInCanvas();
 const FACE = { w: 200, h: 280 };
 
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
-  x: 0, y: 0, rotation: 0, facing: 0, scale: 1, restScale: 1, lift: 0, stretch: { x: 1, y: 1 },
+  x: 0, y: 0, rotation: 0, facing: 0, scale: 1, restScale: 1, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: Texture.WHITE, tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
   chrome: { counters: [], tapped: false, faceDown: false }, ...over,
 });
@@ -41,6 +45,11 @@ describe('a card\u2019s quad', () => {
     const side = { x: 130, y: 90 };
     expect([pointInQuad(corner, upright), pointInQuad(corner, tapped)]).toEqual([true, false]);
     expect([pointInQuad(side, upright), pointInQuad(side, tapped)]).toEqual([false, true]);
+  });
+
+  it('turns with a card that is easing its half turn', () => {
+    const quad = cardQuad(pose({ facing: Math.PI / 2 }), { w: 200, h: 100 }, FLAT);
+    expect([pointInQuad({ x: 0, y: 80 }, quad), pointInQuad({ x: 80, y: 0 }, quad)]).toEqual([true, false]);
   });
 
   it('holds nothing when the card has no size', () => {
@@ -99,6 +108,88 @@ describe('World2D.pick', () => {
     }
     expect(world.pick(world.toScreen({ x: -20, y: 1000 }))).toBeUndefined();
     expect(world.pick(world.toScreen({ x: 1000, y: WORLD.h + 20 }))).toBeUndefined();
+  });
+});
+
+describe('World2D', () => {
+  it('ignores the facing, which is the 3D table\u2019s', () => {
+    const world = new World2D(() => Texture.WHITE);
+    const texture = cardFace();
+    world.putCard('a', pose({ texture, x: 1000, y: 1000 }));
+    world.putCard('b', pose({ texture, x: 1000, y: 1000, facing: 1 }));
+    expect(world.cardQuad('b')).toEqual(world.cardQuad('a'));
+    expect(world.deep).toBe(false);
+  });
+});
+
+describe('World3D.pick', () => {
+  const VP = { w: 1600, h: 900 };
+  const PRESET = camera(TABLE_VIEW, VP);
+  const image = (w = 200, h = 280): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
+  const mount = () => {
+    const world = new World3D({
+      bakeFelt: () => image(), roomImages: () => ({ floor: image(), wall: image() }), labelTexture: () => image(8, 8),
+      bake: () => ({ texture: image(8, 8), rect: { x: 0, y: 0, w: 8, h: 8 } }),
+      resolution: () => 1, now: () => 0, lookHeld: () => false,
+    }, () => new View3D({ width: VP.w, height: VP.h }));
+    world.setCamera({ preset: PRESET }, VP);
+    return world;
+  };
+  const texture = image();
+  const AIR = { x: 1200, y: 900, height: 200 };
+  const onScreen = (shot: CameraPose = poseOf(PRESET, VP)): Point =>
+    project(shot, VP, { x: AIR.x, y: AIR.height, z: AIR.y })!;
+
+  it('finds a card in the air over the one lying under it on the screen', () => {
+    const world = mount();
+    expect(world.deep).toBe(true);
+    const p = onScreen();
+    const under = world.toWorld(p)!;
+    world.putCard('air', pose({ ...AIR, texture, layer: 1 }));
+    world.putCard('table', pose({ ...under, texture }));   // later in the order
+    expect(world.pick(p)).toEqual({ kind: 'card', key: 'air' });
+    expect(world.cardsAt(p)).toEqual(['air', 'table']);
+    // Not where it would lie if it were on the table.
+    world.removeCard('table');
+    expect(world.pick(world.toScreen({ x: AIR.x, y: AIR.y + 135 }))?.kind).toBe('felt');
+    world.putCard('air', pose({ ...AIR, height: 0, texture }));   // laid down
+    expect(world.pick(world.toScreen({ x: AIR.x, y: AIR.y + 135 }))).toEqual({ kind: 'card', key: 'air' });
+  });
+
+  it('finds the later of two in the air, but a higher layer before either', () => {
+    const world = mount();
+    const p = onScreen();
+    for (const key of ['a', 'b']) world.putCard(key, pose({ ...AIR, texture, layer: 1 }));
+    expect(world.cardsAt(p)).toEqual(['b', 'a']);
+    world.setCardOrder(['b', 'a']);
+    expect(world.pick(p)).toEqual({ kind: 'card', key: 'a' });
+    world.putCard('b', pose({ ...AIR, texture, layer: 2 }));
+    expect(world.cardsAt(p)).toEqual(['b', 'a']);
+  });
+
+  it('gives what is behind a hand card seen from behind', () => {
+    const world = mount();
+    const eye = { x: AIR.x, y: 500, z: AIR.y - 600 };
+    const shot: CameraPose = { ...poseOf(PRESET, VP), eye, yaw: Math.PI, pitch: -0.4, viewOffset: { x: 0, y: 0 } };
+    world.setCamera({ preset: PRESET, pose: shot }, VP);
+    const p = onScreen(shot);
+    const hand = pose({ ...AIR, texture, pitch: 0, layer: 2 });
+    world.putCard('table', pose({ ...world.toWorld(p)!, texture }));
+    world.putCard('hand', hand);
+    expect(world.pick(p)).toEqual({ kind: 'card', key: 'table' });
+    world.removeCard('table');
+    expect(world.pick(p)?.kind).toBe('felt');
+    world.putCard('hand', { ...hand, yaw: Math.PI });
+    expect(world.pick(p)).toEqual({ kind: 'card', key: 'hand' });
+    world.putCard('hand', { ...hand, layer: 1 });   // a pile card has no side to hide
+    expect(world.pick(p)).toEqual({ kind: 'card', key: 'hand' });
+  });
+
+  it('finds a card easing its half turn where it is drawn', () => {
+    const world = mount();
+    world.putCard('a', pose({ texture: image(200, 100), x: 1000, y: 1000, facing: Math.PI / 2 }));
+    expect(world.pick(world.toScreen({ x: 1000, y: 1080 }))).toEqual({ kind: 'card', key: 'a' });
+    expect(world.pick(world.toScreen({ x: 1080, y: 1000 }))?.kind).toBe('felt');
   });
 });
 
