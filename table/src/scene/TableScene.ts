@@ -2314,8 +2314,8 @@ export class TableScene implements DirectorSink {
   /** What a point-drag release landed on, as an id the shared affordance/intent
    *  layer can judge (§5.1: "a nameplate, quadrant, or planeswalker/battle" —
    *  §5.3 blockers: the attacking creature). Precedence: a live candidate of the
-   *  pending chooseTargets, topmost first (screen card → card of the pile → placard → felt card) → the
-   *  placard of a player being attacked → a nameplate's player → any other actor
+   *  pending chooseTargets, topmost first (screen card → card of the pile → placard →
+   *  felt card) → the placard of a player being attacked → a nameplate's player → any other actor
    *  hit → the quadrant's seat. The legality check stays with pointTarget/the intent
    *  buffer — an off-target drop records an intent that expires harmlessly.
    *  So a card of the pile that is no candidate leaves the drop to a placard beneath it,
@@ -2331,7 +2331,7 @@ export class TableScene implements DirectorSink {
     let anyHit: Id | undefined;
     for (const a of this.cardsForDrop(p)) {
       if (a.objectId === undefined || a.objectId === sourceId) continue;
-      if (candidates?.has(a.objectId) === true 
+      if (candidates?.has(a.objectId) === true
         && (onPlacard === undefined || a.space === 'screen' || inPile(a.placement))) return a.objectId;
       anyHit ??= a.objectId;
     }
