@@ -150,9 +150,10 @@ const SCRYFALL_URL = /^https?:\/\/([^/]+\.)?scryfall\.(com|io)\//;
 
 const switched = new WeakSet<BrowserContext>();
 
-/** Every page of this context asks for the table under test (NIGHT_RENDERER). The
- *  switch goes into the address as each document starts, before the client reads it,
- *  so it is there after a reload or a `history.replaceState` too. Call before goto. */
+/** Every page of this context asks for the table under test (NIGHT_RENDERER), unless its
+ *  address already names one. The switch goes into the address as each document starts,
+ *  before the client reads it, so it is there after a reload or a `history.replaceState`
+ *  too. Call before goto. */
 export async function useRenderer(page: Page): Promise<void> {
   const context = page.context();
   if (RENDERER === '2d' || switched.has(context)) return;
@@ -160,20 +161,21 @@ export async function useRenderer(page: Page): Promise<void> {
   await context.addInitScript(() => {
     if (!location.protocol.startsWith('http')) return;     // about:blank
     const url = new URL(location.href);
+    if (url.searchParams.has('renderer')) return;
     url.searchParams.set('renderer', '3d');
     history.replaceState(history.state, '', url);
   });
 }
 
 /** The board is up: the game store holds a state with all four seats (the board
- *  itself is drawn on the canvas, so there is no DOM to probe). In a 3D run the 3D
- *  scene is up too: `renderer` says '2d' before there is a scene and after a fallback,
- *  so a page that fell back fails here. */
+ *  itself is drawn on the canvas, so there is no DOM to probe). On a page that asks for
+ *  3D (its address, else the run) the 3D scene is up too: `renderer` says '2d' before
+ *  there is a scene and after a fallback, so a page that fell back fails here. */
 export async function waitForBoard(page: Page, timeout: number): Promise<void> {
   await expect.poll(async () => (await snapshot(page))?.seats ?? 0, { timeout }).toBe(4);
-  if (RENDERER === '2d') return;
+  if ((new URL(page.url()).searchParams.get('renderer') ?? RENDERER) !== '3d') return;
   await expect.poll(() => page.evaluate(() => window.__night!.renderer), {
-    timeout: SCENE_MS, message: 'NIGHT_RENDERER=3d, but the page is not drawing the 3D table',
+    timeout: SCENE_MS, message: 'asked for 3D, but the page is not drawing the 3D table',
   }).toBe('3d');
 }
 

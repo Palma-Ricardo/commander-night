@@ -52,13 +52,19 @@ async function shoot(page: Page, board: string, far: FarSeat, renderer: '2d' | '
 
 async function shootPair(page: Page, board: string, far: FarSeat): Promise<void> {
   const { gameId, promptId } = (await snapshot(page))!;
-  for (const renderer of ['2d', '3d'] as const) {
-    await page.evaluate(q => { history.replaceState(null, '', q); }, renderer === '3d' ? '/?renderer=3d' : '/');
+  const load = async (renderer: '2d' | '3d'): Promise<void> => {
+    await page.evaluate(q => { history.replaceState(null, '', q); }, `/?renderer=${renderer}`);
     await page.reload();
     await waitForBoard(page, STEP_MS);
     await expect.poll(async () => (await snapshot(page))!.promptId, { timeout: STEP_MS }).toBe(promptId);
     expect((await snapshot(page))!.gameId).toBe(gameId);
     await expect.poll(() => page.evaluate(() => window.__night!.renderer), { timeout: STEP_MS }).toBe(renderer);
+  };
+  // The first load may still be sent log lines, the ones after it are not: without this
+  // the two pictures would show different logs.
+  await load('2d');
+  for (const renderer of ['2d', '3d'] as const) {
+    await load(renderer);
     await shoot(page, board, far, renderer);
   }
 }
