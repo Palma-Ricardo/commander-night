@@ -382,6 +382,56 @@ describe('the placards make room for the pile', () => {
   });
 });
 
+describe('the placards and the viewport panel beside an open log', () => {
+  const LOG = 352, PANEL = 174;   // styles.css: .hud-topright and .compass
+  type Table = ReturnType<typeof setup>;
+  const resized = (t: Table, w: number, h: number): void => {
+    (t.inner.app as { screen: object }).screen = { width: w, height: h };
+    t.scene.resize();
+  };
+  /** The right end of the placard farthest to the right. */
+  const reach = (t: Table): number => Math.max(...t.scene.scene().placards.flatMap(({ rect: r }) =>
+    [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]
+      .map(([x, y]) => t.scene.scene().toScreen!({ x: x!, y: y! })!.x)));
+
+  // A far seat is framed from its own side as the near one across from it: 2 as 0.
+  it.each([[1600, 900, 0], [1600, 900, 2], [1440, 900, 0], [1440, 900, 2], [1366, 768, 0], [1280, 720, 0], [1280, 720, 2]])(
+    'keep clear of each other with a spell on the stack and its mirror hidden (%i×%i, seat %i)', (w, h, seat) => {
+      const t = setup(table(), { hidden: true });
+      resized(t, w, h);
+      t.scene.setLogInset(LOG);
+      t.scene.focusSeat(seat);
+      t.run(1000);
+      const { preset, pose } = t.inner.director.cameraShot();
+      const before = reach(t);
+      t.scene.present(table(spells(1)));
+      let last = reach(t);
+      expect(Math.abs(last - before)).toBeLessThan(1e-6);          // no jump
+      t.run(1000, () => {
+        const now = reach(t);
+        expect(Math.abs(now - last)).toBeLessThan(12);
+        last = now;
+      });
+      expect(last).toBeLessThan(w - LOG - PANEL);
+      t.scene.present(table());
+      t.run(1000);
+      expect(t.inner.director.cameraShot()).toEqual({ preset, ...(pose && { pose }) });
+    });
+
+  it('move the camera in no other case', () => {
+    const shotOf = (stack: StackItem[], { log = LOG, seat = 0, hidden = true, renderer = '3d' as RendererKind } = {}) => {
+      const t = setup(table(stack), { hidden, renderer });
+      t.scene.setLogInset(log);
+      if (seat >= 0) t.scene.focusSeat(seat); else t.scene.showTable();
+      t.run(1000);
+      return t.inner.director.lookFrom();
+    };
+    for (const how of [{ log: 0 }, { seat: 1 }, { seat: 3 }, { seat: -1 }, { renderer: '2d' as const }]) {
+      expect(shotOf(spells(1), how), JSON.stringify(how)).toEqual(shotOf([], how));
+    }
+  });
+});
+
 describe('an ask for a spell or a player, over the pile', () => {
   const PLAYERS = ['p1', 'p2', 'p3', 'p4'];
   /** A point of the pile where a placard still is: the slide has only begun. */

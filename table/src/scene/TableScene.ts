@@ -423,7 +423,7 @@ export class TableScene implements DirectorSink {
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
     this.reducedMotion = reducedMotion;
     this.director = new Director(this, {
-      viewport: this.size, reducedMotion, facing: seat => this.facingOfSeat(seat),
+      viewport: this.size, reducedMotion, facing: seat => this.facingOfSeat(seat), placardsSlide: this.world.deep,
     });
     this.app.ticker.add(t => {
       this.tick(t.deltaMS);
