@@ -89,6 +89,7 @@ export class World2D implements WorldRenderer {
     }
   }
 
+  offersHand = true;   // it has no fan
   cardQuad(key: string): Quad | undefined { return this.order.quad(key); }
   pick(screen: Point): WorldHit | undefined { return this.order.pick(screen, this); }
   cardsAt(screen: Point): string[] { return this.order.allAt(screen); }

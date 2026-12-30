@@ -74,6 +74,7 @@ const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
 export class World3D implements WorldRenderer, UprightView {
   readonly view = new Container();
   readonly deep = true;
+  offersHand = true;
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
   readonly effects = new Effects(true);
   private readonly view3d: View3D;
@@ -226,7 +227,7 @@ export class World3D implements WorldRenderer, UprightView {
         if (!floating(pose)) return false;
         const hit = hitCard(placed(pose), standing.eye, ray);
         // The back of a hand card offers nothing, and what is behind it may.
-        return hit !== undefined && (hit.front || pose.layer !== HAND);
+        return hit !== undefined && (pose.layer !== HAND || (hit.front && this.offersHand));
       })
       .map(([key, { pose }]) => ({ key, place: this.drawnAt(key, pose) }))
       .sort((a, b) => b.place - a.place)

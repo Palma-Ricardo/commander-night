@@ -27,6 +27,10 @@ export const DRAG_HOME_MS = 180;
  *  back after (ms). */
 export const ROW_FADE_MS = 150;
 
+/** How long the hand's fan on the 3D table takes to appear with the free camera, and to go
+ *  with it (ms). */
+export const FAN_FADE_MS = 150;
+
 /** How long a carousel scroll, a hand-fan scroll, or the hand making room for a
  *  dragged card settles (ms). */
 export const PAGE_TURN_MS = 160;
