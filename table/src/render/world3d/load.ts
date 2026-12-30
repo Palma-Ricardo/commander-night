@@ -19,10 +19,11 @@ import type { World3D } from './World3D';
  *  anything else. */
 export type StartFailure = 'download' | 'unsupported' | 'start';
 
-/** Thrown while the table starts, where the reason is known. */
+/** Thrown while the table starts, where the reason is known. Its message says what went wrong
+ *  too, as not every console prints an error's cause. */
 export class StartError extends Error {
-  constructor(readonly failure: StartFailure, options?: ErrorOptions) {
-    super(failure, options);
+  constructor(readonly failure: StartFailure, cause: unknown) {
+    super(`${failure}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
 }
 
@@ -56,13 +57,13 @@ export async function startApp(options: Partial<ApplicationOptions>): Promise<Ap
   try {
     await preload3d();
   } catch (cause) {
-    throw new StartError('download', { cause });
+    throw new StartError('download', cause);
   }
   const app = new Application();
   try {
     await app.init(options);
   } catch (cause) {
-    throw new StartError(await browserDraws3d() ? 'download' : 'unsupported', { cause });
+    throw new StartError(await browserDraws3d() ? 'download' : 'unsupported', cause);
   }
   return app;
 }

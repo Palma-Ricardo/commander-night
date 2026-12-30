@@ -85,7 +85,8 @@ describe('preload3d', () => {
 });
 
 describe('a Pixi app that does not start', () => {
-  /** `contexts` are the kinds a canvas of this browser can make. It has no WebGPU. */
+  /** `contexts` are the kinds a canvas of this browser can make. It has no WebGPU:
+   *  Pixi keeps that answer for good, so the browser that has it is in table-start-webgpu.test.ts. */
   async function start(contexts: string[]) {
     const t = await mount();
     t.init.mockRejectedValue(new Error('no such luck'));
@@ -96,6 +97,8 @@ describe('a Pixi app that does not start', () => {
     vi.spyOn(adapter, 'getNavigator').mockReturnValue({ userAgent: '' } as never);
     const result = await t.start();
     expect(warnings()).toEqual([expect.stringMatching(/^\[3d\] /)]);
+    // The cause, and what really went wrong, which is all a console that prints no `cause` has.
+    expect(String(warn.mock.calls[0]![1])).toBe(`Error: ${(result as { cause: string }).cause}: no such luck`);
     expect(t.init).toHaveBeenCalledTimes(1);   // no second try without the 3D library
     expect(t.appendChild).not.toHaveBeenCalled();
     return result;

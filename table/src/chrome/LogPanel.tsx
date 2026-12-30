@@ -12,11 +12,24 @@ import { hoverCard, hideHover } from './hover';
 import { inspectCard } from './inspect-store';
 import { isCompact, useCompact } from './compact';
 import { ManaText } from './ManaSymbols';
+import { startStore } from './start-store';
 
 const COLLAPSE_KEY = 'night.table.logCollapsed';
 const readCollapsed = (): boolean => {
   try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
 };
+
+/** Calls `apply` now, and again each frame until there is a table for it to tell, or it is known
+ *  that there will be none. Returns what stops it. */
+export function untilTableStarts(apply: () => void): () => void {
+  let raf = 0;
+  const tick = (): void => {
+    apply();
+    if (getActiveScene() === null && startStore.getState().failed === undefined) raf = requestAnimationFrame(tick);
+  };
+  tick();
+  return () => cancelAnimationFrame(raf);
+}
 
 export function LogPanel({ state }: { state: GameState }) {
   const entries = useStore(appStores.log, s => s.entries);
@@ -56,15 +69,11 @@ export function LogPanel({ state }: { state: GameState }) {
       root.style.setProperty('--log-inset', `${inset}px`);
       getActiveScene()?.setLogInset(inset);
     };
-    let raf = 0;
-    const tick = (): void => {
-      apply();
-      if (!collapsed && !compact && getActiveScene() === null) raf = requestAnimationFrame(tick);
-    };
-    tick();
+    let stop = (): void => {};
+    if (collapsed || compact) apply(); else stop = untilTableStarts(apply);
     window.addEventListener('resize', apply);
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       window.removeEventListener('resize', apply);
       root.style.setProperty('--rail-w', '0px');
       root.style.setProperty('--log-inset', '0px');
