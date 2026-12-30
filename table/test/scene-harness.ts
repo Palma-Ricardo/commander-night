@@ -3,11 +3,13 @@
 // (node has no canvas). `mount` never runs, so its DOM listeners are not attached.
 
 import { beforeAll } from 'vitest';
-import { BrowserAdapter, DOMAdapter, PerspectiveMesh, Texture } from 'pixi.js';
-import type { ICanvas } from 'pixi.js';
+import { BrowserAdapter, DOMAdapter, Texture, TextureSource } from 'pixi.js';
+import type { FederatedPointerEvent, ICanvas } from 'pixi.js';
 import type { CardActor } from '../src/render/CardActor';
+import { World2D } from '../src/render/world/World2D';
+import type { RendererKind } from '../src/render/world3d/load';
 import { BASE_STEP_MS, Director } from '../src/scene/Director';
-import type { FurnitureLabels } from '../src/scene/FurnitureLabels';
+import type { ScreenAnchor } from '../src/scene/interaction';
 import { TableScene } from '../src/scene/TableScene';
 
 /** Call at the top of a test file that mounts a scene. Every glyph is 8 px wide, or
@@ -33,32 +35,46 @@ export function standInCanvas(em?: number): void {
   });
 }
 
+/** A card texture of the size the real ones have. The default one is a single pixel. */
+export const cardFace = (): Texture => new Texture({ source: new TextureSource({ width: 200, height: 280 }) });
+
 interface Internals {
   app: unknown;
   textures: unknown;
-  feltTex: Texture;
-  feltMesh: PerspectiveMesh;
+  world: World2D;
   director: Director;
-  furnitureLabels: FurnitureLabels;
-  stackWorldLayer(): void;
+  listenToWorld(): void;
+  screenBounds(actor: CardActor): ScreenAnchor;
   actors: Map<string, CardActor>;
 }
 
-export function mountScene() {
+/** `face` is every card's texture, so it sets their size. With `renderer` '3d' the scene
+ *  treats `world`, still a 2D one, as the 3D table. */
+export function mountScene(
+  face: Texture = Texture.WHITE, { renderer = '2d' as RendererKind, world = new World2D(() => Texture.WHITE) } = {},
+) {
   const scene = new TableScene();
+  scene.renderer = renderer;
   const inner = scene as unknown as Internals;
   inner.app = {
     screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
   };
-  inner.textures = { face: () => Texture.WHITE, faceDown: () => Texture.WHITE };
-  inner.feltTex = Texture.WHITE;   // already baked
-  inner.feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 2, verticesY: 2 });
-  inner.stackWorldLayer();
+  inner.textures = { face: () => face, faceDown: () => face };
+  inner.world = world;
+  inner.listenToWorld();
   inner.director = new Director(scene);
   return {
     scene,
     inner,
+    /** The box around a card on the screen, whoever draws it. */
+    boundsOf: (actor: CardActor): ScreenAnchor => inner.screenBounds(actor),
+    /** Report a pointer on a card as Pixi would: to the card itself, or on the table to
+     *  the one view that listens there, which then picks the card at `event.global`. */
+    emit: (actor: CardActor, type: string, event: object): void => {
+      const view = actor.space === 'world' ? inner.world.view : actor.view;
+      view.emit(type as 'pointerdown', event as FederatedPointerEvent);
+    },
     /** Run the frame loop well past the end of any transition. */
     settle: () => { for (let t = 0; t < BASE_STEP_MS * 3; t += 16) inner.director.tick(16); },
   };

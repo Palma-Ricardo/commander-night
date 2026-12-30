@@ -7,7 +7,9 @@
     "typecheck": "tsc --noEmit",
     "table": "NIGHT_CLIENT=table playwright test",
     "table:preview": "NIGHT_CLIENT=table-preview playwright test autoplayer",
-    "scenarios": "NIGHT_SCENARIOS=1 NIGHT_CLIENT=${NIGHT_CLIENT:-table} playwright test scenarios/"
+    "scenarios": "NIGHT_SCENARIOS=1 NIGHT_CLIENT=${NIGHT_CLIENT:-table} playwright test scenarios/",
+    "scenarios:3d": "NIGHT_RENDERER=3d npm run scenarios",
+    "parity": "NIGHT_SCENARIOS=1 playwright test parity/"
   },
   "dependencies": {
     "@night/core": "*"

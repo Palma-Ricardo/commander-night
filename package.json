@@ -14,9 +14,15 @@
     "e2e:table": "npm run table -w @night/e2e",
     "e2e:table:preview": "npm run table:preview -w @night/e2e",
     "e2e:scenarios": "npm run scenarios -w @night/e2e",
-    "scenario:up": "scripts/scenario-stack.sh up",
-    "scenario:down": "scripts/scenario-stack.sh down",
-    "scenario:status": "scripts/scenario-stack.sh status"
+    "e2e:scenarios:3d": "npm run scenarios:3d -w @night/e2e",
+    "e2e:parity": "npm run parity -w @night/e2e",
+    "stack:start": "scripts/stack.sh start",
+    "stack:stop": "scripts/stack.sh stop",
+    "stack:restart": "scripts/stack.sh restart",
+    "stack:status": "scripts/stack.sh status",
+    "scenario:up": "scripts/stack.sh start --test",
+    "scenario:down": "scripts/stack.sh stop",
+    "scenario:status": "scripts/stack.sh status"
   },
   "overrides": {
     "react": "19.2.7",

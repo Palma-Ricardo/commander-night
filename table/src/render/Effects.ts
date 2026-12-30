@@ -1,17 +1,13 @@
-// The transient-effects layer (design §9). Everything that is *not* a persistent
-// card actor — dust rings, mana pips, damage numbers, impact flashes, combat
-// arrows, trigger ribbons + ghosts, the phase ribbon, the life vignette, and the
-// screen-shake impulse — lives here, spawned by TableScene from the §7.1 events
-// and torn down when its lifetime runs out. Two Pixi containers: `worldFx` sits
-// among the actors and keystones with the felt (each effect re-projects its own
-// anchor every frame through the scene's Projector); `screenFx` is fixed overlay
-// (vignette, phase ribbon) that never projects. Shake is a scalar the scene reads
-// and applies to the whole stage.
+// The effects on the table itself (design §9): everything there that is *not* a
+// persistent card actor — dust rings, mana pips, damage numbers, impact flashes,
+// combat arrows, trigger ribbons + ghosts. TableScene spawns them from the §7.1
+// events through the world renderer, and each is torn down when its lifetime runs
+// out. They sit above the cards and keystone with the felt: each effect re-projects
+// its own anchor every frame. The ones that cover the screen are in ScreenEffects.
 //
-// Pixi-owned, so it stays out of the headless tiers — the scene is the only
-// caller. Deterministic where it matters (no Math.random on anything that must be
-// stable across frames); the small spawn jitter here is per-effect and one-shot,
-// so a plain counter-seeded value is fine.
+// Deterministic where it matters (no Math.random on anything that must be stable
+// across frames); the small spawn jitter here is per-effect and one-shot, so a plain
+// counter-seeded value is fine.
 
 import {
   Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture, type TextureSource, PerspectiveMesh,
@@ -20,12 +16,11 @@ import type { Point } from '../layout/types';
 import type { Projector } from '../scene/interaction';
 import { PING_MS, PING_RADIUS, PING_WIDTH } from '../tuning';
 import { FREE_TREE } from './free';
+import type { WorldEffects } from './world/WorldRenderer';
 
-/** One live effect. `render` positions its node(s) for the current camera; world
- *  effects project `anchor` through `proj`, screen effects ignore it. */
+/** One live effect. `render` positions its node(s) for the current camera. */
 interface Fx {
   readonly node: Container;
-  readonly screen: boolean;
   /** The cached card texture this effect draws, borrowed: the cache must not evict it. */
   readonly source?: TextureSource;
   /** The node's textures are this effect's own cuts of `source`, freed along with it. */
@@ -34,35 +29,12 @@ interface Fx {
   render(proj: Projector): void;
 }
 
-interface Size { w: number; h: number }
-
-/** The live phase ribbon: one band, re-labelled in place as phases advance. */
-interface Ribbon { band: Container; bg: Graphics; label: Text; t: number }
-
 const DUST = 0xd8c9a0;      // warm felt dust
 const CHALK = 0xf0ead6;     // combat arrow
 const DMG = 0xff5a48;       // damage number
 
-// Phase-ribbon geometry + clock. It reads as prose, so it holds far longer than a
-// particle: fade in, a long steady hold, fade out.
-const RIBBON_H = 42;
-const RIBBON_TTL = 1700;
-const RIBBON_IN = 180;
-const RIBBON_OUT = 300;
-// Phases that are superseded inside this window never render at all, and a label
-// already up holds RIBBON_DWELL before it can be relabelled. XMage walks
-// untap→upkeep→draw→main in one burst, so without them the ribbon strobes through
-// two or three labels before settling. Last-in wins while we wait, so the ribbon
-// never trails the game by more than one dwell.
-const RIBBON_COALESCE = 170;
-const RIBBON_DWELL = 520;
 const ease = (t: number): number => 1 - (1 - t) ** 3;
 const clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t);
-
-/** Fade in, long hold, fade out — the ribbon's whole envelope, by age in ms. */
-const ribbonAlpha = (t: number): number => clamp01(
-  t < RIBBON_IN ? t / RIBBON_IN
-    : t > RIBBON_TTL - RIBBON_OUT ? (RIBBON_TTL - t) / RIBBON_OUT : 1);
 
 /** Destroy an effect's node. A shard's `Texture` listens on the card's shared source,
  *  so it has to be destroyed too, but never the source itself: the card owns that. */
@@ -70,33 +42,23 @@ function freeFx(fx: Fx): void {
   fx.node.destroy(fx.ownsTextures === true ? { ...FREE_TREE, texture: true, textureSource: false } : FREE_TREE);
 }
 
-export class Effects {
+export class Effects implements WorldEffects {
   readonly worldFx = new Container();
-  readonly screenFx = new Container();
   private readonly list: Fx[] = [];
-  private shake = 0;          // current shake amplitude in screen px, decays each frame
-  private seed = 0;           // one-shot jitter source (never used for frame-stable values)
-  // The phase ribbon is a *single* slot, not a spawn: a second phase reuses the
-  // live band (swap the label, restart the hold) instead of stacking another
-  // translucent slab and a second label on top of the first.
-  private ribbon?: Ribbon;
-  private pendingRibbon?: { text: string; viewport: Size; inset: number; wait: number };
+  private seed = 0;   // one-shot jitter source (never used for frame-stable values)
 
-  constructor() {
+  /** `faced`: a card's effects turn with it. The 2D table draws every card upright. */
+  constructor(private readonly faced = false) {
     this.worldFx.eventMode = 'none';
-    this.screenFx.eventMode = 'none';
   }
 
   private add(fx: Fx): void {
-    (fx.screen ? this.screenFx : this.worldFx).addChild(fx.node);
+    this.worldFx.addChild(fx.node);
     this.list.push(fx);
   }
 
-  /** Advance every effect; drop the finished ones. Also decays the shake. */
+  /** Advance every effect; drop the finished ones. */
   update(dtMs: number): void {
-    this.advancePendingRibbon(dtMs);
-    this.shake *= Math.exp(-dtMs / 90);
-    if (this.shake < 0.3) this.shake = 0;
     for (let i = this.list.length - 1; i >= 0; i--) {
       if (!this.list[i]!.update(dtMs)) {
         freeFx(this.list[i]!);
@@ -110,23 +72,23 @@ export class Effects {
     for (const fx of this.list) if (fx.source !== undefined) yield fx.source;
   }
 
-  /** Project every world effect for this frame's camera; screen effects self-place. */
+  /** Project every effect for this frame's camera. */
   render(proj: Projector): void {
     for (const fx of this.list) fx.render(proj);
   }
 
+  /** The corners of a card lying at `at` with its half extents, as a mesh takes them. */
+  private lay(mesh: PerspectiveMesh, proj: Projector, at: Point, hw: number, hh: number, facing: number): void {
+    const cos = this.faced ? Math.cos(facing) : 1;
+    const sin = this.faced ? Math.sin(facing) : 0;
+    const c = (dx: number, dy: number): Point =>
+      proj.toScreen({ x: at.x + dx * hw * cos - dy * hh * sin, y: at.y + dx * hw * sin + dy * hh * cos });
+    const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);
+    mesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
+  }
+
   /** Whether any effect is on screen, and so needs re-rendering every frame. */
   get active(): boolean { return this.list.length > 0; }
-
-  /** The current screen-shake offset (design §9: scaled to damage). The scene adds
-   *  this to the stage each frame; it decays on its own. */
-  shakeOffset(): Point {
-    if (this.shake === 0) return { x: 0, y: 0 };
-    // A fixed high-frequency wobble, phase-varied per axis — deterministic given
-    // the amplitude, so no Math.random in the frame path.
-    const p = this.seed;
-    return { x: Math.sin(p * 12.9) * this.shake, y: Math.cos(p * 7.3) * this.shake };
-  }
 
   // ── spawns (design §9) ───────────────────────────────────────────────────────
 
@@ -136,7 +98,7 @@ export class Effects {
     let t = 0;
     const ttl = 380;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = clamp01(t / ttl);
@@ -154,7 +116,7 @@ export class Effects {
     const g = new Graphics();
     let t = 0;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < PING_MS,
       render: proj => {
         const k = clamp01(t / PING_MS);
@@ -173,7 +135,7 @@ export class Effects {
     let t = 0;
     const ttl = 520;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = ease(clamp01(t / ttl));
@@ -199,7 +161,7 @@ export class Effects {
     let t = 0;
     const ttl = 900;
     this.add({
-      node: label, screen: false,
+      node: label,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = clamp01(t / ttl);
@@ -226,7 +188,7 @@ export class Effects {
     let t = 0;
     const ttl = 720;
     this.add({
-      node: label, screen: false,
+      node: label,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = clamp01(t / ttl);
@@ -246,7 +208,7 @@ export class Effects {
     let t = 0;
     const ttl = 200;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = clamp01(t / ttl);
@@ -266,7 +228,7 @@ export class Effects {
     const grow = 220;
     const ttl = 1500;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const draw = ease(clamp01(t / grow));
@@ -296,7 +258,7 @@ export class Effects {
     let t = 0;
     const ttl = 620;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = clamp01(t / ttl);
@@ -315,23 +277,22 @@ export class Effects {
   }
 
   /** An ephemeral ghost of a permanent that flies to the stack and fades — a
-   *  triggered/activated ability, so the real card never moves (design §9). */
-  ghost(texture: Texture, from: Point, to: Point, scale: number): void {
+   *  triggered/activated ability, so the real card never moves (design §9).
+   *  `facing` is the permanent's. */
+  ghost(texture: Texture, from: Point, to: Point, scale: number, facing = 0): void {
     const mesh = new PerspectiveMesh({ texture, verticesX: 4, verticesY: 4 });
     let t = 0;
     const ttl = 640;
     const hw = texture.width * scale / 2;
     const hh = texture.height * scale / 2;
     this.add({
-      node: mesh, screen: false, source: texture.source,
+      node: mesh, source: texture.source,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = ease(clamp01(t / ttl));
         const w = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k - 50 * Math.sin(Math.PI * k) };
         const sc = 1 - 0.35 * k;
-        const c = (dx: number, dy: number): Point => proj.toScreen({ x: w.x + dx * hw * sc, y: w.y + dy * hh * sc });
-        const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);
-        mesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
+        this.lay(mesh, proj, w, hw * sc, hh * sc, facing);
         mesh.alpha = 0.7 * (1 - clamp01((k - 0.4) / 0.6));
         mesh.tint = 0xbfd0ff;   // faint cold ghost tint
       },
@@ -342,14 +303,15 @@ export class Effects {
    *  `ghost` this one *arrives*: it holds full opacity for the flight and dissolves
    *  only in the last fifth, where the fan it joins is already drawn — so it reads
    *  as a card being taken, not as a spirit passing through. Used for an opponent's
-   *  draw when their fan is at the #11 cap and gains no back of its own. */
-  flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl = 420): void {
+   *  draw when their fan is at the #11 cap and gains no back of its own. `facing` is
+   *  that of the fan. */
+  flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl = 420, facing = 0): void {
     const mesh = new PerspectiveMesh({ texture, verticesX: 4, verticesY: 4 });
     let t = 0;
     const hw = texture.width * scale / 2;
     const hh = texture.height * scale / 2;
     this.add({
-      node: mesh, screen: false, source: texture.source,
+      node: mesh, source: texture.source,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = ease(clamp01(t / ttl));
@@ -357,9 +319,7 @@ export class Effects {
           x: from.x + (to.x - from.x) * k,
           y: from.y + (to.y - from.y) * k - 44 * Math.sin(Math.PI * k),
         };
-        const c = (dx: number, dy: number): Point => proj.toScreen({ x: w.x + dx * hw, y: w.y + dy * hh });
-        const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);
-        mesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
+        this.lay(mesh, proj, w, hw, hh, facing);
         mesh.alpha = 1 - clamp01((k - 0.8) / 0.2);
       },
     });
@@ -399,7 +359,7 @@ export class Effects {
     let t = 0;
     const ttl = 780;
     this.add({
-      node, screen: false, source: texture.source, ownsTextures: true,
+      node, source: texture.source, ownsTextures: true,
       update: dt => {
         const d = dt / 1000;
         for (const s of shards) {
@@ -433,7 +393,7 @@ export class Effects {
     let t = 0;
     const ttl = 420;
     this.add({
-      node: g, screen: false,
+      node: g,
       update: dt => (t += dt) < ttl,
       render: proj => {
         const k = clamp01(t / ttl);
@@ -450,101 +410,8 @@ export class Effects {
     });
   }
 
-  /** Announce a phase across the screen (design §9 `step`). `inset` is the gutter
-   *  the open log steals from the right (§8) — the label centres on the *felt*, not
-   *  on the window, so it stays under the DOM turn ribbon as the panel opens.
-   *  Coalescing: the ribbon lands a beat late and a label already up holds its
-   *  dwell, so a phase superseded inside that window never renders — a burst of
-   *  steps yields one readable label instead of a strobe. */
-  phaseRibbon(text: string, viewport: Size, inset = 0): void {
-    const live = this.ribbon;
-    const dwell = live === undefined ? 0 : RIBBON_DWELL - live.t;
-    const wait = Math.max(RIBBON_COALESCE, dwell);
-    this.pendingRibbon = { text, viewport: { ...viewport }, inset, wait };
-  }
-
-  private advancePendingRibbon(dtMs: number): void {
-    const p = this.pendingRibbon;
-    if (p === undefined) return;
-    p.wait -= dtMs;
-    if (p.wait > 0) return;
-    this.pendingRibbon = undefined;
-    this.showRibbon(p.text, p.viewport, p.inset);
-  }
-
-  private showRibbon(text: string, viewport: Size, inset: number): void {
-    const live = this.ribbon;
-    if (live !== undefined) {
-      // Reuse: relabel and restart the hold, so consecutive phases read as one
-      // band changing its word rather than a stack of slabs. Rewind onto the
-      // fade-in ramp at the alpha it is already showing — a band caught mid
-      // fade-out swells back rather than popping to full.
-      live.label.text = text;
-      live.t = Math.min(RIBBON_IN, ribbonAlpha(live.t) * RIBBON_IN);
-      this.placeRibbon(live, viewport, inset);
-      return;
-    }
-    const band = new Container();
-    const bg = new Graphics();
-    const label = new Text({
-      text, style: new TextStyle({
-        fontFamily: 'Georgia, serif', fontSize: 20, fontWeight: '700', fill: 0xe8d9b0, letterSpacing: 3,
-      }),
-    });
-    label.anchor.set(0.5, 0.5);
-    band.addChild(bg, label);
-    const r: Ribbon = { band, bg, label, t: 0 };
-    this.placeRibbon(r, viewport, inset);
-    this.ribbon = r;
-    this.add({
-      node: band, screen: true,
-      update: dt => {
-        r.t += dt;
-        if (r.t < RIBBON_TTL) return true;
-        if (this.ribbon === r) this.ribbon = undefined;
-        return false;
-      },
-      render: () => { band.alpha = ribbonAlpha(r.t); },
-    });
-  }
-
-  /** (Re)size the band to the window and re-centre the label on the visible felt. */
-  private placeRibbon(r: Ribbon, viewport: Size, inset: number): void {
-    r.bg.clear().rect(0, 0, viewport.w, RIBBON_H).fill({ color: 0x0c0a08, alpha: 0.55 });
-    r.label.position.set(Math.max(0, viewport.w - inset) / 2, RIBBON_H / 2);
-    r.band.position.set(0, viewport.h * 0.16);
-  }
-
-  /** A red vignette pulse on a large life loss (design §9). */
-  vignette(viewport: { w: number; h: number }, intensity: number): void {
-    const g = new Graphics();
-    // a thick soft red frame — cheap stand-in for a radial gradient
-    const inset = Math.min(viewport.w, viewport.h) * 0.5;
-    g.rect(0, 0, viewport.w, viewport.h).stroke({ width: inset, color: 0x8b0000, alpha: 1 });
-    let t = 0;
-    const ttl = 620;
-    const peak = clamp01(intensity) * 0.5;
-    this.add({
-      node: g, screen: true,
-      update: dt => (t += dt) < ttl,
-      render: () => {
-        const k = clamp01(t / ttl);
-        g.alpha = (k < 0.25 ? k / 0.25 : (1 - k) / 0.75) * peak;
-      },
-    });
-  }
-
-  /** Kick the screen-shake up to `px` (kept if a bigger hit lands mid-decay). */
-  addShake(px: number): void {
-    this.seed += 1;
-    this.shake = Math.max(this.shake, Math.min(px, 22));
-  }
-
   clear(): void {
     for (const fx of this.list) freeFx(fx);
     this.list.length = 0;
-    this.shake = 0;
-    this.ribbon = undefined;
-    this.pendingRibbon = undefined;
   }
 }

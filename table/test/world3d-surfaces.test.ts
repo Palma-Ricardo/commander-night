@@ -1,0 +1,262 @@
+// The 3D world renderer without a GPU: where its flat pieces lie, that its camera puts
+// them on the 2D table's pixels, its card bookkeeping, and the fall back to 2D when it
+// cannot start. What it looks like is checked in a browser (scripts/shoot.mjs).
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
+import { RendererType, Text, Texture, TextureSource, type Application, type Renderer } from 'pixi.js';
+import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
+import type { Point, Size } from '../src/layout/types';
+import { WORLD } from '../src/layout/world';
+import type { CardPose } from '../src/render/card-pose';
+import { SHAKE_MAX } from '../src/render/ScreenEffects';
+import { World2D } from '../src/render/world/World2D';
+import { startApp, startWorld3D } from '../src/render/world3d/load';
+import { labelRect, ORDER, shapeTransform, strokeStrips } from '../src/render/world3d/surfaces';
+import { World3D } from '../src/render/world3d/World3D';
+import type { FurnitureModel } from '../src/scene/furniture';
+import { standInCanvas } from './scene-harness';
+
+standInCanvas();
+afterEach(() => { vi.restoreAllMocks(); });
+
+const VP: Size = { w: 1600, h: 900 };
+const image = (w = 200, h = 280): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
+
+const pose = (over: Partial<CardPose> = {}): CardPose => ({
+  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 },
+  texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
+  chrome: { counters: [], tapped: false, faceDown: false }, ...over,
+});
+
+function mount() {
+  const view3d = new View3D({ width: VP.w, height: VP.h });
+  const felt = image(WORLD.w, WORLD.h);
+  const labels: { text: string; texture: Texture }[] = [];
+  const world = new World3D({
+    bakeFelt: () => felt,
+    labelTexture: (text: Text) => {
+      const texture = image(text.text.length * 8, 10);
+      labels.push({ text: text.text, texture });
+      return texture;
+    },
+    bake: () => ({ texture: image(8, 8), rect: { x: -4, y: -4, w: 8, h: 8 } }),
+    resolution: () => 1,
+  }, () => view3d);
+  world.setCamera(camera(TABLE_VIEW, VP), VP);
+  /** What is drawn, bottom to top. */
+  const drawn = (): Mesh3D[] => (view3d.root.children as unknown as Mesh3D[])
+    .filter(c => 'renderOrder' in c && c.visible)
+    .sort((a, b) => a.renderOrder - b.renderOrder);
+  return { world, view3d, felt, labels, drawn };
+}
+
+const plate = { x: 100, y: 200, w: 300, h: 50 };
+const label = (key: string, text: string, over = {}) => ({
+  key, text, style: { fontFamily: 'serif', fontSize: 20 }, ax: 0, ay: 0.5, anchor: { x: 120, y: 225 }, ...over,
+});
+const model = (over: Partial<FurnitureModel> = {}): FurnitureModel =>
+  ({ shapes: [], labels: [], placardShapes: [], placardLabels: [], ...over });
+
+describe('shapeTransform', () => {
+  it('centers a shape on its rect, table y running toward the viewer', () => {
+    expect(shapeTransform({ rect: plate })).toEqual({ x: 250, z: 225, w: 300, d: 50, renderOrder: ORDER.furniture });
+  });
+});
+
+describe('ORDER', () => {
+  it('has the felt under the furniture, the cards over it and the placards over 500 cards', () => {
+    expect(ORDER.felt).toBeLessThan(ORDER.furniture);
+    expect(ORDER.furniture).toBeLessThan(ORDER.cards);
+    expect(ORDER.placards).toBeGreaterThan(ORDER.cards + 500);
+  });
+});
+
+describe('strokeStrips', () => {
+  it('runs along the edge, half in and half out, and never covers a point twice', () => {
+    const strips = strokeStrips(plate, 4);
+    const inside = (p: Point): number =>
+      strips.filter(r => p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h).length;
+    for (const p of [{ x: 99, y: 199 }, { x: 401, y: 251 }, { x: 250, y: 199 }, { x: 250, y: 201 }, { x: 101, y: 225 }, { x: 399, y: 225 }]) {
+      expect(inside(p), JSON.stringify(p)).toBe(1);
+    }
+    for (const p of [{ x: 97, y: 225 }, { x: 103, y: 225 }, { x: 250, y: 225 }]) expect(inside(p)).toBe(0);
+  });
+});
+
+describe('labelRect', () => {
+  it('puts the text\'s own origin on its anchor, the image\'s padding outside it', () => {
+    const size = { w: 86, h: 26 };   // 80×20 of text with 3 of padding all round
+    const at = { x: 500, y: 300 };
+    expect(labelRect(at, { x: 0, y: 0 }, size, 3)).toEqual({ x: 497, y: 297, ...size });
+    expect(labelRect(at, { x: 0.5, y: 0.5 }, size, 3)).toEqual({ x: 457, y: 287, ...size });
+    expect(labelRect(at, { x: 1, y: 1 }, size, 3)).toEqual({ x: 417, y: 277, ...size });
+  });
+});
+
+describe('World3D', () => {
+  const views = [TABLE_VIEW, ...[0, 1, 2, 3].map(seatView)].map(v => camera(v, VP));
+
+  it.each(views.map((p, i) => [i, p] as const))('draws the table on the 2D pixels at preset %i', (_, preset) => {
+    const { world, view3d } = mount();
+    const flat = new World2D(() => Texture.WHITE);
+    flat.setCamera(preset, VP);
+    world.setCamera(preset, VP);
+    world.frame(0);
+    for (const p of [{ x: 0, y: 0 }, { x: WORLD.w, y: 0 }, { x: WORLD.w, y: WORLD.h }, { x: 0, y: WORLD.h }, { x: 700, y: 900 }]) {
+      const want = flat.toScreen(p);
+      const got = view3d.worldToScreen({ x: p.x, y: 0, z: p.y })!;
+      expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5);
+      expect(world.toScreen(p)).toEqual(want);
+      expect(world.scaleAt(p)).toBe(flat.scaleAt(p));
+    }
+  });
+
+  it('draws past every edge of the screen as far as a shake can move it in', () => {
+    const { world, view3d } = mount();
+    for (const { w, h } of [VP, { w: 900, h: 700 }]) {
+      world.setCamera(camera(TABLE_VIEW, { w, h }), { w, h });
+      world.frame(0);
+      const { x, y } = view3d.position;
+      expect(Math.max(x, y)).toBeLessThanOrEqual(-SHAKE_MAX);
+      expect(x + view3d.width).toBeGreaterThanOrEqual(w + SHAKE_MAX);
+      expect(y + view3d.height).toBeGreaterThanOrEqual(h + SHAKE_MAX);
+    }
+  });
+
+  it('lays the felt, then the furniture, then the placards', () => {
+    const { world, drawn } = mount();
+    const fill = (color: number) => ({ color, alpha: 1 });
+    world.setFurniture(model({
+      shapes: [{ rect: plate, fill: fill(1), stroke: { width: 2, color: 2, alpha: 1 } }, { rect: plate, fill: fill(3) }],
+      labels: [label('name', 'Ann')],
+      placardShapes: [{ rect: plate, fill: fill(4) }],
+      placardLabels: [label('life', '40')],
+    }));
+    world.frame(0);
+    const meshes = drawn();
+    expect(meshes.map(m => m.material.baseColor)).toEqual(
+      [0xffffff, 1, 2, 2, 2, 2, 3, 0xffffff, 4, 0xffffff]);
+    expect(meshes[0]!.renderOrder).toBe(ORDER.felt);
+    expect(meshes[7]!.renderOrder).toBeLessThan(ORDER.cards);
+    expect(meshes.map(m => m.material.state.depthTest)).toEqual([...Array(8).fill(true), false, false]);
+  });
+
+  it('draws only what the last furniture named', () => {
+    const { world, drawn, labels } = mount();
+    const shape = { rect: plate, fill: { color: 1, alpha: 1 } };
+    world.setFurniture(model({ shapes: [shape, shape], labels: [label('a', 'Ann'), label('b', 'Bo'), label('c', 'no', { hidden: true })] }));
+    world.frame(0);
+    expect(drawn()).toHaveLength(5);   // the felt, two shapes, two labels
+    world.setFurniture(model({ shapes: [shape], labels: [label('a', 'Ann')] }));
+    world.frame(0);
+    expect(drawn()).toHaveLength(3);
+    expect(labels.map(l => l.text)).toEqual(['Ann', 'Bo']);   // Ann is not rastered again
+    expect(labels.map(l => l.texture.destroyed)).toEqual([false, true]);
+  });
+
+  it('rasters a label again when its text changes, and frees the old image', () => {
+    const { world, drawn, labels } = mount();
+    const life = (text: string): void => {
+      world.setFurniture(model({ placardLabels: [label('life', text)] }));
+      world.frame(0);
+    };
+    life('40');
+    life('39');
+    expect(labels.map(l => l.text)).toEqual(['40', '39']);
+    expect(labels.map(l => l.texture.destroyed)).toEqual([true, false]);
+    const meshes = drawn();
+    expect(meshes).toHaveLength(2);   // the felt and the one label
+    expect((meshes[1]!.material as FlatMaterial).textures.baseColor).toBe(labels[1]!.texture);
+  });
+
+  it('rasters a label with a maxWidth shortened to fit', () => {
+    const { world, labels } = mount();
+    world.setFurniture(model({ labels: [label('who', 'Muldrotha, the Gravetide', { maxWidth: 80 })] }));
+    world.frame(0);
+    expect(labels.map(l => l.text)).toEqual(['Muldrotha']);
+  });
+
+  it('answers for cards as the 2D world does', () => {
+    const { world } = mount();
+    const flat = new World2D(() => Texture.WHITE);
+    flat.setCamera(camera(TABLE_VIEW, VP), VP);
+    for (const w of [world, flat]) {
+      w.setCardOrder(['under', 'late', 'top']);
+      w.putCard('under', pose());
+      w.putCard('top', pose({ x: 640 }));
+      w.putCard('late', pose({ x: 620, rotation: 0.3, lift: 20 }));
+    }
+    for (const k of ['under', 'late', 'top', 'none']) expect(world.cardQuad(k)).toEqual(flat.cardQuad(k));
+    const answers = (): void => {
+      for (let x = 540; x <= 720; x += 15) {
+        const at = flat.toScreen({ x, y: 700 });
+        expect(world.pick(at)).toEqual(flat.pick(at));
+      }
+      expect(world.pick({ x: -50, y: 0 })).toBeUndefined();
+    };
+    answers();
+    for (const w of [world, flat]) w.setCardOrder(['top', 'under']);
+    answers();
+    for (const w of [world, flat]) w.removeCard('top');
+    answers();
+    expect([...world.texturesInUse()]).toHaveLength(2);
+  });
+
+  it('frees everything it made', () => {
+    const { world, view3d, felt, labels } = mount();
+    world.setFurniture(model({ shapes: [{ rect: plate, fill: { color: 1, alpha: 1 } }], labels: [label('a', 'Ann')] }));
+    world.frame(0);
+    world.destroy();
+    expect([view3d.destroyed, world.view.destroyed, felt.destroyed, labels[0]!.texture.destroyed]).toEqual([true, true, true, true]);
+  });
+});
+
+describe('startApp', () => {
+  /** Apps whose `init` fails while Pixi runs the library's loader, as a lost chunk makes it. */
+  function apps() {
+    const inits: object[] = [];
+    const make = (): Application => ({
+      init: async (options: { skipExtensionImports?: boolean }) => {
+        inits.push(options);
+        if (options.skipExtensionImports !== true) throw new Error('backend chunk missing');
+      },
+    }) as unknown as Application;
+    return { inits, make };
+  }
+
+  it('starts over in 2D, warning once, when the 3D backend cannot be loaded', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { inits, make } = apps();
+    expect((await startApp({ antialias: true }, '3d', make)).renderer).toBe('2d');
+    expect(inits).toEqual([{ antialias: true }, { antialias: true, skipExtensionImports: true }]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hide a failure of the 2D table', async () => {
+    const { inits, make } = apps();
+    await expect(startApp({}, '2d', make)).rejects.toThrow('backend chunk missing');
+    expect(inits).toHaveLength(1);
+  });
+});
+
+describe('startWorld3D', () => {
+  const renderer = (webGLVersion: number): Renderer =>
+    ({ type: RendererType.WEBGL, context: { webGLVersion }, resolution: 1 }) as unknown as Renderer;
+
+  it('makes the 3D world', async () => {
+    expect(await startWorld3D(renderer(2))).toBeInstanceOf(World3D);
+  });
+
+  it('gives nothing and warns once when the view cannot be made', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await startWorld3D(renderer(2), undefined, () => { throw new Error('no 3D today'); })).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives nothing and warns once without WebGL2', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await startWorld3D(renderer(1))).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});

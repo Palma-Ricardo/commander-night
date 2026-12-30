@@ -3,14 +3,15 @@
 
 import { seatColorNumber, type GameState, type Id, type Player, type PromptStoreState } from '@night/core';
 import 'pixi.js/events';   // the hit-test methods, which the browser build adds by itself
-import { EventBoundary, type Container, type Text } from 'pixi.js';
+import { EventBoundary, type Container, type Text, type Texture } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { screenToWorld, worldToScreen } from '../src/camera/camera';
 import { seatLayouts, type SeatLayout } from '../src/layout/world';
 import type { Point, Rect } from '../src/layout/types';
 import type { Effects } from '../src/render/Effects';
+import type { Quad } from '../src/render/world/geometry';
 import { fourSeats, mkCommander, mkCreature, mkPerm } from './helpers';
-import { mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas(0.6);   // about what the placard's fonts measure in the browser
 
@@ -22,15 +23,19 @@ interface Shape { rect: Rect; fill?: { color: number }; stroke?: { width: number
 
 interface Labels { view: Container; entries: Map<string, { node: Text; anchor: Point }> }
 
-function table(state: GameState, prompt?: PromptStoreState) {
-  const t = mountScene();
+function table(state: GameState, prompt?: PromptStoreState, face?: Texture) {
+  const t = mountScene(face);
   t.scene.present(state, []);
   if (prompt !== undefined) t.scene.setPrompt(prompt);
   t.settle();
   const inner = t.inner as unknown as {
-    shapeSpecs: Shape[]; placardSpecs: Shape[]; effects: Effects; actors: typeof t.inner.actors; director: typeof t.inner.director;
-    furnitureLabels: Labels; placardLabels: Labels;
-    worldLayer: Container; worldActors: Container; placardLayer: Container; placardShapes: Container;
+    actors: typeof t.inner.actors; director: typeof t.inner.director;
+    world: {
+      view: Container; effects: Effects; shapeSpecs: Shape[]; placardSpecs: Shape[];
+      furnitureLabels: Labels; placardLabels: Labels;
+      cards: Map<string, { view: Container }>; worldActors: Container;
+      cardQuad(key: string): Quad | undefined; placardLayer: Container; placardShapes: Container;
+    };
     handleActorTap(a: unknown, e: unknown): void;
     handleActorDown(a: unknown, e: unknown, carousel: boolean): void;
     endDrag(e: unknown): void;
@@ -42,12 +47,12 @@ function table(state: GameState, prompt?: PromptStoreState) {
   const toScreen = (p: Point): Point => worldToScreen(inner.director.cameraPreset(), p);
   return {
     ...t, inner, seat, toScreen,
-    label: (key: string) => inner.placardLabels.entries.get(key),
+    label: (key: string) => inner.world.placardLabels.entries.get(key),
     placard: (id: Id) => t.scene.scene().placards.find(p => p.playerId === id)!,
     /** The shapes drawn on a seat's placard, the plate itself included. */
     shapesOn: (id: Id) => {
       const p = seat(id).placard;
-      return inner.placardSpecs.filter(({ rect: r }) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
+      return inner.world.placardSpecs.filter(({ rect: r }) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
     },
     tap: (p: Point) => inner.handleFeltTap({ global: toScreen(p) }),
   };
@@ -76,16 +81,16 @@ describe('the mats', () => {
     const state = seated();
     const { inner, seat } = table(state);
     const seats = seatLayouts(state);
-    const first = seats.map(s => inner.shapeSpecs.findIndex(x => x.rect.x === s.mat.x && x.rect.y === s.mat.y));
+    const first = seats.map(s => inner.world.shapeSpecs.findIndex(x => x.rect.x === s.mat.x && x.rect.y === s.mat.y));
     expect(first[0]).toBe(0);
     for (const [i, { player, mat }] of seats.entries()) {
       const mine = player.id === 'p1';
-      expect(inner.shapeSpecs[first[i]!]).toEqual({
+      expect(inner.world.shapeSpecs[first[i]!]).toEqual({
         rect: mat, stroke: { width: mine ? 4 : 3, color: seatColorNumber(state, player.id), alpha: mine ? 1 : 0.75 },
       });
       // every other shape of the seat comes after its mat
       const q = seat(player.id).quadrant;
-      const own = inner.shapeSpecs.findIndex(({ rect: r }) =>
+      const own = inner.world.shapeSpecs.findIndex(({ rect: r }) =>
         r.x >= q.x && r.x < q.x + q.w && r.y >= q.y && r.y < q.y + q.h);
       expect(own).toBe(first[i]);
     }
@@ -178,7 +183,7 @@ describe('the placards', () => {
       expect(r.y + r.h).toBeLessThanOrEqual(box.y + box.h);
     }
     // the texts on show are life and those chips, each once
-    const texts = [...t.inner.placardLabels.entries.values()]
+    const texts = [...t.inner.world.placardLabels.entries.values()]
       .filter(({ node, anchor: a }) => node.visible
         && a.x >= box.x && a.x <= box.x + box.w && a.y >= box.y && a.y <= box.y + box.h)
       .map(e => e.node.text);
@@ -211,7 +216,7 @@ describe('the placards', () => {
       expect(r.x).toBeGreaterThanOrEqual(box.x);
       expect(r.x + r.w).toBeLessThanOrEqual(box.x + box.w);
     }
-    const shown = [...t.inner.placardLabels.entries]
+    const shown = [...t.inner.world.placardLabels.entries]
       .filter(([key, e]) => key.startsWith('p2:') && e.node.visible).map(([, e]) => e.node.text);
     expect(shown.sort()).toEqual([`${state.players[1]!.life}`, ...expected].sort());
   });
@@ -253,7 +258,7 @@ describe('the placards', () => {
     state.players[0]!.battlefield.push(attacker);
     state.combat = [{ attackerIds: [attacker.id], defenderId: 'p2', blockerIds: [], blocked: false }];
     const t = table(state, targeting('p3'));
-    const plateOf = (id: Id): Shape => t.inner.shapeSpecs.filter(s => s.rect.x === t.seat(id).nameplate.x
+    const plateOf = (id: Id): Shape => t.inner.world.shapeSpecs.filter(s => s.rect.x === t.seat(id).nameplate.x
       && s.rect.y === t.seat(id).nameplate.y && s.stroke !== undefined).at(-1)!;
     const expectRing = (id: Id, width: number): void => {
       const [plate, seat] = t.shapesOn(id);
@@ -282,14 +287,14 @@ function crowded() {
 describe('the placard layer', () => {
   it('is above the cards on the felt and below the effects', () => {
     const { inner } = table(crowded().state);
-    const order = (c: Container): number => inner.worldLayer.getChildIndex(c);
-    expect(inner.actors.get('diagonal')!.view.parent).toBe(inner.worldActors);
-    expect(inner.placardShapes.parent).toBe(inner.placardLayer);
-    expect(inner.placardLabels.view.parent).toBe(inner.placardLayer);
-    expect(order(inner.placardLayer)).toBeGreaterThan(order(inner.worldActors));
-    expect(order(inner.placardLayer)).toBeLessThan(order(inner.effects.worldFx));
+    const order = (c: Container): number => inner.world.view.getChildIndex(c);
+    expect(inner.world.cards.get('diagonal')!.view.parent).toBe(inner.world.worldActors);
+    expect(inner.world.placardShapes.parent).toBe(inner.world.placardLayer);
+    expect(inner.world.placardLabels.view.parent).toBe(inner.world.placardLayer);
+    expect(order(inner.world.placardLayer)).toBeGreaterThan(order(inner.world.worldActors));
+    expect(order(inner.world.placardLayer)).toBeLessThan(order(inner.world.effects.worldFx));
     // the other furniture stays under the cards
-    expect(order(inner.furnitureLabels.view)).toBeLessThan(order(inner.worldActors));
+    expect(order(inner.world.furnitureLabels.view)).toBeLessThan(order(inner.world.worldActors));
   });
 
   it('lets a press through to the card under it, until a prompt wants its player', () => {
@@ -298,13 +303,14 @@ describe('the placard layer', () => {
     const onObjectClick = vi.fn();
     Object.assign(t.scene, { onObjectClick });
     const card = t.inner.actors.get('diagonal')!;
-    const b = card.bounds();
+    const b = t.boundsOf(card);
     const at = middle({ x: b.left, y: b.top, w: b.width, h: b.height });
     const world = screenToWorld(t.inner.director.cameraPreset(), at);
     const under = seatLayouts(state).find(({ placard: r }) =>
       world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
     expect(under).toBeDefined();
-    expect(new EventBoundary(t.inner.worldLayer).hitTest(at.x, at.y) === card.view).toBe(true);
+    expect(new EventBoundary(t.inner.world.view).hitTest(at.x, at.y) === t.inner.world.view
+      && t.scene.scene().pickAt!(at) === card.key).toBe(true);
 
     const tap = (): void => { t.inner.handleActorTap(card, { global: at, pointerType: 'mouse' }); };
     t.scene.setPrompt(targeting('diagonal'));
@@ -323,7 +329,7 @@ describe('the nameplate', () => {
       p2: { ...hitBy(['cmd-1', 7]), counters: [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }] },
     }));
     const { nameplate: n } = t.seat('p2');
-    const near = [...t.inner.furnitureLabels.entries, ...t.inner.placardLabels.entries]
+    const near = [...t.inner.world.furnitureLabels.entries, ...t.inner.world.placardLabels.entries]
       .filter(([, e]) => e.anchor.x >= n.x && e.anchor.x <= n.x + n.w && Math.abs(e.anchor.y - middle(n).y) < 60)
       .map(([key, e]) => [key, e.node.text]);
     expect(near.map(([key]) => key)).not.toContain('p2:life');
@@ -356,8 +362,11 @@ describe('a player as a target', () => {
     const p = t.toScreen(middle(t.seat('p3').placard));
     const wall = state.players[2]!.battlefield[0]!.id;
     // the harness's card faces have no size, so give this one its reach
-    vi.spyOn(t.inner.actors.get(wall)!, 'bounds')
-      .mockReturnValue({ left: p.x - 20, top: p.y - 20, width: 40, height: 40 });
+    const reach: Quad = [
+      { x: p.x - 20, y: p.y - 20 }, { x: p.x + 20, y: p.y - 20 },
+      { x: p.x + 20, y: p.y + 20 }, { x: p.x - 20, y: p.y + 20 },
+    ];
+    vi.spyOn(t.inner.world, 'cardQuad').mockImplementation(key => (key === wall ? reach : undefined));
     expect(t.inner.dropTargetAt(p, 'x')).toBe(wall);
     t.scene.setPrompt(targeting('p3'));
     expect(t.inner.dropTargetAt(p, 'x')).toBe('p3');
@@ -370,12 +379,10 @@ describe('one gesture on a placard over a card', () => {
   function over(prompt: PromptStoreState) {
     const { state } = crowded();
     state.players[0]!.battlefield.push(mkPerm('p1', { ...mkCreature('Second'), id: second }));
-    const t = table(state, prompt);
+    const t = table(state, prompt, cardFace());
     const calls = { onObjectClick: vi.fn(), onPointTarget: vi.fn(), onInspect: vi.fn() };
     Object.assign(t.scene, calls);
     const at = t.toScreen(middle(t.seat('p3').placard));
-    vi.spyOn(t.inner.actors.get('diagonal')!, 'bounds')
-      .mockReturnValue({ left: at.x - 20, top: at.y - 20, width: 40, height: 40 });
     const event = (p: Point, button = 0) => ({ global: p, clientX: p.x, clientY: p.y, button, pointerType: 'mouse' });
     const press = (id: Id, p: Point): void => {
       t.inner.handleActorDown(t.inner.actors.get(id)!, event(p), false);
@@ -405,7 +412,7 @@ describe('one gesture on a placard over a card', () => {
   it('only inspects on a right-click', () => {
     const t = over(targeting('p3'));
     const card = t.inner.actors.get('diagonal')!;
-    card.view.emit('rightclick', t.event(t.at, 2) as never);
+    for (const type of ['pointerdown', 'rightclick']) t.emit(card, type, t.event(t.at, 2));
     t.inner.handleActorTap(card, t.event(t.at, 2));
     t.inner.handleFeltTap(t.event(t.at, 2));
     expect(t.onInspect.mock.calls.map(c => c[0])).toEqual(['diagonal']);
@@ -434,7 +441,7 @@ describe('effects aimed at a player', () => {
   it('pop the life change at the center of the placard', () => {
     const state = seated();
     const t = table(state);
-    const pip = vi.spyOn(t.inner.effects, 'pip');
+    const pip = vi.spyOn(t.inner.world.effects, 'pip');
     const after = structuredClone(state);
     after.players[1]!.life -= 3;
     t.scene.present(after, [{ k: 'life', playerId: 'p2', from: 22, to: 19 }]);

@@ -1,0 +1,13 @@
+name: touch-cast
+description: >
+  A vanilla creature and a spell with a target in hand, with the lands to cast either one. For
+  casting from the hand by touch.
+opponents: passive
+seats:
+  hero:
+    battlefield: [Forest x2, Mountain]
+    hand: [Grizzly Bears, Lightning Bolt]
+  ai1:
+    battlefield: [Hill Giant]
+  ai2: {}
+  ai3: {}

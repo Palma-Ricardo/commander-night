@@ -7,8 +7,10 @@
 // they are what threw when destroyed before init() had resolved.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Application, Ticker } from 'pixi.js';
+import { Application, RendererType, Ticker } from 'pixi.js';
 import type { ScryfallResolver } from '@night/core';
+import { World2D } from '../src/render/world/World2D';
+import type { RendererKind } from '../src/render/world3d/load';
 import { getActiveScene, TableScene } from '../src/scene/TableScene';
 
 /** Records which listeners are still attached. */
@@ -33,7 +35,7 @@ class FakeImage {
 
 const tick = (): Promise<void> => new Promise(r => setImmediate(r));
 
-function setup() {
+function setup(wanted: RendererKind = '2d') {
   const win = new Listeners();
   const canvas = new Listeners();
   const attached = new Set<unknown>();
@@ -69,9 +71,9 @@ function setup() {
   const destroyTicker = vi.spyOn(Ticker.prototype, 'destroy');
 
   const scene = new TableScene();
-  const mounted = scene.mount(parent, resolver);
+  const mounted = scene.mount(parent, resolver, wanted);
   return {
-    scene, mounted, rendererReady, attached, win, canvas, startTicker,
+    scene, mounted, rendererReady, renderer, attached, win, canvas, startTicker,
     /** Fail every image now loading: the card back first, then the mana pips. */
     settleImages: async () => {
       for (const image of FakeImage.pending.splice(0)) image.onerror?.();
@@ -121,7 +123,42 @@ it.each(['pointerup', 'pointercancel', 'blur'])('a press anywhere on the canvas 
   t.scene.destroy();
 });
 
+it('is the 2D table, and says so, when the 3D one cannot start', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const t = setup('3d');   // on a renderer without WebGL 2
+  t.rendererReady();
+  await tick();
+  await t.settleImages();
+  await t.settleImages();
+  await t.mounted;
+  const inner = t.scene as unknown as { world: unknown; textures: { mipmaps: boolean } };
+  expect(t.scene.renderer).toBe('2d');
+  expect(inner.world).toBeInstanceOf(World2D);
+  expect(inner.textures.mipmaps).toBe(false);
+  expect(warn.mock.calls.map(c => c[0])).toEqual(['[3d] could not start the 3D table, using the 2D one']);
+  t.scene.destroy();
+});
+
 describe('destroying the scene during startup', () => {
+  it('while the 3D table is loading, without a word', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = setup('3d');
+    let gone = false;
+    t.renderer.destroy.mockImplementation(() => { gone = true; t.attached.clear(); });
+    Object.defineProperties(t.renderer, {
+      type: { value: RendererType.WEBGL },
+      // Read as the 3D table starts, just before it waits for its modules.
+      context: { get: () => { queueMicrotask(() => { t.scene.destroy(); }); return { webGLVersion: 2 }; } },
+      // Pixi's own throws too once the renderer has been destroyed.
+      resolution: { get: () => { if (gone) throw new Error('destroyed'); return 1; } },
+    });
+    t.rendererReady();
+    await t.mounted;
+    expect(gone).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+    t.expectNothingLeft();
+  });
+
   it('while the renderer is starting', async () => {
     const t = setup();
     t.scene.destroy();

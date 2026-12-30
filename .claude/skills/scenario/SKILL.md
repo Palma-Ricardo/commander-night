@@ -17,14 +17,14 @@ XMage server. Never start the prod XMage with the flag, and never point any of t
 ```sh
 npm run scenario:up        # test-mode XMage + bridge + table dev server; waits until all answer
 npm run scenario:status    # what is listening and who started it
-npm run scenario:down      # stops only what scenario:up started
+npm run scenario:down      # stops only what the stack script started
 ```
 
 - `up` refuses an XMage that is already running without test mode. Stop that server (ask the user
   if it is not yours) and run `up` again.
 - An already-running bridge is reused as is. It reads `scenarios/` on every request, so new or
   edited scenario files need no restart; changed bridge Java code does (`down`, then `up`).
-- Logs are in `.scenario-stack/{xmage,bridge,table}.log`. Bridge health: `curl -s localhost:8484/healthz`.
+- Logs are in `.stack/{xmage,bridge,table}.log`. Bridge health: `curl -s localhost:8484/healthz`.
 - The table client is on `http://localhost:5273`.
 - Run `scenario:down` when you are done.
 
@@ -166,7 +166,7 @@ never after; `passUntil` does this for you.
 
 ## 7. When something is off
 
-- Stuck on "Setting up scenario": read `.scenario-stack/bridge.log`. The bridge gives up on a
+- Stuck on "Setting up scenario": read `.stack/bridge.log`. The bridge gives up on a
   setup after 60 s and reports why.
 - XMage gets slow after many games: `npm run scenario:down`, then `up`.
 - The bridge keeps at most four scenario games alive; opening a fifth ends the oldest. A page

@@ -44,7 +44,7 @@ function setup(state = table()) {
     pointer?: { x: number; y: number };
     handleActorOver(a: unknown, e: unknown): void;
     actorByObject(id: Id): unknown;
-    effects: { pingRipple: (...a: unknown[]) => void };
+    world: { effects: { pingRipple: (...a: unknown[]) => void } };
     tether: (...a: unknown[]) => void;
   };
   const actor = (key: string) => t.inner.actors.get(key)!;
@@ -166,7 +166,7 @@ describe('reading an ability on the stack', () => {
     t.scene.setStackHidden(false);
     t.settle();
     const centre = (key: string) => {
-      const b = t.actor(key).bounds();
+      const b = t.boundsOf(t.actor(key));
       return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
     };
     const [source, target] = tether.mock.calls.slice(-2);

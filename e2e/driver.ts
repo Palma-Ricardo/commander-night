@@ -19,13 +19,15 @@
 // surfaces around the board are DOM; the board half is the harness's
 // `highlights()` — the canvas rings.
 
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import type { NightHarness, NightPromptView, NightSnapshot } from '@night/core/harness';
 import type { AnswerValue, Id } from '@night/core/protocol/protocol';
+import { RENDERER } from './target';
 
 const TICK_MS = 200;
 const DEFAULT_STUCK_MS = 60_000;
 const SOCKET_DEAD_MS = 60_000;
+const SCENE_MS = 30_000;
 const POOL_ORDER = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
 
 // ── the harness handle ───────────────────────────────────────────────────────
@@ -128,7 +130,9 @@ export function attachConsole(page: Page, label: string): string[] {
     // Card art is cosmetic by design (§9: an unresolved image falls back to the
     // text frame), and a network that can't reach Scryfall emits one CORS error
     // per card — hundreds of lines that bury the one that matters.
-    if (IMAGE_NOISE.test(msg.text()) || SCRYFALL_URL.test(msg.location().url)) return;
+    // Why the 3D table fell back to 2D names WebGL, but is no image noise.
+    const isNoise = IMAGE_NOISE.test(msg.text()) && !msg.text().startsWith('[3d]');
+    if (isNoise || SCRYFALL_URL.test(msg.location().url)) return;
     console.log(`[${label}/console ${type}] ${msg.text()}`);
     if (type === 'error') errors.push(msg.text());
   });
@@ -144,10 +148,35 @@ const IMAGE_NOISE = /scryfall|ERR_FAILED|ERR_NETWORK_CHANGED|Access to fetch|Web
  *  host, or an error raised in a source file of ours named scryfall would match. */
 const SCRYFALL_URL = /^https?:\/\/([^/]+\.)?scryfall\.(com|io)\//;
 
+const switched = new WeakSet<BrowserContext>();
+
+/** Every page of this context asks for the table under test (NIGHT_RENDERER), unless its
+ *  address already names one. The switch goes into the address as each document starts,
+ *  before the client reads it, so it is there after a reload or a `history.replaceState`
+ *  too. Call before goto. */
+export async function useRenderer(page: Page): Promise<void> {
+  const context = page.context();
+  if (RENDERER === '2d' || switched.has(context)) return;
+  switched.add(context);
+  await context.addInitScript(() => {
+    if (!location.protocol.startsWith('http')) return;     // about:blank
+    const url = new URL(location.href);
+    if (url.searchParams.has('renderer')) return;
+    url.searchParams.set('renderer', '3d');
+    history.replaceState(history.state, '', url);
+  });
+}
+
 /** The board is up: the game store holds a state with all four seats (the board
- *  itself is drawn on the canvas, so there is no DOM to probe). */
+ *  itself is drawn on the canvas, so there is no DOM to probe). On a page that asks for
+ *  3D (its address, else the run) the 3D scene is up too: `renderer` says '2d' before
+ *  there is a scene and after a fallback, so a page that fell back fails here. */
 export async function waitForBoard(page: Page, timeout: number): Promise<void> {
   await expect.poll(async () => (await snapshot(page))?.seats ?? 0, { timeout }).toBe(4);
+  if ((new URL(page.url()).searchParams.get('renderer') ?? RENDERER) !== '3d') return;
+  await expect.poll(() => page.evaluate(() => window.__night!.renderer), {
+    timeout: SCENE_MS, message: 'asked for 3D, but the page is not drawing the 3D table',
+  }).toBe('3d');
 }
 
 // ── the loop ─────────────────────────────────────────────────────────────────
@@ -466,41 +495,27 @@ export async function boardAtRest(page: Page): Promise<void> {
   }), { timeout: 20_000, message: 'the board comes to rest' }).toBe(true);
 }
 
-/** The card a press at this point (CSS px) would go to, by Pixi's own hit test: its
- *  object id, or the actor key of a card with none (an opponent's hand). Null for bare
- *  felt. It reads the live scene through the dev server's module, so it needs one. */
+/** The card the scene's geometry picks at this point (CSS px): its object id, or the
+ *  actor key of a card with none (an opponent's hand). Null for bare felt. This catches
+ *  a covering card; it does not prove that Pixi delivers the press. DOM over the canvas
+ *  is caught separately, by `elementFromPoint` in `dragActor` and `bareFelt`. */
 export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id | null> =>
-  page.evaluate(async ({ x, y }) => {
-    interface View { parent: View | null }
-    interface Scene {
-      actors: Map<string, { key: string; objectId?: string; view: View }>;
-      app: {
-        canvas: HTMLCanvasElement;
-        renderer: { lastObjectRendered: View; events: { rootBoundary: { rootTarget: View; hitTest(x: number, y: number): View | null } } };
-      };
-    }
-    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
-    // path would then be a second copy of the module, with no scene in it.
-    const module = performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === '/src/scene/TableScene.ts')!;
-    const scene = (await import(/* @vite-ignore */ module)).getActiveScene() as Scene;
-    const { lastObjectRendered, events: { rootBoundary } } = scene.app.renderer;
-    rootBoundary.rootTarget = lastObjectRendered;   // unset until the first real event
-    const box = scene.app.canvas.getBoundingClientRect();
-    const actors = [...scene.actors.values()];
-    for (let v = rootBoundary.hitTest(x - box.left, y - box.top); v !== null; v = v.parent) {
-      const actor = actors.find(a => a.view === v);
-      if (actor !== undefined) return actor.objectId ?? actor.key;
-    }
-    return null;
+  page.evaluate(({ x, y }) => {
+    const box = document.querySelector('canvas')!.getBoundingClientRect();
+    const scene = window.__night!.scene();
+    const key = scene.pickAt!({ x: x - box.left, y: y - box.top });
+    const actor = scene.actors.find(a => a.key === key);
+    return actor === undefined ? null : actor.objectId ?? actor.key;
   }, at);
 
-/** The middle of a player's life placard, CSS px, as the camera shows it now. Like
- *  cardUnder it reads the live scene, so it needs the dev server. */
+/** The middle of a player's life placard, CSS px, as the camera shows it now. It
+ *  reads the live scene through the dev server's module, so it needs one. */
 export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: number }> =>
   page.evaluate(async id => {
+    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
+    // path would then be a second copy of the module, with no scene in it.
     const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+      .find(url => new URL(url).pathname === path)!;
     const scene = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
     const { worldToScreen } = await import(/* @vite-ignore */ loaded('/src/camera/camera.ts'));
     const { rect: r } = window.__night!.scene().placards.find(p => p.playerId === id)!;
@@ -511,11 +526,11 @@ export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: 
 
 /** Resolves once the scene's own clock, the ticker that counts a hover rest, has run
  *  for twice the rest that opens a preview: one still shut then is not coming. Like
- *  cardUnder it reads the live scene, so it needs the dev server. */
+ *  placardPoint it reads the live scene, so it needs the dev server. */
 export const outlastHoverRest = (page: Page): Promise<void> =>
   page.evaluate(async () => {
     const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;   // as cardUnder does
+      .find(url => new URL(url).pathname === path)!;   // as placardPoint does
     const { ticker } = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene().app;
     const { HOVER_DWELL_MS } = await import(/* @vite-ignore */ loaded('/src/tuning.ts'));
     await new Promise<void>(resolve => {

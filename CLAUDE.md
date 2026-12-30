@@ -58,6 +58,10 @@ cd bridge && mvn -Prun compile exec:exec       # the bridge daemon (repo-root cw
 cd bridge && mvn -Pharness compile exec:exec   # interactive terminal client (human seat)
 cd bridge && mvn -Pspike compile exec:exec     # the spike/fixture-capture tool (repo-root cwd)
 
+npm run stack:start               # the whole local stack: XMage + bridge + table dev server, then
+                                  # open http://localhost:5273 (stack:stop · stack:restart · stack:status;
+                                  # stops only what it started; logs in .stack/). scripts/stack.sh
+
 npm test                          # every JS workspace's unit tier (core · table)
 cd table && npm run dev           # the table client on :5273
 
@@ -67,9 +71,15 @@ npm run e2e:table:preview         # ...against the built bundle (needs `npm run 
 npx playwright test -c e2e/playwright.config.ts two-browser   # one spec (12 s smoke)
 
 # Scenario harness (deterministic boards; dev only, never prod). How-to: the `scenario` skill.
-npm run scenario:up               # test-mode XMage + bridge + table dev server (scenario:down stops them)
+npm run scenario:up               # the same stack with XMage in test mode (`stack.sh start --test`;
+                                  # scenario:down stops it)
 npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers in e2e/scenario.ts)
                                   # then open http://localhost:5273/?scenario=<name>  (scenarios/*.yaml)
+npm run e2e:scenarios:3d          # the same specs on the 3D table; NIGHT_RENDERER=3d does it for any e2e run,
+                                  # and a page that fell back to 2D fails
+npm run e2e:parity                # the same boards shot in 2D and 3D: e2e/artifacts/e4a-parity-*.png
+
+# The 3D table (E4, not the default yet): add ?renderer=3d to any table URL (&renderer=3d after ?scenario=…).
 ```
 
 ## Hard constraints

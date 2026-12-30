@@ -47,6 +47,8 @@ const PORTRAIT_HD_CAP = 220;   // full-res portrait art for hand/pile/table tier
 const DETAIL_ART_LRU_CAP = 24;   // full-res stack art (~1.3 MB each)
 const ABILITY_LRU_CAP = 64;   // baked ability faces (art + plate)
 
+const SMOOTH = { mipmapFilter: 'linear', maxAnisotropy: 16 } as const;
+
 // Colour-identity → frame fill. Single colour = its WUBRG hue, multicolour =
 // gold, artifact/colourless = steel, land = tan. Read at a glance from across
 // the table (§7.3: names are shapes at whole-table zoom).
@@ -202,7 +204,29 @@ export class CardTextures {
    *  its art again, evicting another visible card in turn. */
   inUse?: () => ReadonlySet<TextureSource>;
 
+  /** Smooth faces for the 3D table, which draws them small and at a slant. Set before any
+   *  face is made; the 2D table samples them plainly. */
+  mipmaps = false;
+
   constructor(private readonly renderer: Renderer, private readonly resolver: ScryfallResolver) {}
+
+  /** Before its first upload, which is when the mip chain is allocated. */
+  private finish(tex: Texture): Texture {
+    if (this.mipmaps) {
+      tex.source.autoGenerateMipmaps = true;
+      Object.assign(tex.source.style, SMOOTH);
+      tex.source.style.update();
+    }
+    return tex;
+  }
+
+  /** `generateTexture` builds the mip chain itself once it has drawn the target, if the
+   *  source was made with one. */
+  private generate(target: Container, resolution?: number): Texture {
+    return this.renderer.generateTexture({
+      target, resolution, ...(this.mipmaps && { textureSourceOptions: { ...SMOOTH, autoGenerateMipmaps: true } }),
+    });
+  }
 
   /** A stable cache key for the text frame: identical printings share a frame
    *  (per-object counters do not change it). An ability "card" carries its source's
@@ -281,7 +305,7 @@ export class CardTextures {
       root.addChild(frameContainer(card, 'table'));
     }
     root.addChild(abilityPlate(card, w, h));
-    const tex = this.renderer.generateTexture({ target: root, resolution: 2 });
+    const tex = this.generate(root, 2);
     root.destroy(FREE_TREE);
     this.abilityFaces.set(k, tex);
     this.evict(this.abilityFaces, ABILITY_LRU_CAP);
@@ -294,7 +318,7 @@ export class CardTextures {
     const k = this.key(card);
     const hit = this.artboxFrames.get(k);
     if (hit !== undefined) return hit;
-    const tex = artboxCanvas(card);
+    const tex = this.finish(artboxCanvas(card));
     this.artboxFrames.set(k, tex);
     return tex;
   }
@@ -335,7 +359,7 @@ export class CardTextures {
     image.onload = () => {
       this.loading.delete(url);
       try {
-        into.set(url, build(image));
+        into.set(url, this.finish(build(image)));
         this.evict(into, cap);
         this.onArtReady?.();
       } catch { /* upload failed — the fallback frame stays, still fully playable */ }
@@ -381,7 +405,7 @@ export class CardTextures {
 
   /** Render a throwaway display tree to a texture, then free the tree. */
   private bake(target: Container): Texture {
-    const tex = this.renderer.generateTexture(target);
+    const tex = this.generate(target);
     target.destroy(FREE_TREE);
     return tex;
   }
@@ -405,7 +429,7 @@ export class CardTextures {
       const image = new Image();
       image.onload = () => {
         if (this.destroyed) { resolve(); return; }   // nothing left to release a late texture
-        try { this.cardBackTex = tableArtTexture(image); this.onArtReady?.(); } catch { /* keep the fallback */ }
+        try { this.cardBackTex = this.finish(tableArtTexture(image)); this.onArtReady?.(); } catch { /* keep the fallback */ }
         resolve();
       };
       image.onerror = () => resolve();

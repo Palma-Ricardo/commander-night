@@ -1,14 +1,14 @@
 // Dragging a battlefield card on the live scene: what is sent, and where the card
 // ends up when the drag is confirmed, refused or undone.
 
-import type { FederatedPointerEvent } from 'pixi.js';
+import type { Texture } from 'pixi.js';
 import type { GameState, Id, Permanent, PromptStoreState, Spot } from '@night/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spotToWorld } from '../src/layout/board-rect';
 import { seatLayouts } from '../src/layout/world';
 import { DROP_CONFIRM_MS, SPOT_MOVE_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
 
@@ -37,8 +37,8 @@ const TARGETS = asking({ kind: 'chooseTargets', promptId: 2, message: '', min: 1
 
 type Move = [id: Id, u: number, v: number, final: boolean];
 
-function setup(prompt = PRIORITY) {
-  const t = mountScene();
+function setup(prompt = PRIORITY, face?: Texture) {
+  const t = mountScene(face);
   let reply: () => Promise<void> | undefined = () => Promise.resolve();
   const onMoveCard = vi.fn((..._: Move) => reply());
   const onObjectClick = vi.fn();
@@ -56,13 +56,11 @@ function setup(prompt = PRIORITY) {
   const tick = (ms = 16): void => { now += ms; t.inner.director.tick(ms); };
   const pos = (id: Id) => ({ ...t.inner.actors.get(id)!.pos });
   const center = (id: Id) => {
-    const b = t.inner.actors.get(id)!.bounds();
+    const b = t.boundsOf(t.inner.actors.get(id)!);
     return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
   };
   const fire = (type: string, id: Id, pointerType = 'mouse'): void => {
-    t.inner.actors.get(id)!.view.emit(type as 'pointerdown', {
-      button: 0, buttons: 1, pointerType, global: scene.pointer,
-    } as unknown as FederatedPointerEvent);
+    t.emit(t.inner.actors.get(id)!, type, { button: 0, buttons: 1, pointerType, global: scene.pointer });
   };
   const press = (id: Id, pointerType?: string): void => { scene.pointer = center(id); fire('pointerdown', id, pointerType); };
   const by = (dx: number, dy: number): void => {
@@ -113,7 +111,7 @@ describe('dragging my permanent', () => {
     });
 
   it('keeps the point it was grabbed by under the pointer', () => {
-    const t = setup();
+    const t = setup(PRIORITY, cardFace());
     t.press('bear');
     t.inScene.pointer = { x: t.inScene.pointer.x + 20, y: t.inScene.pointer.y };
     t.fire('pointerdown', 'bear');
@@ -170,7 +168,7 @@ describe('dragging my permanent', () => {
 
 describe('a press that moves nothing', () => {
   it('still clicks when it never leaves the slop', () => {
-    const t = setup();
+    const t = setup(PRIORITY, cardFace());
     t.press('land');
     t.by(3, 0);
     t.release('land');

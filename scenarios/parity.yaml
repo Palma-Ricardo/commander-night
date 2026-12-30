@@ -1,0 +1,17 @@
+name: parity
+description: >
+  A full table on the hero's second turn, the same board for each opponent: creatures, two of them
+  with counters, lands and an artifact. The hero can attack, tap a permanent, enchant one, and cast
+  spells with and without a target. For comparing the 2D and 3D tables (e2e/parity/).
+startAt: { turn: 2 }
+opponents: passive
+seats:
+  hero:
+    battlefield: [Plains x2, Island x3, Mountain x2, Grizzly Bears x2, Hill Giant, Clockwork Beetle, Icy Manipulator, Prodigal Pyromancer]
+    hand: [Pacifism, Lightning Bolt, Opt]
+  ai1:
+    battlefield: [Forest x4, Grizzly Bears x2, Hill Giant, Clockwork Beetle x2, Sol Ring]
+  ai2:
+    battlefield: [Forest x4, Grizzly Bears x2, Hill Giant, Clockwork Beetle x2, Sol Ring]
+  ai3:
+    battlefield: [Forest x4, Grizzly Bears x2, Hill Giant, Clockwork Beetle x2, Sol Ring]

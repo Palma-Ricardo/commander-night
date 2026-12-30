@@ -82,6 +82,13 @@ describe('hand card hit footprint', () => {
     expect(actor.view.hitArea).toBeNull();
   });
 
+  it('refuses the box of a table card that another renderer drew', () => {
+    const actor = handActor('world', FELT);
+    actor.takePose();
+    expect(() => actor.hitBounds()).toThrow(/cardQuad/);
+    expect(() => actor.bounds()).toThrow(/cardQuad/);
+  });
+
   it('your own hand keeps its resting footprint while the hover enlarges it', () => {
     const actor = handActor('screen', SCREEN);
     const rest = actor.hitBounds();

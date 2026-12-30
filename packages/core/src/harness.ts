@@ -135,6 +135,10 @@ export interface NightScene {
   /** the stack pile is on screen: not hidden by the player, or a prompt needs it. */
   stackShown: boolean;
   camera?: { view: string; x: number; y: number; scale: number };
+  /** The actor key of the card a press at this point goes to, in the coordinates of
+   *  `SceneActor.screen`; undefined for bare felt (table client only). A function, so
+   *  call it in the page: it does not come back from Playwright's `evaluate`. */
+  pickAt?(point: { x: number; y: number }): string | undefined;
   /** any actor is mid-flight — the auto-player's "board caught up" signal. */
   animating: boolean;
 }
@@ -146,6 +150,9 @@ export interface NightScene {
 export interface NightHarnessView {
   scene(): NightScene;
   highlights(): Id[];
+  /** What draws the table: `'3d'` only where the 3D world really runs, not where it was
+   *  asked for and fell back. `'2d'` until there is a table. */
+  readonly renderer: '2d' | '3d';
 }
 
 /** What `window.__night` exposes. The client implements it; the driver types
@@ -342,5 +349,6 @@ export function installHarness(
   core: Omit<NightHarness, keyof NightHarnessView>,
   view: NightHarnessView,
 ): void {
-  win.__night = { ...core, ...view };
+  // The descriptors, not a spread: `renderer` is a getter, to be read when asked.
+  win.__night = Object.defineProperties({ ...core }, Object.getOwnPropertyDescriptors(view)) as NightHarness;
 }

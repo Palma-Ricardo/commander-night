@@ -6,16 +6,16 @@
 //
 // From the repo root: `npm run e2e:table` (etc.) — see e2e/package.json.
 import { defineConfig } from '@playwright/test';
-import { BASE_URL, TARGET } from './target';
+import { BASE_URL, RENDERER, TARGET, WEBGL2 } from './target';
 
 export default defineConfig({
   testDir: '.',
-  // Scenario specs (scenarios/, `npm run e2e:scenarios`) need XMage in test mode,
+  // Scenario specs (scenarios/ and parity/, `npm run e2e:scenarios`) need XMage in test mode,
   // which the shuffled-game specs' stack does not have: they run only when asked for.
-  testIgnore: process.env['NIGHT_SCENARIOS'] === '1' ? [] : ['scenarios/**'],
+  testIgnore: process.env['NIGHT_SCENARIOS'] === '1' ? [] : ['scenarios/**', 'parity/**'],
   timeout: 240_000,
   workers: 1,
   reporter: [['list']],
-  use: { baseURL: BASE_URL },
+  use: { baseURL: BASE_URL, ...(RENDERER === '3d' && { launchOptions: { args: WEBGL2 } }) },
   metadata: { target: TARGET },
 });
