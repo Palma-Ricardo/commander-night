@@ -1462,6 +1462,10 @@ export class TableScene implements DirectorSink {
     };
     this.textures = make(this.world.deep);
     this.screenTextures = this.world.deep ? make(false) : this.textures;
+    if (this.screenTextures !== this.textures) {
+      this.textures.lender = this.screenTextures;
+      this.screenTextures.lender = this.textures;
+    }
   }
 
   private createActor(key: string, p: PlacedActor): CardActor {

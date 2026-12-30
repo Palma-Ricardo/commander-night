@@ -348,19 +348,40 @@ describe('the faces of a scene', () => {
     t.glue.endDrag({ clientX: at.x, clientY: at.y });
   });
 
-  it('are swapped in one drawing at a time as the art for each arrives', () => {
+  it('are lent by the other cache until the art for each arrives', () => {
     const t = mount(true);
     t.run(100);
     // The two caches ask for the same picture, the row's before the fan's.
     const [first, second] = images.filter(i => i.src.includes('/h1.jpg'));
     const fan = t.glue.handMirrors.get('h1');
     second!.onload!();
-    expect([isArt(t.actor('h1')), isArt(fan)]).toEqual([false, true]);
+    const lent = t.actor('h1').faceTexture;
+    expect(lent).toBe(fan!.faceTexture);
+    expect([isArt(fan), smooth(fan)]).toEqual([true, true]);
     t.glue.tick(16);                                   // painting does not undo it
-    expect(isArt(fan)).toBe(true);
+    expect([t.actor('h1').faceTexture, fan!.faceTexture]).toEqual([lent, lent]);
     first!.onload!();
-    expect([isArt(t.actor('h1')), isArt(fan)]).toEqual([true, true]);
+    expect([isArt(t.actor('h1')), smooth(t.actor('h1'))]).toEqual([true, false]);
+    expect(fan!.faceTexture).toBe(lent);
   });
+
+  it('are asked for though one is lent, and one that is lent is not evicted', () => {
+    const t = mount(true);
+    settleArt();
+    const g1 = t.glue.textures.face(card('g1'));       // seen on the table alone so far
+    toggleBrowse({ playerId: 'p1', zone: 'graveyard' });
+    t.scene.present(table());
+    t.run(400);
+    const browsed = [...t.glue.carouselActors.values()][0]!;
+    expect(browsed.faceTexture).toBe(g1);
+    expect(images.filter(i => i.src.includes('/g1.jpg'))).toHaveLength(1);
+    t.actor('g1').setTexture(mkTexture());             // the browsed card alone still draws it
+    const mine = images.splice(0);
+    for (let n = 0; n < 300; n++) { t.glue.textures.face(nth(n)); images.splice(0).forEach(i => i.onload!()); }
+    expect(g1.destroyed).toBe(false);
+    for (const i of mine) i.onload!();
+    expect(browsed.faceTexture).not.toBe(g1);
+    expect([isArt(browsed), smooth(browsed)]).toEqual([true, false]);  });
 
   it('are spared by either cache while they are on the screen or the table', () => {
     const t = mount(true);
