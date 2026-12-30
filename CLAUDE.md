@@ -80,8 +80,8 @@ npm run e2e:parity                # review shots of the 3D table, to look at: a 
                                   # and a far seat (e4b-*.png), the pile, the hand on the table and a held
                                   # card (e4c-*.png)
 
-# Free camera: hold the right mouse button to look around; WASD moves and the wheel dollies only
-# while it is held. Letting go leaves the camera there; Esc returns.
+# Free camera: hold the right mouse button to turn about the point you look at; WASD moves and the wheel
+# dollies only while it is held. Letting go leaves the camera there; Esc returns.
 # The stack is a pile at the table's center, and the screen pile is its mirror. Your hand also floats at
 # your edge of the table, at every view; the row on the screen shows the same cards.
 ```

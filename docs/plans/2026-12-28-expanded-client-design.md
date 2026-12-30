@@ -106,7 +106,7 @@ carry over to 3D; E4 is the renderer change.
 | Toggle | How it works |
 |---|---|
 | Auto Tap (for Mana) | The existing client auto-mana solver; this is its switch moved into Settings. |
-| Auto Order Triggered Abilities | XMage has a per-user preference that auto-orders *identical* triggers; other cases still ask. It is already on by default for every seat, so this toggle is what lets a player turn it off. Sent with the seat preferences (§7). |
+| Auto Order Triggered Abilities | XMage has a per-user preference that auto-orders *identical* triggers; other cases still ask. It is already on by default for every seat, so this toggle is what lets a player turn it off. Sent with the seat preferences (§7). *(Changed in the follow-ups: the client also answers the asks that are left, with the first ability offered.)* |
 | Auto Choose Replacement Effects | XMage has no global switch (only "remember my answer"). The client answers the replacement-order ask with the first option (Ricardo, 2026-12-28). |
 | Auto Pass (Priority) | **On by default.** Priority is passed for you whenever you have no legal action (Ricardo, 2026-12-28). See "Auto Pass" below. |
 
@@ -301,6 +301,7 @@ carries. Alt still opens it at once. The wheel keeps scrolling and Alt+wheel kee
 delay is all that separates hover from scroll. A click on a card spends its rest until the pointer
 leaves it, so a card just clicked does not open its preview; right-click only inspects. Phased-out
 status and a breakdown of what changed power/toughness are left out: the bridge does not send them.
+*(Changed in the follow-ups: the delay is 60 ms.)*
 
 **Stack hide:** today's screen-space stack pile (right edge) gets a tab that hides and shows it,
 plus a Settings toggle; the choice is remembered. Hidden, the pile collapses to the tab with the
@@ -336,7 +337,8 @@ cards at the center. No bridge or protocol work.
   (power/toughness, counters, the tap glyph) always read upright from where the camera is, so
   nothing you must read turns upside down. The stack pile and your hand face you **(calls)**.
   *Changed by Ricardo while E4b was built: text furniture lies flat and faces its own seat, and
-  only the badges stay upright (see E4b).*
+  only the badges stay upright (see E4b). Changed again in the follow-ups: the badges lie on the card
+  and follow its turn too.*
   Hover and inspect always show a card upright.
 - **Seam, then 3D world** (the build approach, below).
 
@@ -372,7 +374,7 @@ implementation and stand-ins in the tests.)*
 differs from the text above and below, or was settled while building:
 
 - Text furniture and badges are upright quads that face the screen, ordered with the table's
-  drawing. They do not lie on the felt. *(Text furniture: until E4b.)*
+  drawing. They do not lie on the felt. *(Text furniture: until E4b. Badges: until the follow-ups.)*
 - *(Until E4b.)* A badge keeps to its card's own corner: power/toughness at the card's bottom right, counters at
   its top right. On a far seat's card that is the viewer's top left and bottom left, so the name
   stays readable.
@@ -415,16 +417,22 @@ the text above and below, or was settled while building:
   free camera, were dropped.
 - *Badges are an overlay* **(Ricardo)**, which reverses E4a's own-corner rule. Power/toughness is
   upright at the viewer's bottom right of the card and counters are at the viewer's top right,
-  whatever the card's turn or the camera's. The tap glyph is upright too, under both.
+  whatever the card's turn or the camera's. The tap glyph is upright too, under both. *(Changed in the
+  follow-ups: this was a misunderstanding. All of them lie on the card and turn with it:
+  power/toughness at its own bottom right, the tap glyph in its middle, and one blue pip on its right
+  border for counters of any kind.)*
 - *A far seat is viewed from its own side* **(Ricardo)**, by the follow camera and by the seat keys
   and the compass alike. A camera move that turns by more than a quarter turn is a swing of 700 ms
-  that eases in and out; the others keep their timing. A swing always goes clockwise as seen from
-  above, there and back. The follow camera stays on a far seat's side for its whole turn: when it
-  shows the whole table (combat, my blocks, a pull-back), it does so from that side. A pull-back
-  from a pinned far seat does the same. The whole table asked for by hand is from my side.
-- *The free camera* turns about the point of the table in the middle of the window while the right
-  mouse button is held on the table. That point is never more than a little off the table's edge,
-  and is kept until the button is up. W, A, S and D move the eye level with the floor; it gets
+  that eases in and out; the others keep their timing. *(The rest of this point is from the
+  follow-ups. Before, a swing took the shortest way, and the whole table was always shown from my
+  side.)* A swing always goes clockwise as seen from above, there and back. The follow camera stays
+  on a far seat's side for its whole turn: when it shows the whole table (combat, my blocks, a
+  pull-back), it does so from that side. A pull-back from a pinned far seat does the same. The whole
+  table asked for by hand is from my side.
+- *The free camera* (as changed in the follow-ups; before, it looked around in place) turns about the
+  point of the table in the middle of the window while the right mouse button is held on the table.
+  That point is never more than a little off the table's edge, and is kept until the button is up. W,
+  A, S and D move the eye level with the floor; it gets
   going in 90 ms and comes to rest a little past its stop and back (260 ms), or stops dead under
   reduced motion. The wheel is a dolly along the view, by its delta (120 units per classic notch),
   and not a zoom. Letting go leaves the camera where it is; Esc glides to the seat that is followed
@@ -446,9 +454,14 @@ the text above and below, or was settled while building:
   materials cost up to 3 ms more GPU time a frame at 1600×900 on integrated graphics. The ceiling has
   a warm glow of its own around the lamp's mount, and the chairs' backs get a little light that fades
   toward the foot. The furniture casts no shadow. The felt, the cards and all text stay unlit.
+  *(Changed in the follow-ups: the fill is stronger, and two wall lamps and a window add small lights
+  of their own, baked too.)*
 - *Our own geometry:* floor, walls, ceiling, the table's body and its legs, which are plain boxes. The
   kit's floor and walls are plain slabs. *From the kit:* four chairs, the lamp, a rug, two bookcases
   and books (50 kB). A model that does not load is left out with one `[3d]` warning.
+  *(Changed in the follow-ups: the table is the kit's cloth table, and our own body and legs stand in
+  until it has loaded, or for good if it does not. A door, two wall lamps, a window and a third bookcase
+  were added; the models are now 90 kB.)*
 - *Text sharpens within a budget.* After a camera move, labels and badges are rastered again from the
   middle of the screen outward, for at most about 3 ms a frame (`RASTER_BUDGET_MS`): at once when a
   preset is reached, and at any other pose when the camera has stood still for 120 ms (`SETTLE_MS`) and
@@ -470,7 +483,8 @@ Known gaps, accepted for now:
   down; their pile counts, and every commander name, cannot be read. At a shallow pitch the plates are
   nearly edge on and even life totals are lost.
 - A far card's power/toughness covers the start of its name, and the counters on a far seat's attachment
-  can hide under its host.
+  can hide under its host. *(Changed in the follow-ups: power/toughness no longer covers the name, and an
+  attachment's pip is hidden under its host at every seat.)*
 - The eye passes through the furniture, and so do clicks: picking knows only the plane of the felt.
   From a low eye behind a chair, a click on the chair lands on the card it hides.
 - The compass keeps its layout when the camera is on the far side: the seat at the bottom of the
@@ -527,7 +541,9 @@ differs from the text below, or was settled while building:
   - A held commander is the 3D card on both sides of the line, as it has no 2D copy.
 - *Your hand in the world shows only with the free camera.* At the preset views, on a swing and on the
   glide back after Esc it is hidden, cannot be clicked, and the harness reports no `world` rect for it. A
-  small hand's fan beside the row looked like a second hand. It fades in and out in 150 ms.
+  small hand's fan beside the row looked like a second hand. It fades in and out in 150 ms. *(Changed in
+  the follow-ups: it shows at every view, takes the pointer there, and only fades in, when there is a
+  hand to show. Both showing the same hand is intended.)*
   - The fan floats at your own edge of the table, 75 units up. It follows the row's order, scroll and
     sort, and tilts with the camera from 6 to 75 degrees. From across the table it shows card backs and
     takes no input.
@@ -536,7 +552,8 @@ differs from the text below, or was settled while building:
     band (99 px at 1600×900). It never sorts or scrolls the hand. A finger or pen that wobbles on a card
     does not cast it.
 - *The row fades* while the right button looks around, and is back when it is let go. A card under the
-  pointer then rises, also if the mouse drifted as the button came up.
+  pointer then rises, also if the mouse drifted as the button came up. *(Changed in the follow-ups: the row stays while
+  looking around. The card under the pointer still rises when the look ends.)*
 - *Screen cards have a texture cache of their own* on the 3D table, without mipmaps. Until a card's
   picture is ready in one cache, the other's is shown. Screen cards on the 3D table now match 2D pixel for
   pixel (software GL, DPR 1 and 2). Before, a hand card had 35% (DPR 1) and 47% (DPR 2) of the 2D edge
@@ -641,7 +658,7 @@ was settled while building:
   Gzipped, the entry chunk is 148 kB (296 kB with what it imports up front) and the 3D table adds 219 kB, or
   251 kB if both of `@pixi/3d`'s GPU backends are counted.
 - *The fan's cards ask for their own pictures only while the fan is seen.* At a preset view they borrow the
-  row's.
+  row's. *(Changed in the follow-ups: the fan is seen at every view, so they always have their own.)*
 - *A view is judged by its own frame.* The camera pulls back to the whole table for a point that a seat view
   does not show; it now counts the room beside the log as that view has it, the 72 px of E4c included.
 - *Tests.* The scenes in the unit tests stand on the real 3D world, without a GPU. Where they used to be held
@@ -684,7 +701,8 @@ Known gaps, accepted for now:
 - Each portrait is still held twice for the cards on the screen, with and without mipmaps. The fan no longer
   adds the second copy while it is hidden. What that saves was not measured.
 - When the camera goes free, the hand's second pictures are decoded at that moment. Nobody has measured
-  whether a full hand makes that a visible hitch.
+  whether a full hand makes that a visible hitch. *(Changed in the follow-ups: they are decoded as cards
+  come to hand.)*
 - A deliberate change of the framing means writing down new numbers in `table/test/`: `framing.test.ts`,
   `frozen-view.ts`, `pose.test.ts` and `world-pick.test.ts`.
 
@@ -696,7 +714,8 @@ For Ricardo to check, in a real browser on a real GPU, as everything here was dr
 - **The failure message:** block one 3D chunk in the browser's developer tools, reload, and see the panel and
   its button.
 - **A pen or a touch screen on a desktop:** cast by dragging, and no card stays raised afterward.
-- **The fan with a full hand:** it appears without a hitch when the camera goes free.
+- **The fan with a full hand:** it appears without a hitch when the camera goes free. *(Changed in the
+  follow-ups: it is out at every view, so look for the hitch as the hand is dealt.)*
 - The lists from E4b and E4c, below and above, which nobody has gone through yet.
 
 The design as it was: 3D becomes the default. The 2D world implementation, the hand-built perspective
@@ -733,6 +752,27 @@ Carried into E4d from E4c. What is not struck out is still open:
 - A drag's end does not look at the pointer's id. *(Left on purpose: it only mattered for touch.)*
 - A hand sprite on its way back to the row does not count in `scene().animating`.
 - The list above for Ricardo's judgment.
+
+**Follow-ups, Round 1 as built** (2026-12-30). Ricardo checked E1–E4 in the browser and asked for the
+changes in `docs/plans/2026-12-30-expanded-client-followups.md`. What they reverse above is noted at each
+place. In short:
+
+| Was | Is |
+|---|---|
+| Badges upright at the viewer's corners | They lie on the card and turn with it |
+| A plate that names each kind of counter | One blue pip; a click on it opens the inspect sheet, which lists the counters with a note on each |
+| The hand's fan only with the free camera | The fan at every view |
+| The row fades during a look | The row stays |
+| The preview after 350 ms | After 60 ms |
+| A dragged card keeps its highlight | It turns gold while letting go would cast it |
+| The free camera turns in place, 1200 units/s, stops dead | It orbits what it looks at, 2000 units/s, with a small settle |
+| A swing takes the shortest way | A swing goes clockwise |
+| The whole table always from my side | From the side of the seat that is followed or pinned; asked for by hand, from mine |
+| Plain table, two bookcases | A cloth table, a door between two wall lamps, a window with blinds, a third bookcase, more light |
+| Trigger order: XMage's own setting only | The client answers what XMage still asks, with the first ability offered |
+| A picker with "cast" as its only choice | The bridge answers it; the client never sees it |
+
+The calls made on the way and what is left for Ricardo's eye are in that document, under "As built".
 
 **Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
 move to three.js confined to one implementation. Rules text is readable only up close in 3D, so
@@ -801,7 +841,7 @@ hand-to-table dragging and the camera movement feel right. The gate is passed.
 | Life totals on nameplates | Placards at the table center (E3). |
 | Enter is only "primary affirmative" | On a plain priority ask, Enter is Pass Until Response; Shift+Enter is Pass Turn (E1). |
 | Every seat is always asked for priority (no information leak) | Reversed: a seat with no legal action is passed automatically, except in Full Control (E1). |
-| Hover preview behind Alt | Hover shows it directly, after a short delay (E3). |
+| Hover preview behind Alt | Hover shows it directly, after a short delay (E3; 60 ms since the follow-ups). |
 | Phone and small-screen support (2026-11-14) | Dropped. Desktop only. |
 
 ## 10. Open, for Ricardo

@@ -15,9 +15,9 @@ table's size and layout, and touches the bridge (default spots, the grid) and so
 
 ### Free camera
 
-- [ ] **A1. Faster WASD**, with a small overshoot so the camera settles into its final position.
+- [x] **A1. Faster WASD**, with a small overshoot so the camera settles into its final position.
       Not much of it.
-- [ ] **A2. Orbit instead of turning in place.** Looking around rotates the camera about the point
+- [x] **A2. Orbit instead of turning in place.** Looking around rotates the camera about the point
       where the ray from the camera's viewpoint meets the table's surface. Directions stay as they
       are: left is counter-clockwise, right is clockwise. Look speed and pitch limits are good.
       When the ray misses the table, the pivot is a point slightly outside the table's top
@@ -26,45 +26,45 @@ table's size and layout, and touches the bridge (default spots, the grid) and so
 
 ### Follow camera
 
-- [ ] **A3. The half turn to a far seat always goes clockwise.**
-- [ ] **A4. Hold the far player's orientation for their whole turn.** It turns around too often
+- [x] **A3. The half turn to a far seat always goes clockwise.**
+- [x] **A4. Hold the far player's orientation for their whole turn.** It turns around too often
       now.
 
 ### Cards
 
-- [ ] **A5. P/T and the tap glyph are overlays on the card and follow its orientation.** Upside
+- [x] **A5. P/T and the tap glyph are overlays on the card and follow its orientation.** Upside
       down on the far side of the table is fine: more realistic. (The upright overlays of E4b were
       a misunderstanding.)
-- [ ] **A5b. Counters as Arena does them:** one blue pip on the card's right border, whatever
+- [x] **A5b. Counters as Arena does them:** one blue pip on the card's right border, whatever
       counters it has. Clicking the pip opens the inspect sheet, which explains the counters.
-- [ ] **A6. Hover preview with little to no delay** (350 ms now).
-- [ ] **B2. A card held out of the hand loses its glow, or changes its color, when letting go
+- [x] **A6. Hover preview with little to no delay** (350 ms now).
+- [x] **B2. A card held out of the hand loses its glow, or changes its color, when letting go
       would cast it.** Today it never loses it. *My call: the glow changes color above the cast
       line.*
 
 ### The hand
 
-- [ ] **A7. The fan on the table is out at all times**, not only with the free camera. The row on
+- [x] **A7. The fan on the table is out at all times**, not only with the free camera. The row on
       the screen stays: both showing the same hand is intended.
-- [ ] **A8. The row does not hide while looking around.**
+- [x] **A8. The row does not hide while looking around.**
 - More hand tweaks are to come from Ricardo; not yet described.
 
 ### The room
 
-- [ ] **A9. A touch brighter.**
-- [ ] **A10. West wall: a door with a lamp on each side.** (North is up in the home view.)
-- [ ] **A11. East wall: a window with blinds**, or a solid pane of light if the kit has none.
-- [ ] **A12. South wall: a bookshelf.** The north wall's bookshelves are good.
-- [ ] **A13. The table model: `tableCloth.glb`, scaled to fit our table**, in place of the
+- [x] **A9. A touch brighter.**
+- [x] **A10. West wall: a door with a lamp on each side.** (North is up in the home view.)
+- [x] **A11. East wall: a window with blinds**, or a solid pane of light if the kit has none.
+- [x] **A12. South wall: a bookshelf.** The north wall's bookshelves are good.
+- [x] **A13. The table model: `tableCloth.glb`, scaled to fit our table**, in place of the
       fallback four legs. To be adjusted further by eye.
 
 ### Bugs
 
-- [ ] **B1. A left click on bare felt does not end the free camera.** The checklist said it does.
+- [x] **B1. A left click on bare felt does not end the free camera.** The checklist said it does.
       *Find out which is true, then make the code and the docs agree; no behavior was asked for.*
-- [ ] **B4. Auto-order triggered abilities does not seem to work** (E1 seat preference). Seen in a
+- [x] **B4. Auto-order triggered abilities does not seem to work** (E1 seat preference). Seen in a
       real four-player game.
-- [ ] **B6. Casting Stonecoil Serpent asks "choose cast or ability" with casting as the only
+- [x] **B6. Casting Stonecoil Serpent asks "choose cast or ability" with casting as the only
       option.** It never happened with the old client.
 
 ### Settled, no work
@@ -72,6 +72,53 @@ table's size and layout, and touches the bridge (default spots, the grid) and so
 - Pings: a burst of 4 is plenty. Two quick pings are by design.
 - Pen and touch on the desktop: no need to test or support.
 - Seat red and danger red can't be told apart by hue: no need to.
+
+### As built
+
+Built on 2026-12-30; the plan is `2026-12-30-expanded-client-followups-round1-plan.md`.
+
+Calls made, each cheap to change:
+
+- **Orbit (A2).** The pivot is chosen at the first turn of the mouse and kept until the button is up, also
+  while flying on. The eye stays above the table, so one can hardly tilt above the horizon.
+- **Settle (A1).** The overshoot is 4% of the way from letting go of the key to the stop, about 4 units.
+  That may be too little to see (`PAN_OVERSHOOT`). Letting go of the right button with a key still down stops
+  the camera dead.
+- **Clockwise (A3).** Only turns of more than a quarter turn. They always take 700 ms, so a glide from the
+  free camera that has to turn up to three quarters of a circle looks faster.
+- **Holding the side (A4).** On a far player's turn I choose my blocks from their side. A pull-back from a far
+  seat I pinned stays on that side too, and Esc during a far player's combat shows the whole table from their
+  side. Backtick is always from mine.
+- **Counters (A5b).** The pip is 22 px of the card's own size with a white ring around it. Every planeswalker
+  and battle has one, as loyalty and defense are counters and are drawn nowhere else on the card. An
+  attachment's pip is hidden under its host; a right-click on the attachment still lists its counters.
+- **Cast highlight (B2).** Gold above the cast line, also for a commander dragged from the command zone. Off
+  the canvas the card shows its usual highlight.
+- **The fan (A7).** A press on it is a press on the card in the row, at every view. Where the row covers it,
+  the row takes the press.
+- **The room (A9–A13).** The cloth table's wood is darker than the fallback's, since the lamp made its rim a
+  bright line. The kit's window is a whole piece of wall, so only its frame and glass are used, with blinds of
+  our own. The door and the window stand half as deep as the kit has them.
+- **Bare felt (B1).** The code already did what the checklist said: a left click pins the seat and ends the
+  free camera. One thing was wrong and is fixed: with the right button still held, the look took the
+  camera back.
+- **Trigger order (B4).** XMage's setting orders only identical triggers. The client now answers the rest with
+  the first ability offered, unless Full Control is on.
+- **Cast as the only choice (B6).** The bridge answers XMage's picker itself. For a split or double-faced card
+  with one castable face, it casts that face without showing which. While a seat reconnects the picker is
+  shown as before.
+
+For Ricardo to look at, in a real browser on a real GPU, as everything was drawn by software here:
+
+- The feel of the orbit, the speed and the settle, and large clockwise turns in 700 ms.
+- Combat on a far player's turn, seen from their side. No live test has a far opponent attack.
+- The fan at my own seat's view, where the row covers most of it, or all of it with eight cards. It is
+  clear of the row at the whole-table view.
+- The size of the pip: about 7 px at the whole-table view (1600×900).
+- The room's walls, which are brighter but still dark. The knobs are `FILL`, `PLASTER` and `PANELING`
+  in `room.ts`, and `WINDOW_LIGHT` in `room-models.ts`. The free camera can go into the wall lamps, as it can into the bookcases.
+- Trigger order in a real game: that XMage's ask arrives as the client expects was read from its source and
+  tested against made-up asks, not seen live.
 
 ## Round 2: the larger table
 
