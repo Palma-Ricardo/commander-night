@@ -79,6 +79,15 @@ function setup() {
 const FELT: Point = { x: 2, y: 2 };
 
 describe('resting on a card', () => {
+  it('takes 60 ms', () => {
+    const t = setup();
+    t.moveTo('bear');
+    t.run(50);
+    expect(t.seen).not.toHaveBeenCalled();
+    t.run(10);
+    expect(t.open()).toBe('bear');
+  });
+
   it('opens its preview once, after the delay', () => {
     const t = setup();
     t.moveTo('bear');
@@ -113,7 +122,7 @@ describe('resting on a card', () => {
   it('starts over on another card', () => {
     const t = setup();
     t.moveTo('bear');
-    t.run(300);
+    t.run(HOVER_DWELL_MS - 10);
     t.moveTo('elk');
     t.run(HOVER_DWELL_MS - 10);
     expect(t.seen).not.toHaveBeenCalled();
@@ -124,7 +133,7 @@ describe('resting on a card', () => {
   it('starts over after the wheel', () => {
     const t = setup();
     t.moveTo('bear');
-    t.run(300);
+    t.run(HOVER_DWELL_MS - 10);
     t.wheel();
     t.run(HOVER_DWELL_MS - 10);
     expect(t.seen).not.toHaveBeenCalled();
@@ -135,7 +144,7 @@ describe('resting on a card', () => {
   it('opens nothing more on a pressed card until the pointer has left it', () => {
     const t = setup();
     t.moveTo('bear');
-    t.run(300);
+    t.run(HOVER_DWELL_MS - 10);
     t.click();
     t.run(1000);
     t.wheel();
@@ -208,7 +217,7 @@ describe('resting on a card', () => {
   it('opens nothing for a card that is gone', () => {
     const t = setup();
     t.moveTo('bear');
-    t.run(200);
+    t.run(HOVER_DWELL_MS - 10);
     t.scene.present(board([elk]));
     t.run(1000);
     expect(t.seen).not.toHaveBeenCalled();
@@ -217,7 +226,7 @@ describe('resting on a card', () => {
   it('counts anew for the card that is under a still pointer once the first slid away', () => {
     const t = setup();
     t.moveTo('bear');
-    t.run(300);
+    t.run(HOVER_DWELL_MS - 10);
     t.scene.setSpots({ ...HOME, bear: HOME.elk, elk: HOME.bear }, 0);
     t.run(HOVER_DWELL_MS - 10);
     expect(t.seen).not.toHaveBeenCalled();
@@ -304,7 +313,7 @@ describe('Alt', () => {
     t.moveTo('bear');
     t.inScene.setAltHeld(true);
     expect(t.open()).toBe('bear');
-    t.run(100);
+    t.run(HOVER_DWELL_MS - 10);
     t.inScene.setAltHeld(false);
     expect(t.open()).toBeUndefined();
   });
