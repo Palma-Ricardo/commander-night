@@ -4,7 +4,7 @@
 import { View3D } from '@pixi/3d';
 import type { GameEvent, GameState, Id, PromptStoreState, StackItem } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
-import { Texture, TextureSource } from 'pixi.js';
+import { EventBoundary, Texture, TextureSource, type Container, type Graphics } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMERA_SWING_MS } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
@@ -127,6 +127,9 @@ function setup({ renderer = '3d' as RendererKind, prompt = PRIORITY } = {}) {
 }
 type T = ReturnType<typeof setup>;
 
+const near = (got: readonly number[], want: readonly number[], within: number): void =>
+  got.forEach((v, i) => expect(Math.abs(v - want[i]!), `${got} is ${want}`).toBeLessThan(within));
+
 const FREE: ScenePose = { eye: { x: 1258, y: 700, z: 2100 }, yaw: 0.35, pitch: -0.52, fovY: 0.87 };
 const VIEWS: [string, (t: T) => void][] = [
   ['the whole table', () => {}],
@@ -206,6 +209,45 @@ describe('the swap line', () => {
     t.glue.tick(0);
     expect(t.where('b')).toBe('screen');
     for (const k of ['x', 'y', 'w', 'h'] as const) expect(t.drawn('b')[k]).toBeCloseTo(high[k], 6);
+    t.expectHome('b');
+  });
+
+  // The row is drawn over the 3D table: without a hole in it the card would drop behind it.
+  it.each(VIEWS)('is crossed without going behind the row, seen from %s', (_, look) => {
+    const t = setup();
+    const row = t.glue.screenActors as unknown as Container & { _maskOptions: { inverse: boolean } };
+    /** The row is drawn everywhere but where the card is seen. */
+    const expectHole = (id: Id): void => {
+      const mask = row.mask as Graphics;
+      const { width, height } = mask.context.bounds;
+      const { position: at, scale } = mask;
+      const seen = t.drawn(id);
+      expect(row._maskOptions.inverse).toBe(true);
+      near([at.x, at.y, width * scale.x, height * scale.y], [seen.x, seen.y, seen.w, seen.h], 1e-3);
+    };
+    const expectWhole = (): void => {
+      expect(row.mask ?? undefined).toBeUndefined();
+      // Off duty, a mask is drawn like anything else.
+      expect((t.scene as unknown as { heldWindow: Graphics }).heldWindow.context.instructions).toEqual([]);
+    };
+    look(t);
+    t.run(1000);
+    t.glue.pointer = { x: t.drawn('b').x, y: t.drawn('b').y };
+    t.fire('b', 'pointerover');                // still large from its hover at the first of them
+    t.run(400);
+    t.press('b');
+    t.to(800, 691);
+    expectWhole();
+    for (const y of [689, 650, 700, 713]) { t.to(800, y); t.run(48, () => expectHole('b')); }
+    const hits = new EventBoundary() as unknown as { hitPruneFn(c: Container, at: Point): boolean };
+    expect(hits.hitPruneFn(row, { x: 100, y: 850 }), 'the row is still there to press').toBe(false);
+    t.to(800, 715);
+    expectWhole();
+    t.to(800, 650);
+    expectHole('b');
+    t.release();
+    t.glue.tick(0);
+    expectWhole();
     t.expectHome('b');
   });
 

@@ -167,6 +167,10 @@ export class TableScene implements DirectorSink {
   /** What each placard shows, as of the last furniture refresh. */
   private placards: NightScene['placards'] = [];
   private readonly screenActors = new Container();  // the hand + the stack pile, or its mirrors
+  /** The hole in those, where a card held over the 3D table is seen: they are drawn over
+   *  that table, and the card must stay in front of the row it was taken from. Pixi lets only what is
+   *  inside a mask be pressed, even an inverse one: its hit area is everywhere. */
+  private readonly heldWindow = new Graphics({ eventMode: 'none', hitArea: { contains: () => true } });
   private readonly actors = new Map<string, CardActor>();
   /** On the 3D table the stack is a pile at its center, and those cards are in `actors`.
    *  These are their second drawings, by the same keys: the pile on the screen, laid out as
@@ -417,7 +421,7 @@ export class TableScene implements DirectorSink {
     // the arrow reads as emerging from beneath the top card).
     // The carousel fan reads above the hand/stack (it is the active surface when
     // open) but below the fixed screen effects (vignette, ribbon).
-    this.app.stage.addChild(this.world.view, this.stackTethers, this.dragLine, this.screenActors,
+    this.app.stage.addChild(this.world.view, this.stackTethers, this.dragLine, this.screenActors, this.heldWindow,
       this.carouselLayer, this.carouselMask, this.screenEffects.view);
     this.carouselMask.eventMode = 'none';
     this.carouselLayer.mask = this.carouselMask;
@@ -791,6 +795,7 @@ export class TableScene implements DirectorSink {
       this.repaint = true;   // the arrows
     }
     this.updateDrag(shot);   // the drag pin wins over any tween this frame (§9 drag-to-cast)
+    this.openHeldWindow(shot);
     this.advanceTimers(dtMs);
     this.world.setCamera(shot, this.size);
     this.world.frame(dtMs);
@@ -2140,6 +2145,27 @@ export class TableScene implements DirectorSink {
     actor.seedCurrent(card, 0, stance);
   }
 
+  /** Cut the held card out of the hand and whatever else is drawn over the 3D table. */
+  private openHeldWindow(shot: CameraShot): void {
+    const actor = this.drag && this.actors.get(this.drag.key);
+    const pose = actor !== undefined && isHeld(actor) ? actor.pose() : undefined;
+    const seen = pose && spriteOf(this.poseNow(shot), this.size, { ...pose, stance: pose });
+    if (seen === undefined) {
+      if (this.screenActors.mask != null) {
+        this.screenActors.mask = null;
+        this.heldWindow.clear();   // no longer a mask, it would be drawn
+      }
+      return;
+    }
+    const { width: w, height: h } = actor!.faceTexture;
+    this.heldWindow.clear().roundRect(-w / 2, -h / 2, w, h, w * CARD_CORNER).fill(0xffffff);
+    this.heldWindow.position.set(seen.x, seen.y);
+    this.heldWindow.scale.set(seen.scale);
+    if (this.screenActors.mask !== this.heldWindow) {
+      this.screenActors.setMask({ mask: this.heldWindow, inverse: true });
+    }
+  }
+
   /** A held hand card becomes the sprite again, where it is. */
   private putInRow(actor: CardActor, shot: CameraShot): void {
     const home = this.homeOf(actor);
@@ -3140,6 +3166,9 @@ export class TableScene implements DirectorSink {
 function isHandCard(a: CardActor): boolean {
   return (a.space === 'screen' || isHeld(a)) && a.placement.zone === 'hand';
 }
+
+/** The radius of a printed card's corners, of its width: 3 of 63 mm. */
+const CARD_CORNER = 3 / 63;
 
 /** In the pointer's hold over the 3D table. Never in 2D. */
 const isHeld = (a: CardActor): boolean => a.placement.layer === 3;
