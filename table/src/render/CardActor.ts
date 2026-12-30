@@ -345,13 +345,18 @@ export class CardActor {
   /** Move where the card is going without restarting the clock, for a target that moves
    *  with the camera. At rest the card is there at once. In a tween the rest of the path
    *  moves along with the target, so the card still lands on time and never lags; keep the
-   *  steps small, as each is seen in full. An equal placement changes nothing. */
+   *  steps small, as each is seen in full. An equal placement changes nothing.
+   *
+   *  Give it the whole placement the layout made, as `{ ...p, stance }`. One without its
+   *  `stackEffect`, followed by a `wear` that puts it back, changes the chrome twice a
+   *  frame, and the table never rests. And leave out a card that a drag holds: that one is
+   *  only seeded under the pointer, and a target that moves would take it from there. */
   follow(p: ActorPlacement): void {
-    const layer = this.placement.layer;
-    this.noteZone(p.zone);
+    const old = this.placement;
+    this.noteZone(p.zone);   // a new zone wakes it
     this.placement = p;
     this.refreshChrome();
-    if ((p.layer ?? 0) !== (layer ?? 0)) this.stale = true;
+    if (p.tapped !== old.tapped || (p.layer ?? 0) !== (old.layer ?? 0)) this.stale = true;
     const { from, current, target } = this;
     const to = spotOf(p);
     if (sameSpot(to, target)) return;

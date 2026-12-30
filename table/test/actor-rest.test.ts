@@ -49,9 +49,12 @@ const CHANGES: Record<string, (a: CardActor) => void> = {
   follow: a => a.follow(at(50)),
   'follow, the stance alone': a => a.follow({ ...at(0), stance: HELD }),
   'follow, the layer alone': a => a.follow({ ...at(0), layer: 1 }),
+  'follow, the zone alone': a => a.follow(at(0, 'graveyard')),
+  'follow, tapped alone': a => a.follow({ ...at(0), tapped: true }),
   back: a => { a.back = Texture.EMPTY; },
   wear: a => {
-    const from = new CardActor('b', 'b', Texture.EMPTY);
+    const from = new CardActor('b', 'b', Texture.WHITE);
+    from.snapTo(at(0));                                    // the glow is all that differs
     from.sparkGlow(0xff0000, 200);
     a.wear(from);
   },
