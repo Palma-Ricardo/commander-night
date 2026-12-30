@@ -1,11 +1,13 @@
 // A CardPose on the 3D table: the face lies on the felt, turned to its controller, with
-// its halo and glow under it and a flash over it. The badges stand up to the camera and
-// keep the pose's own turn, never the facing, so they read from my seat on any card.
+// its halo and glow under it and a flash over it. The badges hang on the card's own
+// corners, but stand up to the camera and lean with the pose's own turn, never the
+// facing, so they read from my seat on any card.
 // All of it is blended, and drawn in the painter's order (`renderOrder`).
 
 import { FlatMaterial, Mesh3D, type Container3D, type PlaneGeometry } from '@pixi/3d';
 import { Container, Graphics, Rectangle, Sprite, Text, Texture, type Renderer } from 'pixi.js';
 import type { Point, Rect, Size } from '../../layout/types';
+import { TAP_ANGLE } from '../../layout/world';
 import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
 import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
 import { FREE_TREE } from '../free';
@@ -28,16 +30,17 @@ export function cardTransform3d(
 }
 
 /** A corner of the card's footprint in table coordinates, −1 or 1 on each axis (0 for the
- *  middle), as I see it: a half turn does not change it. */
+ *  middle), as the card itself is read: it turns with the rotation and the facing. */
 function footprintPoint(pose: CardPose, size: Size, corner: Point): Point {
   const x = corner.x * size.w * pose.scale * pose.stretch.x / 2;
   const y = corner.y * size.h * pose.scale * pose.stretch.y / 2;
-  const off = turned({ x, y }, pose.rotation);
+  const off = turned({ x, y }, pose.rotation + pose.facing);
   return { x: pose.x + off.x, y: pose.y - pose.lift + off.y };
 }
 
-/** Where the P/T hangs: the viewer's bottom right of the footprint, whichever way the
- *  card faces. `size` is its texture's. */
+/** Where the P/T hangs: the card's own bottom right corner. On a card facing me that is my
+ *  bottom right too; on a far seat's, turned half around, it is my top left, clear of the
+ *  name. `size` is its texture's. */
 export function chromeAnchor(pose: CardPose, size: Size): Point {
   return footprintPoint(pose, size, { x: 1, y: 1 });
 }
@@ -178,7 +181,8 @@ export class CardView3D {
   private chrome?: CardChrome;
   private badges: { badge: Badge; piece: Piece }[] = [];
   private base = 0;
-  private pose: CardPose;
+  /** What it was last drawn from. */
+  pose: CardPose;
 
   constructor(
     private readonly parent: Container3D,
@@ -252,9 +256,19 @@ export class CardView3D {
     // At rest a badge is drawn pixel for pixel, as its text is a few px tall. Cards in one
     // row are at one scale, so they still share.
     const exact = scale * world.resolution;
-    const resolution = sharpen ? Math.round(exact * 1000) / 1000 : rasterStep(exact);
-    const snap = (v: number): number =>
-      (sharpen && pose.rotation === 0 ? Math.round(v * world.resolution) / world.resolution : v);
+    // A leaning one is resampled in any case, so for that it is drawn at twice the size.
+    const upright = pose.rotation === 0;
+    const fine = upright ? exact : 2 * exact;
+    const resolution = sharpen ? Math.round(fine * 1000) / 1000 : rasterStep(exact);
+    /** The middle of a tile `extent` px long, moved at rest so that an upright one has its
+     *  edges between pixels, and a leaning one its middle in one: they all read alike. */
+    const snap = (middle: number, extent: number): number => {
+      if (!sharpen) return middle;
+      const ratio = world.resolution;
+      return upright
+        ? Math.round((middle - extent / 2) * ratio) / ratio + extent / 2
+        : (Math.floor(middle * ratio) + 0.5) / ratio;
+    };
     const size = { w: pose.texture.width, h: pose.texture.height };
     if (pose.chrome !== this.chrome) {
       this.chrome = pose.chrome;
@@ -263,22 +277,30 @@ export class CardView3D {
         .map((badge, i) => ({ badge, piece: old[i]?.piece ?? this.piece(PLACE.badges + i) }));
       for (const { piece } of old.slice(this.badges.length)) piece.destroy(this.bakes);
     }
+    const middle = world.toScreen({ x: pose.x, y: pose.y - pose.lift });
+    const turn = pose.rotation + pose.facing;
+    const lean = Math.min(1, Math.abs(pose.rotation) / TAP_ANGLE);
     for (const { badge, piece } of this.badges) {
       const { corner } = badge;
       const rect = piece.show(this.bakes, badge.key, resolution, sharpen, badge.make);
       piece.paint(0xffffff, pose.alpha * pose.fade);
-      // From its corner of the card on the table, in screen px and in the pose's turn.
-      const pin = world.toScreen(corner.x === 1 && corner.y === 1
+      // Its corner of the card on the screen. The 2D table reckons that from the card's
+      // middle, not following the slant of the table, which shows on a tapped card, a few
+      // px off. So the pin goes over to that place as the card turns to its tap.
+      const own = world.toScreen(corner.x === 1 && corner.y === 1
         ? chromeAnchor(pose, size) : footprintPoint(pose, size, corner));
+      const arm = turned({ x: corner.x * size.w / 2 * scale, y: corner.y * size.h / 2 * scale }, turn);
+      const pin = {
+        x: own.x + (middle.x + arm.x - own.x) * lean,
+        y: own.y + (middle.y + arm.y - own.y) * lean,
+      };
+      // From there into the card, in screen px and in the card's own turn.
       const off = turned({
         x: (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale,
         y: (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale,
-      }, pose.rotation);
+      }, turn);
       const w = rect.w * scale, h = rect.h * scale;
-      const center = {
-        x: snap(pin.x + off.x - w / 2) + w / 2,
-        y: snap(pin.y + off.y - h / 2) + h / 2,
-      };
+      const center = { x: snap(pin.x + off.x, w), y: snap(pin.y + off.y, h) };
       standTile(piece.tile, center, { w, h }, world, pose.rotation);
     }
   }

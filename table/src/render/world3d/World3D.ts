@@ -14,7 +14,7 @@ import {
 import type { Point, Size } from '../../layout/types';
 import { WORLD } from '../../layout/world';
 import type { FurnitureModel } from '../../scene/furniture';
-import type { CardPose } from '../card-pose';
+import { samePose, type CardPose } from '../card-pose';
 import { Effects } from '../Effects';
 import { FREE_TREE } from '../free';
 import { CardOrder } from '../world/card-order';
@@ -70,6 +70,10 @@ export class World3D implements WorldRenderer, UprightView {
   /** The labels are rastered for the camera as it is. */
   private sharp = false;
   private pixelRatio: number;
+  /** Counts the changes of camera, viewport and pixel ratio, for `drawnIn`. */
+  private viewId = 0;
+  /** The count at which each card was last drawn. */
+  private readonly drawnIn = new Map<string, number>();
 
   /** Throws when the 3D view cannot be made, having made nothing else. */
   constructor(private readonly textures: World3DTextures, makeView: () => View3D = defaultView) {
@@ -88,14 +92,18 @@ export class World3D implements WorldRenderer, UprightView {
   // ── cards ────────────────────────────────────────────────────────────────────
 
   putCard(key: string, pose: CardPose): void {
-    this.order.put(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, this));
     let card = this.cards.get(key);
+    // The scene puts every card when any of them moves. One that looks as it did is left
+    // alone: drawing it again would take its badges off their whole pixels.
+    if (card !== undefined && this.drawnIn.get(key) === this.viewId && samePose(pose, card.pose)) return;
+    this.order.put(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, this));
     if (card === undefined) {
       card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);
       this.cards.set(key, card);
       card.order(this.placeOf(key));
     }
     card.apply(pose, this);
+    this.drawnIn.set(key, this.viewId);
     this.unsharp.add(key);
     this.justPut.add(key);
   }
@@ -106,6 +114,7 @@ export class World3D implements WorldRenderer, UprightView {
     card.destroy();
     this.cards.delete(key);
     this.unsharp.delete(key);
+    this.drawnIn.delete(key);
     this.order.remove(key);
     this.applyOrder();
   }
@@ -130,6 +139,7 @@ export class World3D implements WorldRenderer, UprightView {
     if (samePreset(preset, this.preset) && viewport.w === this.viewport.w && viewport.h === this.viewport.h) return;
     this.preset = preset;
     this.viewport = viewport;
+    this.viewId += 1;
     this.stale = true;
     this.moved = true;
     this.sharp = false;
@@ -186,6 +196,7 @@ export class World3D implements WorldRenderer, UprightView {
     const ratio = this.textures.resolution();
     if (ratio !== this.pixelRatio) {
       this.pixelRatio = ratio;
+      this.viewId += 1;
       this.sharp = false;
       for (const key of this.cards.keys()) this.unsharp.add(key);
     }
@@ -194,6 +205,7 @@ export class World3D implements WorldRenderer, UprightView {
     for (const key of this.unsharp) {
       if (this.justPut.has(key)) continue;
       this.cards.get(key)?.sharpen(this);
+      this.drawnIn.set(key, this.viewId);
       this.unsharp.delete(key);
     }
     this.justPut.clear();

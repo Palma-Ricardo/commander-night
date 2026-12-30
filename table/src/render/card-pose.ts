@@ -65,3 +65,16 @@ export interface CardPose {
   highlight?: HighlightSpec;
   chrome: CardChrome;
 }
+
+/** Whether two poses look the same. Every field counts; the texture and the chrome are
+ *  compared by identity, which is what changes when they do. */
+export function samePose(a: CardPose, b: CardPose): boolean {
+  const { stretch: sa, glow: ga, highlight: ha, ...restA } = a;
+  const { stretch: sb, glow: gb, highlight: hb, ...restB } = b;
+  return sameFields(restA, restB) && sameFields(sa, sb) && sameFields(ga, gb) && sameFields(ha, hb);
+}
+
+function sameFields<T extends object>(a: T | undefined, b: T | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (Object.keys({ ...a, ...b }) as (keyof T)[]).every(k => a[k] === b[k]);
+}

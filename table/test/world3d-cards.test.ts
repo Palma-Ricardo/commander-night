@@ -73,9 +73,11 @@ describe('cardTransform3d', () => {
 });
 
 describe('chromeAnchor', () => {
-  it.each([0, TAP_ANGLE])('is the same corner on the screen whichever way the card faces (turned %s)', rotation => {
+  it.each([0, TAP_ANGLE])('is the card’s own bottom right, so half a turn puts it across the middle (turned %s)', rotation => {
     const near = chromeAnchor(pose({ rotation }), FACE);
-    expect(chromeAnchor(pose({ rotation, facing: Math.PI }), FACE)).toEqual(near);
+    const far = chromeAnchor(pose({ rotation, facing: Math.PI }), FACE);
+    expect(far.x).toBeCloseTo(2 * 600 - near.x, 9);
+    expect(far.y).toBeCloseTo(2 * 700 - near.y, 9);
     expect(near.y).toBeGreaterThan(700);
   });
 
@@ -138,22 +140,57 @@ describe('a card', () => {
     expect(drawn()).toHaveLength(1);
   });
 
-  it('keeps its badge upright in the corner I see as the bottom right', () => {
-    const { world, drawn, corner } = mount();
-    world.frame(0);
-    const at = (facing: number) => {
-      const p = pose({ facing, chrome: { ...bare, pt: '2/2' } });
-      world.putCard('a', p);
-      const { mesh } = drawn()[1]!;
-      near(corner(mesh, 1, -1), world.toScreen(chromeAnchor(p, FACE)));
-      return [corner(mesh, -1, 1), corner(mesh, 1, 1), corner(mesh, -1, -1)];
+  /** The picture of a 40×20 plate in the card's own bottom right corner, put on a card. */
+  const badgeOf = (over: Partial<CardPose>) => {
+    const t = mount();
+    t.world.frame(0);
+    const p = pose({ ...over, chrome: { ...bare, pt: '2/2' } });
+    t.world.putCard('a', p);
+    const { mesh } = t.drawn()[1]!;
+    const middle = t.world.toScreen({ x: p.x, y: p.y });
+    return {
+      ...t, p, mesh, scale: p.scale * t.world.scaleAt({ x: p.x, y: p.y }), middle,
+      tl: t.corner(mesh, -1, 1), tr: t.corner(mesh, 1, 1), br: t.corner(mesh, 1, -1), bl: t.corner(mesh, -1, -1),
     };
-    const [tl, tr, bl] = at(0) as [Point, Point, Point];
-    expect(at(Math.PI)).toEqual([tl, tr, bl]);
+  };
+
+  it.each([0, Math.PI])('has its badge in its own bottom right corner, upright (facing %s)', facing => {
+    const { world, p, scale, tl, tr, br, bl } = badgeOf({ facing });
+    // The badge's outer corner: on a turned card, the one I see at its top left.
+    near(facing === 0 ? br : tl, world.toScreen(chromeAnchor(p, FACE)));
     // Square to the screen, at the size the 2D badge has: 40×20 at the card's scale.
-    const scale = 0.5 * world.scaleAt({ x: 600, y: 700 });
     near(tr, { x: tl.x + 40 * scale, y: tl.y }, 0.01);
     near(bl, { x: tl.x, y: tl.y + 20 * scale }, 0.01);
+  });
+
+  it.each([0, Math.PI])('tapped, has its badge where the 2D table does, in the card’s own frame (facing %s)', facing => {
+    const { mesh, corner, middle, scale } = badgeOf({ rotation: TAP_ANGLE, facing });
+    // 2D turns the plate's place (80, 82 from the middle) about the card's middle.
+    const x = 80 * scale, y = 82 * scale;
+    const cos = Math.cos(TAP_ANGLE + facing), sin = Math.sin(TAP_ANGLE + facing);
+    near(corner(mesh, 0, 0), { x: middle.x + x * cos - y * sin, y: middle.y + x * sin + y * cos }, 0.01);
+    // It leans with the tap, and never stands on its head.
+    const l = corner(mesh, -1, 0), r = corner(mesh, 1, 0);
+    expect(Math.atan2(r.y - l.y, r.x - l.x)).toBeCloseTo(TAP_ANGLE, 5);
+  });
+});
+
+describe('an attachment’s badges', () => {
+  it.each([0, Math.PI])('stay on its own corner, under its host (facing %s)', facing => {
+    const { world, drawn, corner } = mount();
+    world.frame(0);
+    world.setCardOrder(['aura', 'host']);
+    // Tucked under the host, its top edge past the host's as seen in their facing.
+    const aura = pose({ y: 700 - 24 * Math.cos(facing), facing, tint: 0xaa, chrome: { ...bare, counters: ['1 lore'] } });
+    world.putCard('host', pose({ facing, tint: 0xbb }));
+    world.putCard('aura', aura);
+    expect(drawn().map(d => d.material.baseColor)).toEqual([0xaa, 0xffffff, 0xbb]);
+    // The stand-in picture lies in the bottom right; pinned by the top right, it keeps
+    // that distance from it, in the card's own frame.
+    const top = world.toScreen({ x: aura.x + 50 * Math.cos(facing), y: aura.y - 46 * Math.cos(facing) });
+    const scale = 0.5 * world.scaleAt({ x: aura.x, y: aura.y });
+    near(corner(drawn()[1]!.mesh, 0, 0),
+      { x: top.x - 20 * scale * Math.cos(facing), y: top.y + (FACE.h - 10) * scale * Math.cos(facing) }, 0.01);
   });
 });
 
@@ -244,6 +281,80 @@ describe('a badge’s picture', () => {
     near(tl, { x: Math.round(tl.x), y: Math.round(tl.y) }, 0.01);
   });
 
+  it('of a resting card stays put and sharp while another card moves', () => {
+    const { world, baked, drawn, corner } = mount();
+    const put = (x: number): void => {
+      // As the scene does: new pose objects for every card, whichever of them moved.
+      world.putCard('a', pose({ x: 613, texture, glow: { color: 1, amount: 1 }, chrome }));
+      world.putCard('b', pose({ x, texture, chrome: moving }));
+      world.frame(16);
+    };
+    const texture = image(), moving = { ...bare, pt: '9/9' };
+    const badge = () => {
+      const { mesh, material } = drawn()[2]!;
+      const { position: p, scale: s } = mesh;
+      return { at: [p.x, p.y, p.z, s.x, s.y], picture: material.textures.baseColor };
+    };
+    for (let i = 0; i < 3; i++) put(900 + i);   // `a` comes to rest though `b` does not
+    const before = badge(), made = baked.length;
+    const tl = corner(drawn()[2]!.mesh, -1, 1);
+    near(tl, { x: Math.round(tl.x), y: Math.round(tl.y) }, 0.01);
+    for (let i = 3; i < 9; i++) {
+      put(900 + i);
+      expect(badge()).toEqual(before);
+    }
+    expect(badge().picture).toBe(before.picture);
+    expect(baked).toHaveLength(made);
+  });
+
+  it('follows its own card, and the camera', () => {
+    const { world, drawn } = mount();
+    const texture = image();
+    const rested = pose({ texture, chrome, highlight: { color: 1, width: 1, pulse: 1, fill: 0 } });
+    const rest = (): void => {
+      world.putCard('a', { ...rested });
+      for (let i = 0; i < 3; i++) world.frame(16);
+    };
+    const look = () => JSON.stringify(drawn().map(({ mesh: { position: p, rotation: r, scale: s }, material: m }) =>
+      [p.x, p.y, p.z, r.x, r.y, r.z, s.x, s.y, m.baseColor, m.alpha, m.textures.baseColor?.uid]));
+    const changes: Partial<CardPose>[] = [
+      { x: 640 }, { y: 720 }, { rotation: 0.1 }, { facing: Math.PI }, { scale: 0.6 }, { lift: 5 },
+      { stretch: { x: 1.1, y: 1 } }, { texture: image() }, { tint: 0x111111 }, { alpha: 0.5 }, { fade: 0.5 },
+      { flash: 0.5 }, { glow: { color: 1, amount: 1 } }, { highlight: { color: 2, width: 1, pulse: 1, fill: 0 } },
+      { highlight: undefined }, { chrome: { ...chrome, pt: '3/3' } },
+    ];
+    for (const change of changes) {
+      rest();
+      const before = look();
+      world.putCard('a', { ...rested, ...change });
+      expect(look(), Object.keys(change).join()).not.toBe(before);
+    }
+    rest();
+    const before = look();
+    const preset = camera(TABLE_VIEW, VP);
+    world.setCamera({ ...preset, scale: preset.scale * 1.5 }, VP);
+    rest();
+    expect(look()).not.toBe(before);
+  });
+
+  it('is made at twice the size for a tapped card, whose badge is drawn at a slant', () => {
+    const sizes = [0, TAP_ANGLE].map(rotation => {
+      const { world, baked } = mount();
+      world.putCard('a', pose({ rotation, chrome }));
+      for (let i = 0; i < 3; i++) world.frame(16);
+      return baked.at(-1)!.resolution;
+    });
+    expect(sizes[1]! / sizes[0]!).toBeCloseTo(2, 2);
+  });
+
+  it('of a tapped card rests with its middle in the middle of a pixel, so all read alike', () => {
+    const { world, drawn, corner } = mount();
+    world.putCard('a', pose({ x: 613, rotation: TAP_ANGLE, chrome }));
+    for (let i = 0; i < 3; i++) world.frame(16);
+    const c = corner(drawn()[1]!.mesh, 0, 0);
+    near(c, { x: Math.floor(c.x) + 0.5, y: Math.floor(c.y) + 0.5 }, 0.01);
+  });
+
   it('on the move is never coarser than the screen, nor much finer', () => {
     for (const s of [0.13, 0.2, 0.5, 0.77, 1, 2.3]) {
       expect(rasterStep(s) / s).toBeGreaterThan(0.9999);
@@ -253,12 +364,12 @@ describe('a badge’s picture', () => {
 });
 
 describe('at a seat view', () => {
-  it('a far card’s badge still ends on its corner', () => {
+  it('a far card’s badge still ends on its own corner', () => {
     const { world, drawn, corner } = mount();
     world.setCamera(camera(seatView(2), VP), VP);
     world.frame(0);
-    const p = pose({ x: 1800, y: 300, facing: Math.PI, rotation: TAP_ANGLE, chrome: { ...bare, pt: '2/2' } });
+    const p = pose({ x: 1800, y: 300, facing: Math.PI, chrome: { ...bare, pt: '2/2' } });
     world.putCard('a', p);
-    near(corner(drawn()[1]!.mesh, 1, -1), world.toScreen(chromeAnchor(p, FACE)));
+    near(corner(drawn()[1]!.mesh, -1, 1), world.toScreen(chromeAnchor(p, FACE)));
   });
 });

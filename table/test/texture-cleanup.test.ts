@@ -65,10 +65,12 @@ const mkTexture = (): Texture => new Texture({ source: new TextureSource({ width
 
 /** CardTextures over a renderer that hands back blank textures, with every card's
  *  art resolved (or none, for the text-frame path). */
-function mkTextures(art = true): { textures: CardTextures; targets: { destroyed: boolean }[] } {
+function mkTextures(art = true) {
   const targets: { destroyed: boolean }[] = [];
+  const sourceOptions: unknown[] = [];
   const renderer = {
-    generateTexture: (o: { target?: unknown }) => {
+    generateTexture: (o: { target?: unknown; textureSourceOptions?: unknown }) => {
+      sourceOptions.push(o.textureSourceOptions);
       targets.push((o.target ?? o) as { destroyed: boolean });
       return mkTexture();
     },
@@ -80,7 +82,7 @@ function mkTextures(art = true): { textures: CardTextures; targets: { destroyed:
   };
   return {
     textures: new CardTextures(renderer as unknown as Renderer, resolver as unknown as ScryfallResolver),
-    targets,
+    targets, sourceOptions,
   };
 }
 
@@ -106,6 +108,21 @@ function contextsDestroyed(fn: () => void): boolean[] {
   try { fn(); } finally { spy.mockRestore(); }
   return made.map(c => c.destroyed);
 }
+
+describe('mipmaps on a card’s face', () => {
+  it.each([true, false])('%s: on its image, and on its baked text frame', on => {
+    const { textures, sourceOptions } = mkTextures();
+    textures.mipmaps = on;
+    const { source } = loadDetail(textures, nth(1));
+    expect(source.autoGenerateMipmaps).toBe(on);
+    if (on) expect(source.style.mipmapFilter).toBe('linear');   // Pixi's default too, so no test of off
+    expect(source.style.maxAnisotropy).toBe(on ? 16 : 1);
+    // The frame, shown until the image was in, is made by the renderer, as it is asked to.
+    expect(sourceOptions).toEqual([
+      on ? { autoGenerateMipmaps: true, mipmapFilter: 'linear', maxAnisotropy: 16 } : undefined,
+    ]);
+  });
+});
 
 describe('texture cache eviction', () => {
   it('drops the least recently used texture once over the cap', () => {
