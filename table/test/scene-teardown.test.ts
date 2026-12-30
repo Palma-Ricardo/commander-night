@@ -151,8 +151,9 @@ it('is the 2D table, and says so, when the 3D one cannot start', async () => {
 });
 
 describe('a 3D table that starts but fails at its first frame', () => {
-  /** Mounts the 3D table on a renderer that has WebGL 2, then waits for whatever comes. */
-  async function start({ render = () => {}, glErrors = [] as number[] } = {}) {
+  /** Mounts the 3D table on a renderer that has WebGL 2, then waits for whatever comes.
+   *  WebGL has noted the errors `before` already, and notes `glErrors` in the frame. */
+  async function start({ render = () => {}, before = [] as number[], glErrors = [] as number[] } = {}) {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const t = setup('3d');
     const rendered = vi.fn(render);
@@ -161,7 +162,10 @@ describe('a 3D table that starts but fails at its first frame', () => {
       type: RendererType.WEBGL, context: { webGLVersion: 2 }, resolution: 1,
       // The app draws its empty stage as it starts.
       render: ({ container }: { container: Container }) => { if (has3d(container)) rendered(); },
-      gl: { NO_ERROR: 0, getError: () => (rendered.mock.calls.length > 0 ? glErrors.shift() ?? 0 : 0) },
+      gl: {
+        NO_ERROR: 0, INVALID_OPERATION: 0x502, OUT_OF_MEMORY: 0x505, INVALID_FRAMEBUFFER_OPERATION: 0x506,
+        getError: () => before.shift() ?? (rendered.mock.calls.length > 0 ? glErrors.shift() : undefined) ?? 0,
+      },
     });
     t.rendererReady();
     // Its modules load in their own time: go by the art, which is asked for after them.
@@ -192,6 +196,9 @@ describe('a 3D table that starts but fails at its first frame', () => {
     ['the frame throws', { render: () => { throw new Error('no such pipe'); } }, () => {}],
     // Pixi does not throw for a shader that does not compile: the draw is refused.
     ['WebGL refuses the draw', { glErrors: [0x502] }, () => {}],
+    ['there is no memory for it', { glErrors: [0x505] }, () => {}],
+    ['what it draws to is not whole', { glErrors: [0x506] }, () => {}],
+    ['a harmless error comes with a real one', { glErrors: [0x500, 0x502] }, () => {}],
     ['the room cannot be made', {}, () => { paint.room = () => { throw new Error('no 2d context'); }; }],
   ])('is the 2D one, with one warning, when %s', async (_name, renderer, arrange) => {
     arrange();
@@ -202,6 +209,27 @@ describe('a 3D table that starts but fails at its first frame', () => {
     expect(t.textures.mipmaps).toBe(false);
     expect(t.warn.mock.calls.map(c => c[0])).toEqual(NO_3D);
     expect(destroyed).toHaveBeenCalledTimes(1);
+    t.scene.destroy();
+  });
+
+  it.each([
+    ['an enum it does not know', [0x500], '0x500'],
+    ['a value out of range', [0x501], '0x501'],
+    ['a lost context', [0x9242], '0x9242'],
+    ['two of them', [0x500, 0x501], '0x500, 0x501'],
+  ])('stays the 3D one, with one warning, when WebGL notes %s', async (_name, glErrors, named) => {
+    const t = await start({ glErrors });
+    expect(t.scene.renderer).toBe('3d');
+    expect(t.warn.mock.calls).toEqual([[expect.stringMatching(new RegExp(`^\\[3d\\].* ${named}$`))]]);
+    t.scene.destroy();
+  });
+
+  it('is not blamed for errors from before its frame', async () => {
+    const before = [0x502, 0x505];
+    const t = await start({ before });
+    expect(t.scene.renderer).toBe('3d');
+    expect(t.warn).not.toHaveBeenCalled();
+    expect(before).toEqual([]);
     t.scene.destroy();
   });
 
