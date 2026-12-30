@@ -7,14 +7,12 @@
 import { expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { useRenderer } from './driver';
 
 export const repoFile = (rel: string): string =>
   fs.readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), 'utf8');
 
 /** Land on home with a live socket and a display name typed in. */
 export async function openHome(page: Page, name: string): Promise<void> {
-  await useRenderer(page);
   await page.goto('/');
   await expect(page.locator('.status')).toHaveText('connected');
   await page.getByPlaceholder('how the table sees you').fill(name);
@@ -33,7 +31,6 @@ export async function createLobby(page: Page): Promise<string> {
 export async function joinViaLink(
   page: Page, code: string, name: string, opts: { expectLobby?: boolean } = {},
 ): Promise<void> {
-  await useRenderer(page);
   await page.goto(`/#/join/${code}`);
   await page.getByPlaceholder('how the table sees you').fill(name);
   await expect(page.getByPlaceholder('XKCD42')).toHaveValue(code);

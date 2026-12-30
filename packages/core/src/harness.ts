@@ -161,7 +161,7 @@ export interface NightScene {
    *  like `pickAt`. Undefined for a point behind the free camera's eye. */
   toScreen?(point: { x: number; y: number }): { x: number; y: number } | undefined;
   /** Look at the 3D table from this pose until told `undefined`, for screenshots (table
-   *  client only; the 2D table takes no notice). A function, like `pickAt`. */
+   *  client only). A function, like `pickAt`. */
   setPose?(pose: ScenePose | undefined): void;
   /** any actor is mid-flight — the auto-player's "board caught up" signal. On the 3D table
    *  also while the text is still to be made sharp, which it is a while after any camera move. */
@@ -175,9 +175,9 @@ export interface NightScene {
 export interface NightHarnessView {
   scene(): NightScene;
   highlights(): Id[];
-  /** What draws the table: `'3d'` only where the 3D world really runs, not where it was
-   *  asked for and fell back. `'2d'` until there is a table. */
-  readonly renderer: '2d' | '3d';
+  /** Whether the table is drawn. `'failed'` is for good: the page says why, and a reload is
+   *  the only way on. */
+  readonly table: 'loading' | 'ready' | 'failed';
 }
 
 /** What `window.__night` exposes. The client implements it; the driver types
@@ -374,6 +374,6 @@ export function installHarness(
   core: Omit<NightHarness, keyof NightHarnessView>,
   view: NightHarnessView,
 ): void {
-  // The descriptors, not a spread: `renderer` is a getter, to be read when asked.
+  // The descriptors, not a spread: `table` is a getter, to be read when asked.
   win.__night = Object.defineProperties({ ...core }, Object.getOwnPropertyDescriptors(view)) as NightHarness;
 }

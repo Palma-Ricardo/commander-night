@@ -5,7 +5,6 @@
 //   npm run e2e:table:preview      →  the built harness bundle behind `vite preview` (4273)
 //
 // NIGHT_BASE_URL overrides everything (a deployed host, a different port).
-// NIGHT_RENDERER=3d runs the same specs against the 3D table (`?renderer=3d`).
 
 import { fileURLToPath } from 'node:url';
 
@@ -24,14 +23,7 @@ if (DEFAULT_URL[TARGET] === undefined) {
 
 export const BASE_URL = process.env['NIGHT_BASE_URL'] ?? DEFAULT_URL[TARGET];
 
-/** Which table the specs run against. The pages ask for it in `useRenderer` (driver.ts). */
-export const RENDERER = process.env['NIGHT_RENDERER'] ?? '2d';
-
-if (RENDERER !== '2d' && RENDERER !== '3d') {
-  throw new Error(`NIGHT_RENDERER must be 2d or 3d — got ${RENDERER}`);
-}
-
-/** The 3D table needs WebGL 2: Chromium's flags for it, as in table/scripts/shoot.mjs. */
+/** The table needs WebGL 2: Chromium's flags for it, as in table/scripts/shoot.mjs. */
 export const WEBGL2 = [
   '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl',
 ];

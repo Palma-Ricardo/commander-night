@@ -1,8 +1,6 @@
 // The hand and the stack on the 3D table (docs/plans/2026-12-28-expanded-client-design.md
 // §6.4, E4c) against the real rules server: scenarios/dressing.yaml. The hero holds two Opts
-// and a Counterspell, with four Islands to pay for all three. It is about the 3D table only,
-// so the project configuration leaves this file out of a 2D run; `npm run e2e:scenarios:3d`
-// has it.
+// and a Counterspell, with four Islands to pay for all three.
 //
 // The presses, drags and clicks are the real mouse. A card of the stack is drawn twice, in the
 // pile at the table's center (`world`) and on the screen (`screen`); so is one of my hand while

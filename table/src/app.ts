@@ -20,7 +20,8 @@ import { createStores } from '@night/core/stores';
 import { browserKV } from '@night/core/stores/storage';
 import { demoKeyframe } from './fixtures/keyframe';
 import { runJuiceDemo, seedAimDemo } from './fixtures/juice-demo';
-import { resolveRenderer } from './render/world3d/load';
+import { startStore } from './chrome/start-store';
+import { preload3d } from './render/world3d/load';
 import { getActiveScene } from './scene/TableScene';
 
 function bridgeUrl(): string {
@@ -37,10 +38,8 @@ function bridgeUrl(): string {
  *  exactly that tier (T5, 2026-07-24). */
 const HARNESS = import.meta.env.DEV || import.meta.env.VITE_NIGHT_HARNESS === '1';
 
-/** The table's renderer, read once from the URL (`?renderer=3d`). A promise while
- *  the 3D library loads, which must end before a Pixi app is initialized; it falls
- *  back to 2D when the library can't be loaded. */
-export const appRenderer = resolveRenderer(location.search);
+// The 3D table's chunks, asked for as early as can be; the scene awaits the same promise.
+void preload3d();
 
 export const appKV = browserKV();
 export const appStores = createStores(appKV);
@@ -122,7 +121,10 @@ if (HARNESS && typeof window !== 'undefined') {
       // §13's no-dead-end invariant over a canvas board: the ringed actors, read
       // from the live scene. Before the first layout there are no rings yet.
       highlights: () => getActiveScene()?.highlights() ?? [],
-      get renderer() { return getActiveScene()?.renderer ?? '2d'; },
+      get table() {
+        if (startStore.getState().failed !== undefined) return 'failed';
+        return getActiveScene() === null ? 'loading' : 'ready';
+      },
     },
   );
 }

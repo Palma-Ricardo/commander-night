@@ -1,76 +1,86 @@
-// The `?renderer=3d` switch and the lazy load of the 3D library. `@pixi/3d` adds
-// its backend to Pixi's list of renderer loaders as it is imported, and Pixi runs
-// that list once, inside `app.init()`: so the import has to finish first.
+// The start of the 3D table: the lazy load of what it needs, and the reason when it can't
+// start. `@pixi/3d` adds its backend to Pixi's list of renderer loaders as it is imported,
+// and Pixi runs that list once, inside `app.init()`: so the import has to finish first.
 //
 // Only types may be imported from `@pixi/3d` here. This module is in the main
 // bundle; the library must stay in its own chunk.
 
 import type { View3D } from '@pixi/3d';
-import { Application, Container, RendererType, type ApplicationOptions, type Renderer, type WebGLRenderer } from 'pixi.js';
+import {
+  Application, Container, DOMAdapter, isWebGPUSupported, RendererType,
+  type ApplicationOptions, type Renderer, type WebGLRenderer,
+} from 'pixi.js';
 import { camera, TABLE_VIEW } from '../../camera/camera';
 import { bakeFelt } from '../world/felt';
 import type { WorldRenderer } from '../world/WorldRenderer';
+import type { World3D } from './World3D';
 
-export type RendererKind = '2d' | '3d';
+/** Why there is no table: a chunk that did not arrive, a browser that can't draw it, or
+ *  anything else. */
+export type StartFailure = 'download' | 'unsupported' | 'start';
 
-/** Which renderer the page's query string asks for. Anything but an exact
- *  `renderer=3d` is the 2D table. */
-export function rendererFromUrl(search: string): RendererKind {
-  return new URLSearchParams(search).get('renderer') === '3d' ? '3d' : '2d';
-}
-
-/** The 3D library, or undefined (with a warning) when it can't be loaded. */
-export async function loadPixi3d(): Promise<typeof import('@pixi/3d') | undefined> {
-  try {
-    return await import('@pixi/3d');
-  } catch (err) {
-    console.warn('[3d] could not load the 3D renderer, using the 2D table', err);
-    return undefined;
+/** Thrown while the table starts, where the reason is known. */
+export class StartError extends Error {
+  constructor(readonly failure: StartFailure, options?: ErrorOptions) {
+    super(failure, options);
   }
 }
 
-/** The renderer for this page. A promise while the 3D library loads; it falls back
- *  to 2D when the library can't be loaded. */
-export function resolveRenderer(search: string): RendererKind | Promise<RendererKind> {
-  if (rendererFromUrl(search) === '2d') return '2d';
-  return loadPixi3d().then(lib => (lib === undefined ? '2d' : '3d'));
+async function import3d() {
+  const [, { World3D }, { rasterLabel }, { bakePicture }, { bakeRoomImages }, { modelFiles }] = await Promise.all([
+    import('@pixi/3d'), import('./World3D'), import('./surfaces'), import('./cards'), import('./room'), import('./room-models'),
+  ]);
+  return { World3D, rasterLabel, bakePicture, bakeRoomImages, modelFiles };
 }
 
-/** A running Pixi app for the asked renderer, and the renderer it can still be. The 3D
- *  library registers a loader for its backend, a chunk of its own, and `init` fails with
- *  it: so then (with a warning) the app starts over without loaders. Pixi has none itself,
- *  and what else that option skips was loaded by the first try. `makeApp` is for tests.
+export type Modules3d = Awaited<ReturnType<typeof import3d>>;
+
+let modules: Promise<Modules3d> | undefined;
+
+/** Everything of the 3D table that is not in the main bundle, asked for once, all at the
+ *  same time. A failure is for whoever awaits it: until then it is no unhandled rejection. */
+export function preload3d(): Promise<Modules3d> {
+  if (modules === undefined) {
+    modules = import3d();
+    modules.catch(() => {});
+  }
+  return modules;
+}
+
+/** A running Pixi app that can draw in 3D, or a `StartError`. Pixi fetches its own renderer
+ *  and the 3D library's backend, chunks of their own, inside `init`: where the browser could
+ *  have drawn the table, it is taken that one of them is what failed.
  *  An `init` that fails after it made a WebGL context leaves that context alive: Pixi has
  *  not assigned `app.renderer` yet, so there is nothing here to destroy it through. */
-export async function startApp(
-  options: Partial<ApplicationOptions>, renderer: RendererKind, makeApp = (): Application => new Application(),
-): Promise<{ app: Application; renderer: RendererKind }> {
-  const app = makeApp();
+export async function startApp(options: Partial<ApplicationOptions>): Promise<Application> {
+  try {
+    await preload3d();
+  } catch (cause) {
+    throw new StartError('download', { cause });
+  }
+  const app = new Application();
   try {
     await app.init(options);
-    return { app, renderer };
-  } catch (err) {
-    if (renderer === '2d') throw err;
-    console.warn('[3d] could not start the 3D renderer, using the 2D table', err);
+  } catch (cause) {
+    throw new StartError(await browserDraws3d() ? 'download' : 'unsupported', { cause });
   }
-  const plain = makeApp();
-  await plain.init({ ...options, skipExtensionImports: true });
-  return { app: plain, renderer: '2d' };
+  return app;
 }
 
-/** The 3D table on an initialized renderer, with its room made and drawn once, or undefined
- *  (with a warning) when it can't start or can't be drawn there. Undefined without a word
- *  when it is no longer wanted once its modules have loaded: `gone` says so, and the
- *  renderer may be destroyed then. `makeView` is for tests. `lookHeld` is whether the free
- *  camera is being held. */
+/** The 3D table on an initialized renderer, with its room made and drawn once, or (with a
+ *  warning) why it can't start or can't be drawn there. `gone` says that it is no longer
+ *  wanted, and the renderer may be destroyed then: the answer means nothing, and there is
+ *  no warning. `makeView` is for tests. `lookHeld` is whether the free camera is being held. */
 export async function startWorld3D(
   renderer: Renderer, gone = (): boolean => false, makeView?: () => View3D, lookHeld = (): boolean => false,
-): Promise<WorldRenderer | undefined> {
+): Promise<World3D | { failed: StartFailure }> {
+  let failed: StartFailure = 'unsupported';
   try {
     if (!canDraw3d(renderer)) throw new Error('it needs WebGL 2 or WebGPU');
-    const [{ World3D }, { rasterLabel }, { bakePicture }, { bakeRoomImages }, { modelFiles }] = await Promise.all(
-      [import('./World3D'), import('./surfaces'), import('./cards'), import('./room'), import('./room-models')]);
-    if (gone()) return undefined;
+    failed = 'download';
+    const { World3D, rasterLabel, bakePicture, bakeRoomImages, modelFiles } = await preload3d();
+    failed = 'start';
+    if (gone()) return { failed };
     const world = new World3D({
       bakeFelt: () => bakeFelt(renderer),
       roomImages: bakeRoomImages,
@@ -95,13 +105,12 @@ export async function startWorld3D(
     }
     return world;
   } catch (err) {
-    if (gone()) return undefined;
-    console.warn('[3d] could not start the 3D table, using the 2D one', err);
-    return undefined;
+    if (!gone()) console.warn('[3d] could not start the 3D table', err);
+    return { failed };
   }
 }
 
-/** Draw the bare table and the room, while there is still the 2D table to turn to. Throws
+/** Draw the bare table and the room, while its failure can still be told. Throws
  *  when that fails, and only warns of a WebGL error that leaves a picture. Nobody sees this
  *  picture: the app draws its own before the next one is shown. (WebGPU reports a bad shader
  *  only later, so there only what throws is caught.) */
@@ -145,4 +154,15 @@ function glErrors(gl: WebGL2RenderingContext): number[] {
 function canDraw3d(renderer: Renderer): boolean {
   if (renderer.type === RendererType.WEBGL) return (renderer as WebGLRenderer).context.webGLVersion === 2;
   return renderer.type === RendererType.WEBGPU;
+}
+
+/** The same of a browser whose renderer did not get made. */
+async function browserDraws3d(): Promise<boolean> {
+  try {
+    const gl = DOMAdapter.get().createCanvas().getContext('webgl2');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();   // there are only so many
+    return gl !== null || await isWebGPUSupported();
+  } catch {
+    return false;
+  }
 }

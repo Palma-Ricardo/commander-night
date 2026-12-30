@@ -766,6 +766,16 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
 }
 .fatal-screen h1 { margin: 0; color: var(--error); font-size: 1.4rem; }
 .fatal-screen p { margin: 0; color: var(--muted); }
+/* The table could not start: over home, lobby and game, under the toasts. At the bottom, and
+   no wider than it needs, to leave what is behind it in use. */
+.table-failed {
+  position: fixed; z-index: 100; left: 50%; bottom: 1.5rem; transform: translateX(-50%);
+  width: max-content; max-width: min(32rem, calc(100vw - 2rem)); padding: 1rem 1.5rem;
+  box-shadow: 0 8px 30px #000b;
+}
+/* In a game the bottom has the controls and the middle the prompts: under the instruction line. */
+.in-game .table-failed { top: 6.5rem; bottom: auto; left: calc(50% - var(--rail-w) / 2); }
+.table-failed p { color: var(--text); }
 .fatal-actions { margin-top: 0.5rem; display: flex; gap: 0.6rem; justify-content: center; }
 
 .concede-pop { min-width: 16rem; gap: 0.5rem; padding: 0.6rem; right: 0; left: auto; }

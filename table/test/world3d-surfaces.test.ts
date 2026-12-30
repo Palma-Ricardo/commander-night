@@ -1,17 +1,17 @@
 // The 3D world renderer without a GPU: where its flat pieces lie, that its camera puts
-// them where each view shows them, its card bookkeeping, and the fall back to 2D when it
+// them where each view shows them, its card bookkeeping, and what it answers when it
 // cannot start. What it looks like is checked in a browser (scripts/shoot.mjs).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
-import { RendererType, Text, Texture, TextureSource, type Application, type Renderer } from 'pixi.js';
+import { RendererType, Text, Texture, TextureSource, type Renderer } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { SHAKE_MAX } from '../src/render/ScreenEffects';
-import { startApp, startWorld3D } from '../src/render/world3d/load';
+import { startWorld3D } from '../src/render/world3d/load';
 import { labelRect, ORDER, shapeTransform, strokeStrips } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
@@ -243,34 +243,6 @@ describe('World3D', () => {
   });
 });
 
-describe('startApp', () => {
-  /** Apps whose `init` fails while Pixi runs the library's loader, as a lost chunk makes it. */
-  function apps() {
-    const inits: object[] = [];
-    const make = (): Application => ({
-      init: async (options: { skipExtensionImports?: boolean }) => {
-        inits.push(options);
-        if (options.skipExtensionImports !== true) throw new Error('backend chunk missing');
-      },
-    }) as unknown as Application;
-    return { inits, make };
-  }
-
-  it('starts over in 2D, warning once, when the 3D backend cannot be loaded', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { inits, make } = apps();
-    expect((await startApp({ antialias: true }, '3d', make)).renderer).toBe('2d');
-    expect(inits).toEqual([{ antialias: true }, { antialias: true, skipExtensionImports: true }]);
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not hide a failure of the 2D table', async () => {
-    const { inits, make } = apps();
-    await expect(startApp({}, '2d', make)).rejects.toThrow('backend chunk missing');
-    expect(inits).toHaveLength(1);
-  });
-});
-
 describe('startWorld3D', () => {
   const renderer = (webGLVersion: number): Renderer => ({
     type: RendererType.WEBGL, context: { webGLVersion }, resolution: 1, screen: { width: VP.w, height: VP.h },
@@ -281,15 +253,15 @@ describe('startWorld3D', () => {
     expect(await startWorld3D(renderer(2))).toBeInstanceOf(World3D);
   });
 
-  it('gives nothing and warns once when the view cannot be made', async () => {
+  it('says it could not start, and warns once, when the view cannot be made', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await startWorld3D(renderer(2), undefined, () => { throw new Error('no 3D today'); })).toBeUndefined();
+    expect(await startWorld3D(renderer(2), undefined, () => { throw new Error('no 3D today'); })).toEqual({ failed: 'start' });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('gives nothing and warns once without WebGL2', async () => {
+  it('says it is unsupported, and warns once, without WebGL 2', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await startWorld3D(renderer(1))).toBeUndefined();
+    expect(await startWorld3D(renderer(1))).toEqual({ failed: 'unsupported' });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });

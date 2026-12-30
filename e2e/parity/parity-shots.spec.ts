@@ -78,7 +78,6 @@ async function reload(page: Page, renderer: '2d' | '3d'): Promise<void> {
   await waitForBoard(page, STEP_MS);
   await expect.poll(async () => (await snapshot(page))!.promptId, { timeout: STEP_MS }).toBe(promptId);
   expect((await snapshot(page))!.gameId).toBe(gameId);
-  await expect.poll(() => page.evaluate(() => window.__night!.renderer), { timeout: STEP_MS }).toBe(renderer);
 }
 
 async function shootPair(page: Page, board: string, far: FarSeat): Promise<void> {

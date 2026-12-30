@@ -31,11 +31,9 @@ import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
 import { CardTextures, identityColor, type Tier } from '../render/textures';
 import { loadManaPips } from '../render/manaPips';
 import { ScreenEffects } from '../render/ScreenEffects';
-import { bakeFelt } from '../render/world/felt';
 import { quadBounds } from '../render/world/geometry';
-import { World2D } from '../render/world/World2D';
 import type { WorldHit, WorldRenderer } from '../render/world/WorldRenderer';
-import { startApp, startWorld3D, type RendererKind } from '../render/world3d/load';
+import { startApp, StartError, startWorld3D, type StartFailure } from '../render/world3d/load';
 import {
   layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, WORLD, type PileZone, type SeatLayout,
 } from '../layout/world';
@@ -159,8 +157,7 @@ export class TableScene implements DirectorSink {
   private unsubResolver?: () => void;
   /** Draws the table and what lies on it, the cards among them. */
   private world!: WorldRenderer;
-  /** Which kind `world` is, after any fallback. */
-  renderer: RendererKind = '2d';
+  readonly renderer = '3d';
   /** The keys of the cards on the table, as they lie, bottom to top. */
   private feltOrder: readonly string[] = [];
   /** The card on the table the pointer was last reported over. */
@@ -393,27 +390,39 @@ export class TableScene implements DirectorSink {
   onCameraView?: (view: CameraView, following: boolean, free: boolean) => void;
   private lastCamSig = '';
 
-  /** With `'3d'`, the table is still drawn in 2D if the 3D one can't start. */
-  async mount(parent: HTMLElement, resolver: ScryfallResolver, wanted: RendererKind = '2d'): Promise<void> {
-    const { app, renderer } = await startApp({
+  /** Starts the table in `parent`. It never rejects: a table that can't start warns once,
+   *  takes itself down and gives the cause. One destroyed meanwhile has nothing to tell. */
+  async mount(parent: HTMLElement, resolver: ScryfallResolver): Promise<{ ok: true } | { ok: false; cause: StartFailure }> {
+    let cause: StartFailure | undefined;
+    try {
+      cause = await this.start(parent, resolver);
+    } catch (err) {
+      cause = err instanceof StartError ? err.failure : 'start';
+      if (!this.destroyed) console.warn('[3d] could not start the table', err);
+    }
+    if (cause === undefined || this.destroyed) return { ok: true };
+    // Half made, it may not all come apart: the cause is what to tell.
+    try { this.destroy(); } catch { /* the canvas and the ticker are gone all the same */ }
+    return { ok: false, cause };
+  }
+
+  /** The cause is given when the world's start failed, which has warned of it by then;
+   *  any other failure is thrown. */
+  private async start(parent: HTMLElement, resolver: ScryfallResolver): Promise<StartFailure | undefined> {
+    const app = await startApp({
       background: ROOM, antialias: true, resizeTo: parent,
       // Capped at 2×: phones report 3×, which nearly doubles the fill cost of an
       // already-heavy perspective scene for a difference no one sees at arm's length.
       resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
-    }, wanted);
+    });
     // Closed while the renderer was starting: destroy() had no app to release yet.
-    if (this.destroyed) { app.destroy(true, { children: true }); return; }
+    if (this.destroyed) { app.destroy(true, { children: true }); return undefined; }
     this.app = app;
     parent.appendChild(this.app.canvas);
-    if (renderer === '3d') {
-      const world = await startWorld3D(app.renderer, () => this.destroyed, undefined, () => this.look.held);
-      if (this.destroyed) { world?.destroy(); return; }
-      if (world !== undefined) {
-        this.world = world;
-        this.renderer = '3d';
-      }
-    }
-    this.world ??= new World2D(() => bakeFelt(this.app.renderer));
+    const world = await startWorld3D(app.renderer, () => this.destroyed, undefined, () => this.look.held);
+    if (this.destroyed) { if (!('failed' in world)) world.destroy(); return undefined; }
+    if ('failed' in world) return world.failed;
+    this.world = world;
     this.makeTextures(resolver);
     // A card's art resolves (store) then decodes (onArtReady), both after first
     // paint — swap it onto the live actors when either fires (§10 image fallback).
@@ -422,12 +431,12 @@ export class TableScene implements DirectorSink {
     // real card back (§7.2): preload it so `faceDown()` returns the art from first
     // paint rather than the procedural back that would pop a frame later.
     await this.textures.loadCardBack();
-    if (this.destroyed) return;   // destroy() already released everything above
+    if (this.destroyed) return undefined;   // destroy() already released everything above
     // Mana pips on the felt (stack/ability panels, card faces) draw from the same
     // bundled SVGs as the DOM chrome — rasterize them once before first paint so
     // "{G}"/"{W/U}"/"{T}" read as real symbols, not the procedural fallback discs.
     await loadManaPips();
-    if (this.destroyed) return;
+    if (this.destroyed) return undefined;
 
     this.stackTethers.eventMode = 'none';   // arrows never eat a click
     this.dragLine.eventMode = 'none';
@@ -539,6 +548,7 @@ export class TableScene implements DirectorSink {
     });
 
     setActiveScene(this);
+    return undefined;
   }
 
   private get size(): Size {
@@ -3335,10 +3345,13 @@ export class TableScene implements DirectorSink {
     this.handMirrors.clear();
     for (const a of this.carouselActors.values()) a.destroy();
     this.carouselActors.clear();
-    this.world?.destroy();
-    this.textures?.destroy();
-    if (this.screenTextures !== this.textures) this.screenTextures.destroy();
-    this.app?.destroy(true, { children: true });
+    try {
+      this.world?.destroy();
+      this.textures?.destroy();
+      if (this.screenTextures !== this.textures) this.screenTextures.destroy();
+    } finally {
+      this.app?.destroy(true, { children: true });
+    }
   }
 }
 

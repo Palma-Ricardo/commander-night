@@ -92,7 +92,6 @@ export function mountScene(
   { world = world3d() as WorldRenderer } = {},
 ) {
   const scene = new TableScene();
-  scene.renderer = '3d';
   const inner = scene as unknown as Internals;
   inner.app = {
     screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },
