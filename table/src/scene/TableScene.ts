@@ -61,7 +61,7 @@ import { splitStack } from './mirrors';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, HOVER_DWELL_MS, PAGE_TURN_MS } from '../tuning';
 import {
-  handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, type HandFan,
+  handBandHeight, handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, type HandFan,
 } from '../layout/screen';
 import {
   carouselContent, layoutCarouselStrip, stripAlphaAt,
@@ -171,6 +171,8 @@ export class TableScene implements DirectorSink {
    *  that table, and the card must stay in front of the row it was taken from. Pixi lets only what is
    *  inside a mask be pressed, even an inverse one: its hit area is everywhere. */
   private readonly heldWindow = new Graphics({ eventMode: 'none', hitArea: { contains: () => true } });
+  /** The card that hole is for, and the size of face it was drawn for; undefined while closed. */
+  private heldHole: { key: string; w: number; h: number } | undefined;
   private readonly actors = new Map<string, CardActor>();
   /** On the 3D table the stack is a pile at its center, and those cards are in `actors`.
    *  These are their second drawings, by the same keys: the pile on the screen, laid out as
@@ -419,6 +421,8 @@ export class TableScene implements DirectorSink {
     // Tethers sit above the felt/world actors (so an arrowhead lands visibly on a
     // target permanent) but below the screen cards (so the pile stays readable and
     // the arrow reads as emerging from beneath the top card).
+    // On the 3D table they are over a card held there too, as its glow is under the hand's
+    // row; damage numbers are over it as well, with the world's other 2D effects.
     // The carousel fan reads above the hand/stack (it is the active surface when
     // open) but below the fixed screen effects (vignette, ribbon).
     this.app.stage.addChild(this.world.view, this.stackTethers, this.dragLine, this.screenActors, this.heldWindow,
@@ -2145,25 +2149,42 @@ export class TableScene implements DirectorSink {
     actor.seedCurrent(card, 0, stance);
   }
 
-  /** Cut the held card out of the hand and whatever else is drawn over the 3D table. */
+  /** Cut the held card out of the hand and whatever else is drawn over the 3D table, and
+   *  one that has just flown out of the hold until it is clear of the hand. */
   private openHeldWindow(shot: CameraShot): void {
-    const actor = this.drag && this.actors.get(this.drag.key);
-    const pose = actor !== undefined && isHeld(actor) ? actor.pose() : undefined;
-    const seen = pose && spriteOf(this.poseNow(shot), this.size, { ...pose, stance: pose });
+    const dragged = this.drag && this.actors.get(this.drag.key);
+    const actor = dragged !== undefined && isHeld(dragged) ? dragged : this.heldHole && this.actors.get(this.heldHole.key);
+    const seen = actor && this.seenThroughHand(actor, shot);
     if (seen === undefined) {
-      if (this.screenActors.mask != null) {
+      if (this.heldHole !== undefined) {
+        this.heldHole = undefined;
         this.screenActors.mask = null;
         this.heldWindow.clear();   // no longer a mask, it would be drawn
       }
       return;
     }
-    const { width: w, height: h } = actor!.faceTexture;
-    this.heldWindow.clear().roundRect(-w / 2, -h / 2, w, h, w * CARD_CORNER).fill(0xffffff);
-    this.heldWindow.position.set(seen.x, seen.y);
-    this.heldWindow.scale.set(seen.scale);
-    if (this.screenActors.mask !== this.heldWindow) {
-      this.screenActors.setMask({ mask: this.heldWindow, inverse: true });
+    const { key, faceTexture: { width: w, height: h } } = actor!;
+    if (this.heldHole?.w !== w || this.heldHole.h !== h) {
+      this.heldWindow.clear().roundRect(-w / 2, -h / 2, w, h, w * CARD_CORNER).fill(0xffffff);
     }
+    if (this.heldHole === undefined) this.screenActors.setMask({ mask: this.heldWindow, inverse: true });
+    this.heldHole = { key, w, h };
+    this.heldWindow.position.set(seen.x, seen.y);
+    this.heldWindow.rotation = seen.rotation;
+    this.heldWindow.scale.set(seen.scale);
+  }
+
+  /** Where a card needs that hole now. One in flight begins square to the camera, and is
+   *  clear of the hand before it has leaned far from that. */
+  private seenThroughHand(actor: CardActor, shot: CameraShot): Transform | undefined {
+    const held = isHeld(actor);
+    if (!held && (actor.space === 'screen' || !actor.animating)) return undefined;
+    const pose = actor.pose();
+    const seen = spriteOf(this.poseNow(shot), this.size,
+      { ...pose, y: pose.y - pose.lift, rotation: pose.rotation + pose.facing, stance: pose });
+    if (held || seen === undefined) return seen;
+    const low = seen.y + actor.faceTexture.height * seen.scale / 2;
+    return low > this.size.h - handBandHeight(this.size) ? seen : undefined;
   }
 
   /** A held hand card becomes the sprite again, where it is. */

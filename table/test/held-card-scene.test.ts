@@ -251,6 +251,51 @@ describe('the swap line', () => {
     t.expectHome('b');
   });
 
+  // A card that the game takes from my hand flies on from there, still before its neighbors.
+  it.each([['the graveyard', 'discard'], ['the pile', 'cast']])('stays open for a card on its way to %s until it is clear of the row', (_, how) => {
+    const t = setup();
+    const { heldWindow, screenActors } = t.scene as unknown as { heldWindow: Graphics; screenActors: Container };
+    t.press('b');
+    t.to(800, 650);
+    t.to(800, 700);
+    if (how === 'cast') t.scene.present(table(s => { s.stack = [spell('b')]; }, without('b')), cast('b'));
+    else {
+      t.scene.present(table(s => { s.players[0]!.graveyard = [mkCard('b', ['SORCERY'], { id: 'b' })]; }, without('b')),
+        [move('b', 'hand', 'graveyard', 'discard')]);
+    }
+    expect(t.glue.drag).toBeUndefined();
+    let over = 0;
+    for (let ms = 0; ms < 600; ms += 4) {
+      t.glue.tick(4);
+      const { x, y, h } = t.drawn('b');
+      if (y + h / 2 <= LINE + 2) continue;
+      over += 1;
+      expect(screenActors.mask).toBe(heldWindow);
+      expect(Math.hypot(heldWindow.position.x - x, heldWindow.position.y - y)).toBeLessThan(3);
+      const outline = heldWindow.context.bounds;
+      expect(Math.abs(outline.height * heldWindow.scale.y - h)).toBeLessThan(5);   // it begins to lean
+    }
+    expect(over).toBeGreaterThan(0);
+    expect(screenActors.mask ?? undefined).toBeUndefined();
+    expect(heldWindow.context.instructions).toEqual([]);
+  });
+
+  it('has its hole drawn once, and then only moved', () => {
+    const t = setup();
+    const { heldWindow } = t.scene as unknown as { heldWindow: Graphics };
+    const drawn = vi.spyOn(heldWindow, 'roundRect');
+    t.press('b');
+    for (const y of [680, 600, 500, 650]) t.to(800 + y / 10, y);
+    expect(drawn).toHaveBeenCalledTimes(1);
+    expect(heldWindow.position.x).toBeCloseTo(865, 6);
+    t.actor('b').setTexture(new Texture({ source: new TextureSource({ width: 200, height: 160 }) }));
+    t.to(800, 600);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    t.to(800, 740);
+    t.to(800, 600);
+    expect(drawn).toHaveBeenCalledTimes(3);
+  });
+
   it('leaves the 2D table as it was', () => {
     const t = setup({ renderer: '2d' });
     t.press('b');
@@ -644,12 +689,17 @@ describe('a cast, all the way', () => {
     }
   });
 
-  it.each(VIEWS)('goes from the command zone the same way, seen from %s', (_, look) => {
+  const FROM_AFAR: ScenePose = { eye: { x: 658, y: 1100, z: 200 }, yaw: Math.PI, pitch: -0.87, fovY: 0.87 };
+  it.each<(typeof VIEWS)[number]>([
+    ...VIEWS.filter(([view]) => ['the whole table', 'my seat', 'a free pose'].includes(view)),   // it is in sight there
+    ['a free pose across the table', t => t.scene.scene().setPose!(FROM_AFAR)],
+  ])('goes from the command zone the same way, seen from %s', (_, look) => {
     const t = setup();
     look(t);
     t.run(1000);
     const boss = t.actor('boss');
-    if (t.boundsOf(boss) === undefined) return;            // not in view
+    const on = t.drawn('boss');
+    expect(on.x > 0 && on.x < VP.w && on.y > 0 && on.y < LINE, `the commander is in view: ${JSON.stringify(on)}`).toBe(true);
     /** Of its middle: where it lies it is slanted. */
     const width = (): number => {
       const [tl, tr, br, bl] = t.inner.world.cardQuad(boss.key)!;
