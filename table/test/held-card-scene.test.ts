@@ -55,7 +55,7 @@ const PRIORITY = {
 
 interface Glue {
   pointer: Point | undefined; drag?: { moved: boolean }; painted?: unknown;
-  screenActors: { children: unknown[] }; handMirrors: Map<string, unknown>;
+  screenActors: { children: unknown[] }; handMirrors: Map<string, unknown>; fanShown: Set<string>;
   tick(dtMs: number): void; endDrag(e: object): void; cancelDrag(): void; interrupt(): void;
   lookDown(e: object, p: Point): boolean; lookMove(e: object, p: Point): boolean;
 }
@@ -90,6 +90,7 @@ function setup({ renderer = '3d' as RendererKind, prompt = PRIORITY } = {}) {
     const stray = a.space === 'world' && glue.screenActors.children.includes(a.view);
     const inFan = glue.handMirrors.has(a.key);
     expect(inFan, `${id} is in the fan while it is in the row`).toBe(renderer === '3d' && screen && a.placement.zone === 'hand');
+    if (inFan) expect(cards3d()!.has(a.key), `${id} is on the table while the fan shows it`).toBe(glue.fanShown.has(a.key));
     const onTable = !inFan && cards3d()?.has(a.key) === true;
     expect(stray, `${id} left its sprite behind`).toBe(false);
     expect(screen, `${id} is drawn once`).toBe(!onTable);

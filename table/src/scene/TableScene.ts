@@ -1822,6 +1822,7 @@ export class TableScene implements DirectorSink {
   /** `onMirror`: it was tapped on the screen, though it lies on the table. */
   private handleActorTap(actor: CardActor, e: FederatedPointerEvent, onMirror = false): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
+    if (actor.space === 'world' && isHandCard(actor)) return;   // held: its release answers, also a finger's
     if (this.quickTapPicked !== undefined) return;
     if (e.button === 2) return;   // Pixi taps for the right button too; `rightclick` inspects
     // A placard lies over the cards on the felt, so its player is what was clicked. The
@@ -2147,7 +2148,7 @@ export class TableScene implements DirectorSink {
    *   • a castable hand card (§9) — drag-to-cast. manaOnly never lifts (§7 —
    *     never a click target either), and target/source affordances on hand
    *     cards keep their click-select meaning. In the fan on the 3D table (`inFan`)
-   *     this is the only drag, and it never reorders. */
+   *     a cast is the only drag of a hand card, and it never reorders. */
   private maybeBeginDrag(actor: CardActor, inFan: boolean): void {
     if (actor.placement.zone === 'battlefield' && !actor.travelling
       && this.press?.touch === false && this.canMove(actor.objectId!)) {

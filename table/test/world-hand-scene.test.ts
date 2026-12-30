@@ -133,8 +133,10 @@ describe('the fan', () => {
     expect(deep.glue.handMirrors.get('h1')!.back).toBeDefined();
   });
 
-  it('is not painted again once it is at rest', () => {
+  it.each([['hidden', false], ['shown', true]])('is not painted again once it is at rest, %s', (_, shown) => {
     const t = setup(15);
+    if (shown) t.pose(CHAIR);
+    expect(t.onTable('h5')).toBe(shown);
     const paint = vi.spyOn(t.scene as unknown as { paint(): void }, 'paint');
     t.run(300);
     expect(paint).not.toHaveBeenCalled();
@@ -343,6 +345,35 @@ describe('a press on the fan', () => {
     };
     expect(slide('fan')).toBe(0);
     expect(slide('h5')).toBeGreaterThan(50);
+  });
+
+  it.each(['touch', 'pen'].flatMap(pointerType => [[8, 0], [20, 0], [200, 1]].map(([up, times]) => ({ pointerType, up: up!, times: times! }))))(
+    'by a $pointerType that moves $up px up casts $times times, tap or no tap', ({ pointerType, up, times }) => {
+      const t = setup(7, { prompt: priority('h3') });
+      t.pose(CHAIR);
+      const p = t.middle(t.seen('h3').world);
+      t.on('fan', 'pointerdown', p, { pointerType });
+      t.to(p.x, p.y - up);
+      expect(t.card('h3').space).toBe('world');
+      t.on('fan', 'pointertap', t.glue.pointer!, { pointerType });   // Pixi's comes before our own release
+      t.release();
+      t.run(400);
+      expect(t.onObjectClick.mock.calls).toEqual(Array.from({ length: times }, () => ['h3']));
+      expect(t.card('h3').space).toBe('screen');
+    });
+
+  it('by a finger answers nothing with the tap that ends it, if the ask has changed since', () => {
+    const t = setup(7, { prompt: priority('h3') });
+    t.pose(CHAIR);
+    const p = t.middle(t.seen('h3').world);
+    t.on('fan', 'pointerdown', p, { pointerType: 'touch' });
+    t.to(p.x, p.y - 20);
+    t.scene.setPrompt({ selected: [], inflight: false, cantPay: [], pending:
+      { kind: 'chooseTargets', promptId: 2, message: '', min: 1, max: 1, required: true, candidates: ['h3'] } } as unknown as PromptStoreState);
+    t.on('fan', 'pointertap', t.glue.pointer!, { pointerType: 'touch' });
+    t.release();
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expect(t.onPointTarget).not.toHaveBeenCalled();
   });
 
   it('starts as the sprite below the hand’s line, and crosses there', () => {
