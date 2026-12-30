@@ -25,11 +25,16 @@ import { cardQuad, quadBounds, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
 import { camera3d, tableToWorld3d } from './camera3d';
 import { CARD_STRIDE, CardView3D, SharedBakes, type Bake } from './cards';
-import { cameraTurn, layTile, ORDER, SurfaceLayer, type UprightView } from './surfaces';
+import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type UprightView } from './surfaces';
 
 /** Screen px drawn past every edge. The 3D view shows nothing outside its own rectangle,
  *  and a screen shake moves that with the stage. Whole px at the usual pixel ratios. */
 const OVERSCAN = 24;
+
+/** At a pose, how long the camera stands still before the text is made sharp, */
+export const SETTLE_MS = 120;
+/** and how much of each frame that may then take. */
+export const RASTER_BUDGET_MS = 3;
 
 const TABLE: Rect = { x: 0, y: 0, ...WORLD };
 /** Leaves table points as they are. */
@@ -40,10 +45,16 @@ export interface World3DTextures {
   bakeFelt(): Texture;
   /** Makes a label's image at so many device px per text px, ours to free too. */
   labelTexture(text: Text, resolution: number): Texture;
+  /** Sends an image to the GPU now, not when it is first drawn. */
+  upload(texture: Texture): void;
   /** Makes a picture of a badge or a halo. */
   bake: Bake;
   /** The canvas's device px per screen px now. */
   resolution(): number;
+  /** The time in ms, from any start. */
+  now(): number;
+  /** Whether the player is holding the free camera, so that it may move again any moment. */
+  lookHeld(): boolean;
 }
 
 const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
@@ -72,8 +83,13 @@ export class World3D implements WorldRenderer, UprightView {
   private stale = true;
   /** The camera has moved since the last frame that took time. */
   private moved = true;
-  /** The labels are rastered for the camera as it is. */
+  /** The labels are rastered for the camera as it is. Only ever true at a preset. */
   private sharp = false;
+  /** How long the camera has stood still. */
+  private stillMs = 0;
+  /** At a pose, what is still to be rastered for the camera as it is, next first.
+   *  Undefined until the camera settles, and when something has changed since. */
+  private queue?: SoftImage[];
   private pixelRatio: number;
   /** Counts the changes of camera, viewport and pixel ratio, for `drawnIn`. */
   private viewId = 0;
@@ -89,7 +105,13 @@ export class World3D implements WorldRenderer, UprightView {
     camera.far = FAR;
     this.pixelRatio = textures.resolution();
     this.bakes = new SharedBakes((target, resolution) => textures.bake(target, resolution));
-    const raster = (text: Text, resolution: number): Texture => textures.labelTexture(text, resolution);
+    const raster = (text: Text, resolution: number): Texture => {
+      const texture = textures.labelTexture(text, resolution);
+      // At a pose, so that the time it takes counts in the budget. Many at once, as at a
+      // preset, are quicker sent when they are drawn.
+      if (this.pose !== undefined) textures.upload(texture);
+      return texture;
+    };
     this.furniture = new SurfaceLayer(root, this.tile, raster, ORDER.furniture, true);
     this.placards = new SurfaceLayer(root, this.tile, raster, ORDER.placards, false);
     this.view.addChild(this.view3d, this.effects.worldFx);
@@ -112,6 +134,7 @@ export class World3D implements WorldRenderer, UprightView {
     this.drawnIn.set(key, this.viewId);
     this.unsharp.add(key);
     this.justPut.add(key);
+    this.queue = undefined;
   }
 
   removeCard(key: string): void {
@@ -120,6 +143,8 @@ export class World3D implements WorldRenderer, UprightView {
     card.destroy();
     this.cards.delete(key);
     this.unsharp.delete(key);
+    this.justPut.delete(key);
+    this.queue = undefined;
     this.drawnIn.delete(key);
     this.order.remove(key);
     this.applyOrder();
@@ -174,6 +199,7 @@ export class World3D implements WorldRenderer, UprightView {
     this.stale = true;
     this.moved = true;
     this.sharp = false;
+    this.queue = undefined;
   }
 
   get pose(): CameraPose | undefined { return this.shot.pose; }
@@ -238,33 +264,39 @@ export class World3D implements WorldRenderer, UprightView {
     }
     this.furniture.set(model.shapes, model.labels);
     this.placards.set(model.placardShapes, model.placardLabels);
+    this.queue = undefined;
     this.stale = true;
   }
 
   frame(dtMs: number): void {
     this.effects.update(dtMs);
-    if (dtMs > 0) this.sharpen();
+    if (dtMs > 0) this.rest(dtMs);
     if (this.stale) {
       this.stale = false;
       this.aimCamera();
       this.furniture.draw(this, this.sharp);
       this.placards.draw(this, this.sharp);
     }
+    if (dtMs > 0 && this.pose !== undefined) this.sharpenSome();
     this.effects.render(this);
   }
 
-  /** Raster the text again for the size it now has, once a frame has passed in which the
-   *  camera, or for a badge its card, stood still. Not on every frame of a move. */
-  private sharpen(): void {
+  /** Take note of a frame's rest. At a preset, raster the text again for the size it now
+   *  has, once a frame has passed in which the camera, or for a badge its card, stood
+   *  still. Not on every frame of a move. */
+  private rest(dtMs: number): void {
     const ratio = this.textures.resolution();
     if (ratio !== this.pixelRatio) {
       this.pixelRatio = ratio;
       this.viewId += 1;
       this.sharp = false;
+      this.queue = undefined;
       for (const key of this.cards.keys()) this.unsharp.add(key);
     }
-    if (!this.moved && !this.sharp) this.sharp = this.stale = true;
+    this.stillMs = this.moved ? 0 : this.stillMs + dtMs;
     this.moved = false;
+    if (this.pose !== undefined) return;
+    if (this.stillMs > 0 && !this.sharp) this.sharp = this.stale = true;
     for (const key of this.unsharp) {
       if (this.justPut.has(key)) continue;
       this.cards.get(key)?.sharpen(this);
@@ -272,6 +304,38 @@ export class World3D implements WorldRenderer, UprightView {
       this.unsharp.delete(key);
     }
     this.justPut.clear();
+  }
+
+  /** At a pose the camera stops and goes on all the time, and what it stops at is seldom a
+   *  size any text has been rastered for. So wait until it has settled, and then raster a
+   *  few images a frame. */
+  private sharpenSome(): void {
+    if (this.stillMs >= SETTLE_MS && !this.textures.lookHeld()) {
+      const start = this.textures.now();
+      this.queue ??= this.softImages();
+      while (this.queue.length > 0) {
+        this.queue.shift()!.raster();
+        if (this.textures.now() - start >= RASTER_BUDGET_MS) break;
+      }
+      // Cards just put may still be on the move: see about them in the next frame.
+      if (this.justPut.size > 0) this.queue = undefined;
+    }
+    this.justPut.clear();
+  }
+
+  /** From the middle of the screen out, as that is where a player points the camera. */
+  private softImages(): SoftImage[] {
+    const all = [...this.furniture.soft(this), ...this.placards.soft(this)];
+    for (const key of this.unsharp) {
+      if (this.justPut.has(key)) continue;
+      const soft = this.cards.get(key)?.soft(this) ?? [];
+      this.drawnIn.set(key, this.viewId);
+      if (soft.length === 0) this.unsharp.delete(key);
+      all.push(...soft);
+    }
+    const { w, h } = this.viewport;
+    const off = ({ at }: SoftImage): number => Math.hypot(at.x - w / 2, at.y - h / 2);
+    return all.sort((a, b) => off(a) - off(b));
   }
 
   // ── lifetime ─────────────────────────────────────────────────────────────────

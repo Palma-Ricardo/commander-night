@@ -14,7 +14,7 @@ import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { tableToWorld3d } from '../src/render/world3d/camera3d';
 import { chromeAnchor } from '../src/render/world3d/cards';
 import { CLEAR, RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
-import { World3D } from '../src/render/world3d/World3D';
+import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import { buildFurniture, CommanderMemo, type BuiltFurniture, type FurnitureModel } from '../src/scene/furniture';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
@@ -60,7 +60,7 @@ function mount(pose?: CameraPose) {
       return texture;
     },
     bake: (_: Container) => ({ texture: image(8, 8), rect: BADGE }),
-    resolution: () => 1,
+    resolution: () => 1, upload: () => {}, now: () => 0, lookHeld: () => false,
   }, () => view3d);
   const look = (to: CameraPose | undefined): void => {
     world.setCamera({ preset: PRESET, ...(to !== undefined && { pose: to }) }, VP);
@@ -87,6 +87,8 @@ function mount(pose?: CameraPose) {
 const near = (a: Point, b: Point, within = 0.01): void => {
   expect(Math.hypot(a.x - b.x, a.y - b.y), `${JSON.stringify(a)} is at ${JSON.stringify(b)}`).toBeLessThan(within);
 };
+/** Long enough for the camera to settle, and the text to be made sharp. */
+const rest = (world: World3D): void => { for (let ms = 0; ms <= SETTLE_MS + 16; ms += 16) world.frame(16); };
 const onFelt = (pose: CameraPose, p: Point) => project(pose, VP, tableToWorld3d(p))!;
 const turned = ({ x, y }: Point, a: number): Point =>
   ({ x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) });
@@ -280,7 +282,7 @@ describe('text furniture', () => {
     world.setFurniture(model({ labels: Object.entries(anchors).map(([key, anchor]) => ({ ...label, key, text: key, anchor })) }));
     for (const pose of [around(0, -0.8), undefined, around(Math.PI, -0.8), around(0, -0.8, 1200)]) {
       look(pose);
-      for (let i = 0; i < 3; i++) world.frame(16);
+      rest(world);
       for (const [key, anchor] of Object.entries(anchors)) {
         expect(labels.get(key)!.height).toBe(Math.ceil(20 * 2 * world.scaleAt(anchor)));
       }
@@ -297,7 +299,7 @@ describe('text furniture', () => {
     world.frame(0);
     const base = 2 * world.scaleAt(anchor);
     look({ eye: { x: anchor.x, y: 30, z: anchor.y + 5 }, yaw: 0, pitch: -1.4, fovY: 1, viewOffset: { x: 0, y: 0 } });
-    for (let i = 0; i < 3; i++) world.frame(16);
+    rest(world);
     expect(world.scaleAt(anchor)).toBeGreaterThan(10 * base);
     expect(labels.get('life')!.height).toBe(Math.ceil(20 * RASTER_MAX_RATIO * base));
     expect(labels.get(long)!.width).toBeGreaterThan(2000);
@@ -309,18 +311,17 @@ describe('text furniture', () => {
     const put = (text: string): void => world.setFurniture(model({
       labels: [{ key: 'count', text, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor: { x: 60, y: 1500 } }],
     }));
-    const rest = (): void => { for (let i = 0; i < 3; i++) world.frame(16); };
     put('GY 1');
-    rest();
+    rest(world);
     const first = labels.get('GY 1')!;
     const beside: CameraPose = { ...around(0, -0.8), eye: { x: 2300, y: 500, z: 1900 } };
     look(beside);
     const p = world.toScreen({ x: 60, y: 1500 });
     expect(world.scaleAt({ x: 60, y: 1500 })).toBeGreaterThan(0);
     expect(p.x).toBeLessThan(-100);
-    rest();
+    rest(world);
     put('GY 2');
-    rest();
+    rest(world);
     expect(labels.get('GY 1')).toBe(first);
     expect(labels.has('GY 2')).toBe(false);
     look(around(0, -0.8));

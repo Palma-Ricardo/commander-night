@@ -5,11 +5,14 @@
 
 import { FlatMaterial, Mesh3D, type Container3D, type PlaneGeometry } from '@pixi/3d';
 import { Container, Graphics, Rectangle, Sprite, Text, Texture, type Renderer } from 'pixi.js';
+import type { CameraPose } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
 import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
 import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
 import { FREE_TREE } from '../free';
-import { FLAT, labelRect, rasterLabel, standTile, type UprightView } from './surfaces';
+import {
+  FLAT, inWindow, labelRect, RASTER_MAX_RATIO, rasterLabel, sharpEnough, standTile, type SoftImage, type UprightView,
+} from './surfaces';
 
 /** Where a card's face lies: its center, its turn about the table's up axis (clockwise
  *  as seen from above, like a pose's rotation) and its extent. */
@@ -139,6 +142,10 @@ class Piece {
   readonly material: FlatMaterial;
   readonly tile: Mesh3D;
   private shared?: Shared;
+  /** The resolution its picture is right at, where it was last drawn. */
+  private wanted = 0;
+  /** Drawn at rest: with the picture for its size, and a badge on whole pixels. */
+  sharp = false;
 
   constructor(parent: Container3D, geometry: PlaneGeometry, private readonly place: number, texture: Texture = Texture.WHITE) {
     this.material = new FlatMaterial({ baseColorTexture: texture, alphaMode: 'blend' });
@@ -152,17 +159,25 @@ class Piece {
     this.material.alpha = alpha;
   }
 
-  /** `name` tells the pictures apart. A picture already shown is only made again, for a
-   *  new `resolution`, when `sharpen` says so. */
+  /** `name` tells the pictures apart. One already shown is only made again, for a new
+   *  size, once the piece is `sharp`. `resolution` is the one for it then, and `passing`
+   *  the one for a picture first needed on the move. */
   show(
-    bakes: SharedBakes, name: string, resolution: number, sharpen: boolean, make: () => Container,
+    bakes: SharedBakes, name: string, { resolution, passing }: { resolution: number; passing: number },
+    pose: CameraPose | undefined, make: () => Container,
   ): Rect {
+    this.wanted = resolution;
     const old = this.shared;
-    if (old?.name === name && (!sharpen || old.resolution === resolution)) return old.rect;
-    this.shared = bakes.take(name, resolution, make);
+    if (old?.name === name && (!this.sharp || this.fits(pose))) return old.rect;
+    this.shared = bakes.take(name, this.sharp ? resolution : passing, make);
     this.material.textures.baseColor = this.shared.texture;
     if (old !== undefined) bakes.release(old);
     return this.shared.rect;
+  }
+
+  /** Whether its picture will do for the size it was last drawn at. */
+  fits(pose: CameraPose | undefined): boolean {
+    return this.shared === undefined || sharpEnough(this.shared.resolution, this.wanted, pose);
   }
 
   destroy(bakes: SharedBakes): void {
@@ -179,7 +194,8 @@ export class CardView3D {
   private halo?: Piece;
   private flash?: Piece;
   private chrome?: CardChrome;
-  private badges: { badge: Badge; piece: Piece }[] = [];
+  /** `middle` and `size` are where a badge was last drawn on the screen. */
+  private badges: { badge: Badge; piece: Piece; middle?: Point; size?: Size }[] = [];
   private base = 0;
   /** What it was last drawn from. */
   pose: CardPose;
@@ -203,12 +219,45 @@ export class CardView3D {
     for (const piece of this.pieces()) piece.order(base);
   }
 
+  apply(pose: CardPose, world: UprightView): void {
+    this.pose = pose;
+    for (const piece of this.pieces()) piece.sharp = false;
+    this.draw(world);
+  }
+
   /** Raster what was last drawn again for the size it is on the screen now. Worth it once
    *  the card and the camera are at rest; until then the old pictures are stretched. */
-  sharpen(world: UprightView): void { this.apply(this.pose, world, true); }
+  sharpen(world: UprightView): void {
+    for (const piece of this.pieces()) piece.sharp = true;
+    this.draw(world);
+  }
 
-  apply(pose: CardPose, world: UprightView, sharpen = false): void {
-    this.pose = pose;
+  /** The same for a pose: put right what needs no new picture, and name the pictures in the
+   *  window that have to be made again. */
+  soft(world: UprightView): SoftImage[] {
+    this.draw(world);
+    const { pose, viewport } = world;
+    const soft = [...this.pieces()].filter(piece => piece.tile.visible && !piece.sharp && !piece.fits(pose));
+    for (const piece of this.pieces()) if (!soft.includes(piece)) piece.sharp = true;
+    this.draw(world);
+
+    const { x, z } = cardTransform3d(this.pose);
+    const reach = this.pose.texture.width + this.pose.texture.height;   // past any halo, and any turn
+    const r = reach * this.pose.scale;
+    const around = (): boolean => pose === undefined || inWindow({ x: x - r, y: z - r, w: 2 * r, h: 2 * r }, pose, viewport);
+    return soft.flatMap(piece => {
+      const { middle, size } = this.badges.find(b => b.piece === piece) ?? {};
+      const seen = middle === undefined || size === undefined ? around()
+        : Math.abs(middle.x - viewport.w / 2) < (viewport.w + size.w) / 2
+          && Math.abs(middle.y - viewport.h / 2) < (viewport.h + size.h) / 2;
+      if (!seen) return [];
+      const raster = (): void => { piece.sharp = true; this.draw(world); };
+      return [{ at: middle ?? world.toScreen({ x, y: z }), raster }];
+    });
+  }
+
+  private draw(world: UprightView): void {
+    const { pose } = this;
     const { texture, alpha, fade, flash } = pose;
     const { material } = this.face;
     if (material.textures.baseColor !== texture) material.textures.baseColor = texture;
@@ -222,9 +271,13 @@ export class CardView3D {
       for (const piece of this.pieces()) show(piece, piece === this.face);
       return;
     }
-    const step = rasterStep(scale * world.resolution);
+    const finest = world.pose === undefined ? Infinity
+      : RASTER_MAX_RATIO * pose.scale * world.presetScaleAt({ x: at.x, y: at.z });
+    const exact = Math.min(scale, finest) * world.resolution;
+    const step = rasterStep(exact);
     const around = (piece: Piece, name: string, make: () => Container): void => {
-      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`, step, sharpen, make);
+      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`,
+        { resolution: step, passing: step }, world.pose, make);
       lay(piece.tile, at, w * pose.scale * pose.stretch.x, h * pose.scale * pose.stretch.y);
     };
 
@@ -253,17 +306,17 @@ export class CardView3D {
     }
     show(this.flash, flash > 0);
 
-    this.applyBadges(pose, world, scale, sharpen);
+    this.drawBadges(pose, world, scale, exact);
   }
 
-  private applyBadges(pose: CardPose, world: UprightView, scale: number, sharpen: boolean): void {
+  /** `exact` is the resolution at which a badge's picture is as large as the badge. */
+  private drawBadges(pose: CardPose, world: UprightView, scale: number, exact: number): void {
     // At rest a badge is drawn pixel for pixel, as its text is a few px tall. Cards in one
     // row are at one scale, so they still share.
-    const exact = scale * world.resolution;
-    const resolution = sharpen ? Math.round(exact * 1000) / 1000 : rasterStep(exact);
+    const resolutions = { resolution: Math.round(exact * 1000) / 1000, passing: rasterStep(exact) };
     /** The middle of a tile `extent` px long, moved at rest so that its edges are between
      *  pixels. */
-    const snap = (middle: number, extent: number): number => (sharpen
+    const snap = (sharp: boolean, middle: number, extent: number): number => (sharp
       ? Math.round((middle - extent / 2) * world.resolution) / world.resolution + extent / 2 : middle);
     const size = { w: pose.texture.width, h: pose.texture.height };
     if (pose.chrome !== this.chrome) {
@@ -278,9 +331,10 @@ export class CardView3D {
       for (const { piece } of old.slice(this.badges.length)) piece.destroy(this.bakes);
     }
     const depthScale = world.scaleAt({ x: pose.x, y: pose.y - pose.lift });
-    for (const { badge, piece } of this.badges) {
+    for (const shown of this.badges) {
+      const { badge, piece } = shown;
       const { corner } = badge;
-      const rect = piece.show(this.bakes, badge.key, resolution, sharpen, badge.make);
+      const rect = piece.show(this.bakes, badge.key, resolutions, world.pose, badge.make);
       piece.paint(0xffffff, pose.alpha * pose.fade);
       const pin = chromeAnchor(pose, size, corner, world.pose?.yaw ?? 0);
       if (world.scaleAt(pin) === 0) { show(piece, false); continue; }   // behind the eye
@@ -288,10 +342,12 @@ export class CardView3D {
       const w = rect.w * scale, h = rect.h * scale;
       // From there into the card, in screen px.
       const center = {
-        x: snap(at.x + (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale, w),
-        y: snap(at.y + (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale, h),
+        x: snap(piece.sharp, at.x + (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale, w),
+        y: snap(piece.sharp, at.y + (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale, h),
       };
-      standTile(piece.tile, center, { w, h }, depthScale, world);
+      shown.middle = center;
+      shown.size = { w, h };
+      standTile(piece.tile, center, shown.size, depthScale, world);
     }
   }
 

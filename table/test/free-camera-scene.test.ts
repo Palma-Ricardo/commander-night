@@ -19,7 +19,7 @@ standInCanvas();
 const VP = { w: 1920, h: 1080 };
 const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
 const world3d = (): World3D => new World3D({
-  bakeFelt: image, labelTexture: image, bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1,
+  bakeFelt: image, labelTexture: image, bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, upload: () => {}, now: () => 0, lookHeld: () => false,
 }, () => new View3D({ width: VP.w, height: VP.h }));
 
 /** p1 is me. The hand is too long to show all of it. */

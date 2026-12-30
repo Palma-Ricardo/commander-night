@@ -59,9 +59,10 @@ export async function startApp(
 
 /** The 3D table on an initialized renderer, or undefined (with a warning) when it can't
  *  start there. Undefined without a word when it is no longer wanted once its modules have
- *  loaded: `gone` says so, and the renderer may be destroyed then. `makeView` is for tests. */
+ *  loaded: `gone` says so, and the renderer may be destroyed then. `makeView` is for tests.
+ *  `lookHeld` is whether the free camera is being held. */
 export async function startWorld3D(
-  renderer: Renderer, gone = (): boolean => false, makeView?: () => View3D,
+  renderer: Renderer, gone = (): boolean => false, makeView?: () => View3D, lookHeld = (): boolean => false,
 ): Promise<WorldRenderer | undefined> {
   try {
     if (!canDraw3d(renderer)) throw new Error('it needs WebGL 2 or WebGPU');
@@ -71,8 +72,11 @@ export async function startWorld3D(
     return new World3D({
       bakeFelt: () => bakeFelt(renderer),
       labelTexture: rasterLabel,
+      upload: texture => { renderer.texture.initSource(texture.source); },
       bake: (target, resolution) => bakePicture(renderer, target, resolution),
       resolution: () => renderer.resolution,
+      now: () => performance.now(),
+      lookHeld,
     }, makeView);
   } catch (err) {
     if (gone()) return undefined;

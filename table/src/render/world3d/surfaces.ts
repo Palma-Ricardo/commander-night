@@ -154,14 +154,30 @@ export function layTile(
 // again. Chosen by eye.
 const FINE = 2;
 
-/** At a pose the eye can be next to a label. It is drawn at most this many times as fine as
- *  the preset would have it, */
+/** At a pose the eye can be next to a label or a badge. It is drawn at most this many times
+ *  as fine as the preset would have it, */
 export const RASTER_MAX_RATIO = 4;
-/** and no image is longer than this many px. */
+/** and no label's image is longer than this many px. */
 const RASTER_MAX_SIDE = 2048;
+/** An image this near the resolution it should have, as a part of that, is left as it is at
+ *  a pose, where the size on the screen changes with every step. */
+const RASTER_SLACK = 0.05;
+
+/** Whether an image drawn at `have` will do where `want` is right. */
+export function sharpEnough(have: number, want: number, pose: CameraPose | undefined): boolean {
+  return have === want || (pose !== undefined && Math.abs(have / want - 1) <= RASTER_SLACK);
+}
+
+/** An image that is no longer right for the size it has on the screen. */
+export interface SoftImage {
+  /** Where it is on the screen. */
+  at: Point;
+  /** Make it again. */
+  raster(): void;
+}
 
 /** Whether any of a rect on the table is in the window. */
-function inWindow({ x, y, w, h }: Rect, pose: CameraPose, viewport: Size): boolean {
+export function inWindow({ x, y, w, h }: Rect, pose: CameraPose, viewport: Size): boolean {
   const seen = projectFace(pose, viewport, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
     .map(([px, py]) => ({ x: px!, y: 0, z: py! })));
   if (seen.length === 0) return false;
@@ -226,41 +242,57 @@ export class SurfaceLayer {
     }
   }
 
-  /** Draw it all for the camera `view` stands for. At rest (`sharp`) every label is
-   *  rastered for the size it has on the screen; while the camera moves, the images it
-   *  has are stretched. */
+  /** Draw it all for the camera `view` stands for. At rest at a preset (`sharp`) every
+   *  label is rastered for the size it has on the screen; else the images it has are
+   *  stretched, and `soft` names those to raster. */
   draw(view: UprightView, sharp: boolean): void {
     this.drawShapes(view);
     for (const { spec, node } of this.specs) this.drawLabel(spec, node, view, sharp);
   }
 
-  private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean): void {
-    let label = this.labels.get(node);
+  /** The labels in the window, at a pose, whose image is no longer right for their size. */
+  soft(view: UprightView): SoftImage[] {
+    return this.specs.flatMap(({ spec, node }) => {
+      const label = this.labels.get(node);
+      const { at, shown, resolution, seen } = this.aim(spec, node, view);
+      if (label === undefined || !shown || sharpEnough(label.resolution, resolution, view.pose) || !seen()) return [];
+      return [{ at: view.toScreen(at), raster: () => this.drawLabel(spec, node, view, true) }];
+    });
+  }
+
+  /** Where a label is, whether it is shown there, at what resolution its image is right,
+   *  and whether the window shows any of it. */
+  private aim(spec: KeyedLabelSpec, node: Text, view: UprightView) {
     const { anchor, ax, ay, turned } = spec;
     const at = turned?.about === undefined ? anchor : across(anchor, turned.about);
     const scale = view.scaleAt(at);   // screen px per text px; 0 behind the eye
-    const shown = node.visible && scale > 0;
-    if (label !== undefined) label.tile.visible = shown;
-    if (!shown) return;
     const { pose, viewport } = view;
     const { padding } = node.style;
     const place = (image: Size): Rect => turnedRect(labelRect(anchor, { x: ax, y: ay }, image, padding), turned);
+    const own = (): Size => ({ w: node.bounds.width + 2 * padding, h: node.bounds.height + 2 * padding });
     let resolution = FINE * scale * view.resolution;
-    let stale = label === undefined || label.styleKey !== node.styleKey;
     if (pose !== undefined) {
-      const own = { w: node.bounds.width + 2 * padding, h: node.bounds.height + 2 * padding };
+      const { w, h } = own();
       resolution = Math.min(resolution, RASTER_MAX_RATIO * FINE * view.presetScaleAt(at) * view.resolution,
-        RASTER_MAX_SIDE / Math.ceil(Math.max(own.w, own.h)));
-      // Off the screen it keeps the image it has, even an old text's, until it is back.
-      if (label !== undefined && !inWindow(place(own), pose, viewport)) { stale = false; sharp = false; }
+        RASTER_MAX_SIDE / Math.ceil(Math.max(w, h)));
     }
+    const seen = (): boolean => pose === undefined || inWindow(place(own()), pose, viewport);
+    return { at, shown: node.visible && scale > 0, resolution, place, seen };
+  }
+
+  private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean): void {
+    let label = this.labels.get(node);
+    const { shown, resolution, place, seen } = this.aim(spec, node, view);
+    if (label !== undefined) label.tile.visible = shown;
+    if (!shown) return;
     if (label === undefined) {
       const texture = this.raster(node, resolution);
       const material = this.material({ baseColorTexture: texture });
       const tile = new Mesh3D({ geometry: this.geometry, material, rotation: FLAT, parent: this.parent });
       label = { tile, material, texture, resolution, styleKey: node.styleKey };
       this.labels.set(node, label);
-    } else if (stale || (sharp && label.resolution !== resolution)) {
+    } else if ((label.styleKey !== node.styleKey || (sharp && label.resolution !== resolution)) && seen()) {
+      // Off the screen it keeps the image it has, even an old text's, until it is back.
       const old = label.texture;
       label.texture = this.raster(node, resolution);
       label.material.textures.baseColor = label.texture;
@@ -273,7 +305,7 @@ export class SurfaceLayer {
     const order = this.base + 2 * this.shapes.length;
     const image = { w: texture.width / label.resolution, h: texture.height / label.resolution };
     placeTile(tile, place(image), order);
-    tile.rotation.set(FLAT.x, 0, turned === undefined ? 0 : Math.PI);
+    tile.rotation.set(FLAT.x, 0, spec.turned === undefined ? 0 : Math.PI);
   }
 
   /** The shapes are painted on the table, so a line narrows with distance, but never
