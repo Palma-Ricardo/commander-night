@@ -89,6 +89,8 @@ export class World3D implements WorldRenderer, UprightView {
    *  the last frame, which may still be on the move. */
   private readonly unsharp = new Set<string>();
   private readonly justPut = new Set<string>();
+  /** The furniture was, since the last frame: the placards may be on the move likewise. */
+  private justSet = false;
   private shot: CameraShot = { preset: { x: 0, y: 0, scale: 1, tilt: 0 } };
   viewport: Size = { w: 1, h: 1 };
   /** The camera or the furniture has changed since the last `frame`. */
@@ -303,6 +305,7 @@ export class World3D implements WorldRenderer, UprightView {
     }
     this.furniture.set(model.shapes, model.labels);
     this.placards.set(model.placardShapes, model.placardLabels);
+    this.justSet = true;
     this.queue = undefined;
     this.stale = true;
   }
@@ -353,15 +356,16 @@ export class World3D implements WorldRenderer, UprightView {
         this.queue.shift()!.raster();
         if (this.textures.now() - start >= RASTER_BUDGET_MS) break;
       }
-      // Cards just put may still be on the move: see about them in the next frame.
-      if (this.justPut.size > 0) this.queue = undefined;
+      // What was just put may still be on the move: see about it in the next frame.
+      if (this.justPut.size > 0 || this.justSet) this.queue = undefined;
     }
     this.justPut.clear();
+    this.justSet = false;
   }
 
   /** From the middle of the screen out, as that is where a player points the camera. */
   private softImages(): SoftImage[] {
-    const all = [...this.furniture.soft(this), ...this.placards.soft(this)];
+    const all = [...this.furniture.soft(this), ...(this.justSet ? [] : this.placards.soft(this))];
     for (const key of this.unsharp) {
       if (this.justPut.has(key)) continue;
       const soft = this.cards.get(key)?.soft(this) ?? [];

@@ -41,7 +41,7 @@ import {
 } from '../layout/world';
 import { worldToSpot } from '../layout/board-rect';
 import { cardFacing, seatFacing } from '../layout/facing';
-import { pilePlace } from '../layout/stack-pile';
+import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, PLACARD_SLIDE_MS, pilePlace, slideSeats } from '../layout/stack-pile';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
@@ -175,6 +175,9 @@ export class TableScene implements DirectorSink {
    *  out for. */
   private pile: readonly string[] = [];
   private pileYaw = 0;
+  /** The placards make room for that pile: how far each has slid, on its way between two
+   *  distances. */
+  private slide = { from: 0, to: 0, elapsed: PLACARD_SLIDE_MS, now: 0 };
   // The carousel browser (prompts-on-the-table §4.4): a screen-space fan above
   // the hand, its own actor map — its cards are not part of the keyframe layout
   // (a library look's cards exist nowhere else), so the director's diff never
@@ -685,6 +688,7 @@ export class TableScene implements DirectorSink {
     const heldCard = this.drag?.moved === true ? this.actors.get(this.drag.key) : undefined;
     if (heldCard !== undefined && isHandCard(heldCard)) this.screenActors.addChild(heldCard.view);
 
+    this.slidePlacards(0);
     this.drawFurniture(to);
     this.syncPendingTaps();
     this.refreshAffordances();   // newly-created actors need their §7 highlights
@@ -733,12 +737,42 @@ export class TableScene implements DirectorSink {
     }
   }
 
+  /** How far the placards should be from their places. The free camera can turn the pile
+   *  any way, so there it takes more room. */
+  private slideTarget(): number {
+    if (!this.world.deep || (this.shownState?.stack.length ?? 0) === 0) return 0;
+    return this.director.isFree() ? PLACARD_SLIDE_FREE : PLACARD_SLIDE;
+  }
+
+  /** Bring them nearer to it, from wherever they are. Returns whether they moved. */
+  private slidePlacards(dtMs: number): boolean {
+    const { slide } = this;
+    const before = slide.now;
+    const target = this.slideTarget();
+    if (target !== slide.to) Object.assign(slide, { from: slide.now, to: target, elapsed: 0 });
+    slide.elapsed = this.reducedMotion ? PLACARD_SLIDE_MS : Math.min(PLACARD_SLIDE_MS, slide.elapsed + dtMs);
+    const t = slide.elapsed / PLACARD_SLIDE_MS;
+    // Slow to start, so that a stack which fills again at once hardly moves them.
+    slide.now = slide.from + (slide.to - slide.from) * t * t * (3 - 2 * t);
+    return slide.now !== before;
+  }
+
+  /** The seats with each placard where it is now. Whatever draws, hits, points at or
+   *  reports a placard reads this. */
+  private seatsNow(state: GameState): SeatLayout[] {
+    return slideSeats(seatLayouts(state), this.slide.now);
+  }
+
   frame(dtMs: number, shot: CameraShot): void {
     for (const a of this.actors.values()) a.update(dtMs);
     for (const a of this.stackMirrors.values()) a.update(dtMs);
     for (const a of this.carouselActors.values()) a.update(dtMs);
     this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
     this.turnPile(shot);
+    if (this.slidePlacards(dtMs)) {
+      this.drawFurniture(this.shownState!);
+      this.repaint = true;   // the arrows
+    }
     this.updateDrag();   // the drag pin wins over any tween this frame (§9 drag-to-cast)
     this.advanceTimers(dtMs);
     this.world.setCamera(shot, this.size);
@@ -1117,7 +1151,7 @@ export class TableScene implements DirectorSink {
    *  numbers, mana pips, and combat arrows aimed at a player. */
   private seatPoint(playerId: Id | undefined, state: GameState): Point | undefined {
     if (playerId === undefined) return undefined;
-    const seat = seatLayouts(state).find(s => s.player.id === playerId);
+    const seat = this.seatsNow(state).find(s => s.player.id === playerId);
     if (seat === undefined) return undefined;
     return { x: seat.placard.x + PLACARD.w / 2, y: seat.placard.y + PLACARD.h / 2 };
   }
@@ -1604,8 +1638,11 @@ export class TableScene implements DirectorSink {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
     if (this.quickTapPicked !== undefined) return;
     if (e.button === 2) return;   // Pixi taps for the right button too; `rightclick` inspects
-    // A placard lies over the cards on the felt, so its player is what was clicked.
-    const player = actor.space === 'world' && !onMirror && this.currentPrompt?.inflight !== true
+    // A placard lies over the cards on the felt, so its player is what was clicked. The
+    // pile lies over the placards: a card seen there is the one clicked, even if the ask
+    // is only for the player beneath it. A click that means nothing can be made again, an
+    // answer the player did not see coming can't.
+    const player = actor.space === 'world' && !onMirror && !inPile(actor.placement) && this.currentPrompt?.inflight !== true
       ? this.placardTargetAt(e.global) : undefined;
     if (player !== undefined) {
       // After a drag the release answers (endDrag, which runs next), so not twice.
@@ -2276,13 +2313,15 @@ export class TableScene implements DirectorSink {
   /** What a point-drag release landed on, as an id the shared affordance/intent
    *  layer can judge (§5.1: "a nameplate, quadrant, or planeswalker/battle" —
    *  §5.3 blockers: the attacking creature). Precedence: a live candidate of the
-   *  pending chooseTargets, topmost first (screen card → placard → felt card) → the
+   *  pending chooseTargets, topmost first (screen card → card of the pile → placard → felt card) → the
    *  placard of a player being attacked → a nameplate's player → any other actor
    *  hit → the quadrant's seat. The legality check stays with pointTarget/the intent
    *  buffer — an off-target drop records an intent that expires harmlessly.
+   *  So a card of the pile that is no candidate leaves the drop to a placard beneath it,
+   *  unlike a click: a drag was aimed at something, and the player is all it can mean.
    *  Among overlapping cards the first one in `actors` wins, and a card is hit anywhere
-   *  in its box. Neither is what is drawn on top, nor what `pick` says. Under the free
-   *  camera both are, for cards on the table (`cardsForDrop`).
+   *  in its box. Neither is what is drawn on top, nor what `pick` says. Both are for the
+   *  cards of the pile, and under the free camera for all on the table (`cardsForDrop`).
    *  `attacking`: the drag is one of my attackers looking for its defender. */
   private dropTargetAt(p: Point, sourceId: Id, attacking = false): Id | undefined {
     const pending = this.currentPrompt?.pending;
@@ -2291,7 +2330,8 @@ export class TableScene implements DirectorSink {
     let anyHit: Id | undefined;
     for (const a of this.cardsForDrop(p)) {
       if (a.objectId === undefined || a.objectId === sourceId) continue;
-      if (candidates?.has(a.objectId) === true && (onPlacard === undefined || a.space === 'screen')) return a.objectId;
+      if (candidates?.has(a.objectId) === true 
+        && (onPlacard === undefined || a.space === 'screen' || inPile(a.placement))) return a.objectId;
       anyHit ??= a.objectId;
     }
     if (onPlacard !== undefined) return onPlacard;
@@ -2312,16 +2352,19 @@ export class TableScene implements DirectorSink {
   /** The cards a drop at a screen point may be for, the likeliest first. A turned card's
    *  box reaches far over its neighbors, and that of one which runs past the eye over most
    *  of the screen, so under the free camera a card on the table goes by its own outline.
-   *  A card of the stack takes a drop on its mirror only: a drop on the pile at the table's
-   *  center goes to what it would go to without the pile. */
+   *  So do the cards of the pile at the table's center, which hide most of each other: they
+   *  come after what is on the screen, their own mirrors too, and before the rest. */
   private cardsForDrop(p: Point): CardActor[] {
-    const all = [...this.actors.values()].map(a => this.stackMirrors.get(a.key) ?? a);
-    if (this.director.cameraShot().pose === undefined) return all.filter(a => anchorContains(this.screenBounds(a), p));
+    const { pose } = this.director.cameraShot();
     this.world.setCamera(this.director.cameraShot(), this.size);
-    return [
-      ...all.filter(a => a.space === 'screen' && anchorContains(a.bounds(), p)),
-      ...this.world.cardsAt(p).flatMap(key => (this.stackMirrors.has(key) ? [] : this.actors.get(key) ?? [])),
-    ];
+    const outlined = pose === undefined && this.pile.length === 0 ? []
+      : this.world.cardsAt(p).flatMap(key => this.actors.get(key) ?? []);
+    const boxed = [...this.actors.values()].map(a => this.stackMirrors.get(a.key) ?? a)
+      .filter(a => (a.space === 'screen' || pose === undefined) && anchorContains(this.screenBounds(a), p));
+    const onTable = pose === undefined ? boxed.filter(a => a.space === 'world') : outlined;
+    const pile = outlined.filter(a => inPile(a.placement));
+    if (pose === undefined && pile.length === 0) return boxed;
+    return [...boxed.filter(a => a.space === 'screen'), ...pile, ...onTable.filter(a => !inPile(a.placement))];
   }
 
   /** The player whose placard is at a screen point, if they can be picked there: the
@@ -2332,7 +2375,7 @@ export class TableScene implements DirectorSink {
     if (state === undefined) return undefined;
     const w = this.tableAt(p);
     if (w === undefined) return undefined;
-    const player = seatLayouts(state).find(s => rectContains(s.placard, w))?.player;
+    const player = this.seatsNow(state).find(s => rectContains(s.placard, w))?.player;
     if (player === undefined) return undefined;
     const pending = this.currentPrompt?.pending;
     const wanted = pending?.kind === 'chooseTargets' ? pending.candidates.includes(player.id)
@@ -2874,7 +2917,7 @@ export class TableScene implements DirectorSink {
   private drawFurniture(state: GameState): void {
     this.commanders.remember(state);
     const model = buildFurniture(
-      { state, seats: seatLayouts(state), commanders: this.commanders, prompt: this.currentPrompt }, measureLabel);
+      { state, seats: this.seatsNow(state), commanders: this.commanders, prompt: this.currentPrompt }, measureLabel);
     this.placards = model.placards;
     this.world.setFurniture(model);
   }
@@ -2882,7 +2925,8 @@ export class TableScene implements DirectorSink {
   /** §12 scene accessor — real actor positions + the live camera for the harness.
    *  `animating` is the director's "board caught up" signal (§6.4), or a card
    *  sliding to a new spot, which the director knows nothing about, or a stack card in
-   *  either of its drawings on the 3D table, or text on that table that is still to be
+   *  either of its drawings on the 3D table, or the placards making room for the pile there,
+   *  or text on that table that is still to be
    *  made sharp, or its room's furniture still to come. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
@@ -2915,6 +2959,7 @@ export class TableScene implements DirectorSink {
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => (a.placement.zone === 'battlefield' && a.travelling)
           || (inPile(a.placement) && a.animating))
+        || (this.director !== undefined && this.slide.now !== this.slideTarget())
         || [...this.stackMirrors.values()].some(a => a.animating)
         || (this.renderer === '3d' && (this.world.sharpening || this.world.loading)),
       camera: {

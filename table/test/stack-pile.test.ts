@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { PlacedActor } from '../src/layout/types';
-import { pilePlace, STACK_CARD_SCALE } from '../src/layout/stack-pile';
+import type { PlacedActor, Point } from '../src/layout/types';
+import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, pilePlace, slideSeats, STACK_CARD_SCALE } from '../src/layout/stack-pile';
+import { seatLayouts } from '../src/layout/world';
 import { splitStack } from '../src/scene/mirrors';
+import { fourSeats } from './helpers';
 
 const pile = (n: number, yaw: number) => Array.from({ length: n }, (_, i) => pilePlace(n, i, yaw));
 
@@ -29,6 +31,51 @@ describe('the stack’s pile on the 3D table', () => {
       expect(c.stance.yaw).toBe(Math.PI);
     });
     for (const c of pile(9, Math.PI / 2)) expect(Math.abs(c.y - 818)).toBeLessThan(1e-9);
+  });
+});
+
+describe('the placards beside the pile', () => {
+  const seats = seatLayouts(fourSeats());
+  const ends = (by: number) => slideSeats(seats, by).map(({ placard: r }) => [r.x, r.x + r.w]);
+
+  it.each([
+    [0, [1082, 1254], [1262, 1434]],
+    [PLACARD_SLIDE, [1020, 1192], [1324, 1496]],
+    [PLACARD_SLIDE_FREE, [979, 1151], [1365, 1537]],
+  ])('are apart by %i on each side', (by, left, right) => {
+    expect(ends(by)).toEqual(seats.map(s => (s.corner.left ? left : right)));
+    // Nothing but the placards moves, and those only sideways.
+    slideSeats(seats, by).forEach((s, i) => {
+      expect({ ...s, placard: { ...s.placard, x: seats[i]!.placard.x } }).toEqual(seats[i]);
+    });
+  });
+
+  it('are clear of a pile that lies straight', () => {
+    const half = 200 * STACK_CARD_SCALE / 2;
+    for (const [from, to] of ends(PLACARD_SLIDE)) expect(to! <= 1258 - half || from! >= 1258 + half).toBe(true);
+  });
+
+  it.each([1, 9])('are clear of a pile of %i turned any way, at a free pose', n => {
+    const top = Math.min(...seats.map(s => s.placard.y));
+    const bottom = Math.max(...seats.map(s => s.placard.y + s.placard.h));
+    let reach = 0;
+    for (let deg = 0; deg <= 180; deg++) {
+      for (const { x, y, scale, stance } of pile(n, deg * Math.PI / 180)) {
+        const cos = Math.cos(stance.yaw), sin = Math.sin(stance.yaw);
+        const corners = [[-100, -140], [100, -140], [100, 140], [-100, 140]].map(([u, v]): Point =>
+          ({ x: x + scale * (u! * cos + v! * sin), y: y + scale * (v! * cos - u! * sin) }));
+        corners.forEach((a, i) => {   // the part of each edge that is in the placards' rows
+          const b = corners[(i + 1) % 4]!;
+          const at = (row: number): number => a.x + (b.x - a.x) * (row - a.y) / (b.y - a.y);
+          const xs = [a, b].filter(c => c.y >= top && c.y <= bottom).map(c => c.x);
+          for (const row of [top, bottom]) if ((a.y - row) * (b.y - row) < 0) xs.push(at(row));
+          for (const px of xs) reach = Math.max(reach, Math.abs(px - 1258));
+        });
+      }
+    }
+    expect(reach).toBeGreaterThan(100);
+    expect(reach).toBeLessThan(106.7);
+    for (const [from, to] of ends(PLACARD_SLIDE_FREE)) expect(Math.min(Math.abs(from! - 1258), Math.abs(to! - 1258))).toBe(107);
   });
 });
 
