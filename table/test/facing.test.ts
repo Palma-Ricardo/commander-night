@@ -98,13 +98,12 @@ describe('an attachment’s offset', () => {
 });
 
 describe('the scene', () => {
-  const show = (renderer: '2d' | '3d') => {
+  const show = () => {
     const theirs = mkPerm('p3', mkCreature());
     const mine = mkPerm('p1', mkCreature());
     const kit = attach(mkPerm('p1', mkCard('Kit', ['ARTIFACT'])), theirs);
     const s = table({ p1: [mine, kit], p3: [theirs] });
     const m = mountScene(cardFace());
-    m.scene.renderer = renderer;
     m.scene.present(s);
     m.settle();
     const pose = (key: string) => m.inner.actors.get(key)!.pose();
@@ -112,16 +111,13 @@ describe('the scene', () => {
   };
 
   it('tells each table card which way it faces, piles and hands included', () => {
-    const { pose, mine, theirs, kit } = show('3d');
+    const { pose, mine, theirs, kit } = show();
     expect([mine.id, theirs.id, kit.id, 'p3:library:0', 'p3:hand:0', 'p2:hand:0'].map(k => pose(k).facing))
       .toEqual([NEAR, FAR, FAR, FAR, FAR, NEAR]);
   });
 
-  it('moves an attachment to the turned host’s top edge in 3D only', () => {
-    const dy = (r: '2d' | '3d'): number => {
-      const { pose, theirs, kit } = show(r);
-      return Math.sign(pose(kit.id).y - pose(theirs.id).y);
-    };
-    expect([dy('2d'), dy('3d')]).toEqual([-1, 1]);
+  it('moves an attachment to the turned host’s top edge', () => {
+    const { pose, theirs, kit } = show();
+    expect(Math.sign(pose(kit.id).y - pose(theirs.id).y)).toBe(1);
   });
 });

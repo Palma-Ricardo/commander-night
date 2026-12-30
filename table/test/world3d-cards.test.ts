@@ -11,10 +11,10 @@ import { corners, LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { TAP_ANGLE } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
-import { World2D } from '../src/render/world/World2D';
 import { cardTransform3d, chromeAnchor, placed, rasterStep } from '../src/render/world3d/cards';
 import { ORDER } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
+import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
 import { standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -116,22 +116,22 @@ describe('a card', () => {
     ['upright', {}], ['tapped', { rotation: TAP_ANGLE }], ['lifted and squashed', { lift: 40, stretch: { x: 1.1, y: 0.8 } }],
   ];
 
-  it.each(poses)('is drawn on the 2D pixels, and picked there: %s', (_, over) => {
+  it.each(poses)('is drawn where the view shows its corners, and picked there: %s', (_, over) => {
     const { world, drawn, corner } = mount();
-    const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
+    const table = seenFrom(FROZEN['1600x900'][0]);
     world.frame(0);
     for (const facing of [0, Math.PI]) {
       const p = pose({ ...over, facing });
       world.putCard('a', p);
-      flat.putCard('a', p);
-      const quad = flat.cardQuad('a')!;
-      expect(world.cardQuad('a')).toEqual(quad);
+      // Its box keeps the order of a card that faces me; the card's own corners do not.
+      const quad = world.cardQuad('a')!;
+      expect(quad).toHaveLength(4);
+      lyingCorners({ ...p, facing: 0 }).forEach((c, i) => near(quad[i]!, table.toScreen(c), 1e-6));
       const { mesh } = drawn()[0]!;
-      // Its own top left, top right, bottom right, bottom left; half a turn swaps them.
       const own = [corner(mesh, -1, 1), corner(mesh, 1, 1), corner(mesh, 1, -1), corner(mesh, -1, -1)];
-      own.forEach((c, i) => near(c, quad[(i + (facing === 0 ? 0 : 2)) % 4]!));
-      const inside = world.toScreen({ x: p.x, y: p.y - p.lift });
+      const want = lyingCorners(p);
+      own.forEach((c, i) => near(c, table.toScreen(want[i]!)));
+      const inside = table.toScreen({ x: p.x, y: p.y - p.lift });
       expect(world.pick(inside)).toEqual({ kind: 'card', key: 'a' });
     }
   });

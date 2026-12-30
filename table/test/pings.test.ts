@@ -3,7 +3,6 @@
 
 import { createPingsStore, seatColor, type Ping, type PingTarget } from '@night/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { worldToScreen } from '../src/camera/camera';
 import { followPings } from '../src/chrome/pings';
 import { seatPointToWorld } from '../src/layout/seat-point';
 import { PLACARD_SLIDE } from '../src/layout/stack-pile';
@@ -28,11 +27,11 @@ function table() {
   scene.present(state, []);
   m.settle();
   const inner = m.inner as unknown as {
-    pointer?: Point; world: { effects: Effects }; actors: Map<string, CardActor>;
+    pointer?: Point; world: { effects: Effects; toScreen(p: Point): Point }; actors: Map<string, CardActor>;
     director: typeof m.inner.director;
     handleActorOver(a: CardActor, e: unknown): void;
   };
-  const toScreen = (p: Point) => worldToScreen(inner.director.cameraPreset(), p);
+  const toScreen = (p: Point) => inner.world.toScreen(p);
   /** Rest the pointer on an actor, as Pixi would report it. */
   const hover = (a: CardActor): void => {
     const b = m.boundsOf(a);

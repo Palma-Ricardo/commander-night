@@ -13,7 +13,7 @@ import {
   highlightForAffordance, isClickable, rectContains, screenAnchor,
 } from '../src/scene/interaction';
 import { seatQuadrantRect } from '../src/layout/world';
-import { worldToScreen, type CameraPreset } from '../src/camera/camera';
+import type { CameraPreset } from '../src/camera/camera';
 
 const base = { t: 'game.prompt', seq: 1, gameId: 'g', promptId: 7, message: 'm' } as const;
 const withPending = (pending: Prompt): PromptStoreState => ({ ...emptyScratch(), pending });
@@ -95,9 +95,8 @@ describe('screenAnchor (§10 sceneToScreen)', () => {
     const pos = { x: 400, y: 300 };
     const scale = 0.62;
     const a = screenAnchor('world', pos, scale, preset);
-    const centre = worldToScreen(preset, pos);
-    expect(a.left + a.width / 2).toBeCloseTo(centre.x);
-    expect(a.top + a.height / 2).toBeCloseTo(centre.y);
+    expect(a.left + a.width / 2).toBeCloseTo(300);   // 400 × 0.5 + 100
+    expect(a.top + a.height / 2).toBeCloseTo(200);   // 300 × 0.5 + 50
     // width = native 200 × placement scale × camera scale
     expect(a.width).toBeCloseTo(200 * scale * preset.scale);
     expect(a.height).toBeCloseTo(280 * scale * preset.scale);

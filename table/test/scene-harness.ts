@@ -7,9 +7,7 @@ import { beforeAll } from 'vitest';
 import { BrowserAdapter, DOMAdapter, Texture, TextureSource } from 'pixi.js';
 import type { FederatedPointerEvent, ICanvas } from 'pixi.js';
 import type { CardActor } from '../src/render/CardActor';
-import { World2D } from '../src/render/world/World2D';
 import type { WorldRenderer } from '../src/render/world/WorldRenderer';
-import type { RendererKind } from '../src/render/world3d/load';
 import { World3D, type World3DTextures } from '../src/render/world3d/World3D';
 import { BASE_STEP_MS, Director } from '../src/scene/Director';
 import type { FurnitureModel } from '../src/scene/furniture';
@@ -87,15 +85,14 @@ interface Internals {
   actors: Map<string, CardActor>;
 }
 
-/** `face` is every card's texture, so it sets their size. The table is a real `World3D`
- *  unless you ask for the 2D one or pass another. */
+/** `face` is every card's texture, so it sets their size. The table is a real `World3D`,
+ *  of the usual size unless you pass one. */
 export function mountScene(
   face: Texture = Texture.WHITE,
-  { renderer = '3d' as RendererKind,
-    world = (renderer === '3d' ? world3d() : new World2D(() => Texture.WHITE)) as WorldRenderer } = {},
+  { world = world3d() as WorldRenderer } = {},
 ) {
   const scene = new TableScene();
-  scene.renderer = renderer;
+  scene.renderer = '3d';
   const inner = scene as unknown as Internals;
   inner.app = {
     screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },

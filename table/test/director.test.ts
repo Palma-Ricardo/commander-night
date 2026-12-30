@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { GameEvent, GameState } from '@night/core';
 import { Director, BASE_STEP_MS, type DirectorSink } from '../src/scene/Director';
-import { acrossSeat, camera, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { acrossSeat, camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
-  blendPose, CAMERA_SWING_MS, poseOf, seatPose, type CameraPose, type CameraShot,
+  blendPose, CAMERA_SWING_MS, poseOf, project, seatPose, type CameraPose, type CameraShot,
 } from '../src/camera/pose';
 import { mkCard, mkPlayer, mkState } from './helpers';
 import { WORLD } from '../src/layout/world';
@@ -200,7 +200,7 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     const feltRight = (): number => {
       const p = dir.cameraPreset();
       return Math.max(...[{ x: WORLD.w, y: 0 }, { x: WORLD.w, y: WORLD.h }]
-        .map(c => worldToScreen(p, c).x));
+        .map(c => project(poseOf(p, VP), VP, { x: c.x, y: 0, z: c.y })!.x));
     };
     const settleCamera = (): void => { drain(dir); for (let i = 0; i < 40; i++) dir.tick(16); };
 

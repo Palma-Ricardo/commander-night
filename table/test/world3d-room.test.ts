@@ -8,16 +8,15 @@ import { Texture, TextureSource } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
-import type { Size } from '../src/layout/types';
+import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
-import { cardQuad } from '../src/render/world/geometry';
-import { World2D } from '../src/render/world/World2D';
 import { LAMP, lightAt, Room, TABLE_BODY, type RoomImages } from '../src/render/world3d/room';
 import { EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
 import { CLEAR, ORDER } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
+import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
 import { standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -249,18 +248,24 @@ describe('World3D in its room', () => {
     expect(meshesUnder(view3d.root).filter(m => m.label === 'floor')).toHaveLength(1);
   });
 
-  it.each(PRESETS.map((p, i) => [i, p] as const))('leaves the table where the 2D one is at preset %i', (_, preset) => {
-    const { world } = mount();
-    const flat = new World2D(() => Texture.WHITE);
+  it.each(PRESETS.map((p, i) => [i, p] as const))('leaves the table and its cards where the view shows them at preset %i', (i, preset) => {
+    const { world, view3d } = mount();
+    const seen = seenFrom(FROZEN['1600x900'][i]!);
+    const near = (got: Point, want: Point, within: number): void =>
+      expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(within);
     world.setFurniture(model());
-    flat.setCamera({ preset }, VP);
     world.setCamera({ preset }, VP);
     world.putCard('a', pose);
     world.setCardOrder(['a']);
     world.frame(16);
-    for (const p of [{ x: 0, y: 0 }, { x: 700, y: 900 }, { x: WORLD.w, y: WORLD.h }]) expect(world.toScreen(p)).toEqual(flat.toScreen(p));
-    const want = cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, flat);
-    world.cardQuad('a')!.forEach((p, i) => expect(Math.hypot(p.x - want[i]!.x, p.y - want[i]!.y)).toBeLessThan(1e-6));
+    for (const p of [{ x: 0, y: 0 }, { x: 700, y: 900 }, { x: WORLD.w, y: WORLD.h }]) near(world.toScreen(p), seen.toScreen(p), 1e-6);
+    const want = lyingCorners(pose).map(seen.toScreen);
+    const quad = world.cardQuad('a')!;
+    const face = (view3d.root.children.filter(c => c instanceof Mesh3D) as Mesh3D[])
+      .find(m => (m.material as FlatMaterial).textures.baseColor === pose.texture)!;
+    const drawn = [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]
+      .map(([x, y]) => view3d.worldToScreen(face.toGlobal({ x: x!, y: y!, z: 0 }))!);
+    want.forEach((p, k) => { near(quad[k]!, p, 1e-6); near(drawn[k]!, p, 0.5); });
   });
 
   it('keeps every standing badge above the table, so that the wood never cuts it', () => {

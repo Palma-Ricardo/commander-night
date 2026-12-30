@@ -6,7 +6,6 @@ import 'pixi.js/events';   // the hit-test methods, which the browser build adds
 import type { FlatMaterial, Mesh3D, View3D } from '@pixi/3d';
 import { EventBoundary, type Container, type Texture } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
-import { screenToWorld, worldToScreen } from '../src/camera/camera';
 import { seatLayouts, type SeatLayout } from '../src/layout/world';
 import type { Point, Rect } from '../src/layout/types';
 import type { Effects } from '../src/render/Effects';
@@ -30,7 +29,7 @@ function table(state: GameState, prompt?: PromptStoreState, face?: Texture, worl
   t.settle();
   const inner = t.inner as unknown as {
     actors: typeof t.inner.actors; director: typeof t.inner.director;
-    world: { view: Container; effects: Effects; cardQuad(key: string): Quad | undefined };
+    world: { view: Container; effects: Effects; cardQuad(key: string): Quad | undefined; toScreen(p: Point): Point; toWorld(p: Point): Point | undefined };
     handleActorTap(a: unknown, e: unknown): void;
     handleActorDown(a: unknown, e: unknown, carousel: boolean): void;
     endDrag(e: unknown): void;
@@ -39,7 +38,7 @@ function table(state: GameState, prompt?: PromptStoreState, face?: Texture, worl
     dropTargetAt(p: Point, sourceId: Id): Id | undefined;
   };
   const seat = (id: Id): SeatLayout => seatLayouts(state).find(s => s.player.id === id)!;
-  const toScreen = (p: Point): Point => worldToScreen(inner.director.cameraPreset(), p);
+  const toScreen = (p: Point): Point => inner.world.toScreen(p);
   return {
     ...t, inner, seat, toScreen, furniture,
     label: (key: string) => furniture().placardLabels.find(l => l.key === key),
@@ -342,7 +341,7 @@ describe('the placard layer', () => {
     const card = t.inner.actors.get('diagonal')!;
     const b = t.boundsOf(card);
     const at = middle({ x: b.left, y: b.top, w: b.width, h: b.height });
-    const world = screenToWorld(t.inner.director.cameraPreset(), at);
+    const world = t.inner.world.toWorld(at)!;
     const under = seatLayouts(state).find(({ placard: r }) =>
       world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
     expect(under).toBeDefined();

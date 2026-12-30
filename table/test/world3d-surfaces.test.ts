@@ -1,5 +1,5 @@
 // The 3D world renderer without a GPU: where its flat pieces lie, that its camera puts
-// them on the 2D table's pixels, its card bookkeeping, and the fall back to 2D when it
+// them where each view shows them, its card bookkeeping, and the fall back to 2D when it
 // cannot start. What it looks like is checked in a browser (scripts/shoot.mjs).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,11 +11,11 @@ import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { SHAKE_MAX } from '../src/render/ScreenEffects';
-import { World2D } from '../src/render/world/World2D';
 import { startApp, startWorld3D } from '../src/render/world3d/load';
 import { labelRect, ORDER, shapeTransform, strokeStrips } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
+import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
 import { standInCanvas } from './scene-harness';
 
 // `startWorld3D` paints both itself, which needs a canvas, and fetches the furniture.
@@ -109,18 +109,27 @@ describe('labelRect', () => {
 describe('World3D', () => {
   const views = [TABLE_VIEW, ...[0, 1, 2, 3].map(seatView)].map(v => camera(v, VP));
 
-  it.each(views.map((p, i) => [i, p] as const))('draws the table on the 2D pixels at preset %i', (_, preset) => {
-    const { world, view3d } = mount();
-    const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera({ preset }, VP);
+  it.each(views.map((p, i) => [i, p] as const))('draws the table where the view shows it at preset %i', (i, preset) => {
+    const { world, view3d, felt, drawn } = mount();
+    const seen = seenFrom(FROZEN['1600x900'][i]!);
+    world.setFurniture(model());
     world.setCamera({ preset }, VP);
     world.frame(0);
     for (const p of [{ x: 0, y: 0 }, { x: WORLD.w, y: 0 }, { x: WORLD.w, y: WORLD.h }, { x: 0, y: WORLD.h }, { x: 700, y: 900 }]) {
-      const want = flat.toScreen(p);
+      const want = seen.toScreen(p);
       const got = view3d.worldToScreen({ x: p.x, y: 0, z: p.y })!;
       expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5);
-      expect(world.toScreen(p)).toEqual(want);
-      expect(world.scaleAt(p)).toBe(flat.scaleAt(p));
+      const said = world.toScreen(p);
+      expect(said.x).toBeCloseTo(want.x, 6);
+      expect(said.y).toBeCloseTo(want.y, 6);
+      expect(world.scaleAt(p)).toBeCloseTo(seen.scaleAt(p), 9);
+    }
+    const [mesh] = drawn();
+    expect((mesh!.material as FlatMaterial).textures.baseColor).toBe(felt);
+    for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]] as const) {
+      const want = seen.toScreen({ x: x * WORLD.w, y: y * WORLD.h });
+      const got = view3d.worldToScreen(mesh!.toGlobal({ x: x - 0.5, y: 0.5 - y, z: 0 }))!;
+      expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5);
     }
   });
 
@@ -189,29 +198,39 @@ describe('World3D', () => {
     expect(labels.map(l => l.text)).toEqual(['Muldrotha']);
   });
 
-  it('answers for cards as the 2D world does', () => {
+  it('answers for the cards on it by where they lie and their order', () => {
     const { world } = mount();
-    const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
-    for (const w of [world, flat]) {
-      w.setCardOrder(['under', 'late', 'top']);
-      w.putCard('under', pose());
-      w.putCard('top', pose({ x: 640 }));
-      w.putCard('late', pose({ x: 620, rotation: 0.3, lift: 20 }));
+    const table = seenFrom(FROZEN['1600x900'][0]);
+    const cards = { under: pose(), top: pose({ x: 640 }), late: pose({ x: 620, rotation: 0.3, lift: 20 }) };
+    world.setCardOrder(['under', 'late', 'top']);
+    for (const [key, card] of Object.entries(cards)) world.putCard(key, card);
+    for (const [key, card] of Object.entries(cards)) {
+      const quad = world.cardQuad(key)!;
+      expect(quad).toHaveLength(4);
+      lyingCorners(card).map(table.toScreen).forEach((want, i) => {
+        expect(quad[i]!.x).toBeCloseTo(want.x, 6);
+        expect(quad[i]!.y).toBeCloseTo(want.y, 6);
+      });
     }
-    for (const k of ['under', 'late', 'top', 'none']) expect(world.cardQuad(k)).toEqual(flat.cardQuad(k));
-    const answers = (): void => {
-      for (let x = 540; x <= 720; x += 15) {
-        const at = flat.toScreen({ x, y: 700 });
-        expect(world.pick(at)).toEqual(flat.pick(at));
-      }
-      expect(world.pick({ x: -50, y: 0 })).toBeUndefined();
-    };
-    answers();
-    for (const w of [world, flat]) w.setCardOrder(['top', 'under']);
-    answers();
-    for (const w of [world, flat]) w.removeCard('top');
-    answers();
+    expect(world.cardQuad('none')).toBeUndefined();
+    /** What is found along a line across all three, at no card's very edge. */
+    const across = (): string[] => Array.from({ length: 13 }, (_, i) => 542 + 15 * i).map(x => {
+      const hit = world.pick(table.toScreen({ x, y: 700 }));
+      if (hit?.kind === 'card') return hit.key;
+      expect(hit?.kind).toBe('felt');
+      const { at } = hit as { at: Point };
+      expect(at.x).toBeCloseTo(x, 6);
+      expect(at.y).toBeCloseTo(700, 6);
+      return '-';
+    });
+    const row = (...runs: [number, string][]): string[] => runs.flatMap(([n, key]) => Array<string>(n).fill(key));
+    // `under` is at 550–650, `late` at 562–666 and `top` at 590–690.
+    expect(across()).toEqual(row([1, '-'], [1, 'under'], [2, 'late'], [6, 'top'], [3, '-']));
+    expect(world.pick({ x: -50, y: 0 })).toBeUndefined();
+    world.setCardOrder(['top', 'under']);   // one it does not name goes under the rest
+    expect(across()).toEqual(row([1, '-'], [7, 'under'], [2, 'top'], [3, '-']));
+    world.removeCard('top');
+    expect(across()).toEqual(row([1, '-'], [7, 'under'], [1, 'late'], [4, '-']));
     expect([...world.texturesInUse()]).toHaveLength(2);
   });
 

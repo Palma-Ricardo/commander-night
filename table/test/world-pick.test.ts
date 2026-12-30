@@ -1,10 +1,10 @@
-// What is under a point on the table: the shared geometry, the 2D renderer's answer
-// from it, and the scene's.
+// What is under a point on the table: the shared geometry, the 3D table's answer,
+// and the scene's.
 
 import { Texture } from 'pixi.js';
 import type { GameState, Id, PromptStoreState } from '@night/core';
 import { describe, expect, it, vi } from 'vitest';
-import { camera, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, project, type CameraPose } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
 import { spotToWorld } from '../src/layout/board-rect';
@@ -12,7 +12,6 @@ import type { Point } from '../src/layout/types';
 import { seatLayouts, WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { cardQuad, pickCard, pointInQuad, type Quad } from '../src/render/world/geometry';
-import { World2D } from '../src/render/world/World2D';
 import type { Projector } from '../src/scene/interaction';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, image, mountScene, standInCanvas, world3d } from './scene-harness';
@@ -64,14 +63,18 @@ describe('a card\u2019s quad', () => {
   });
 });
 
-describe('World2D.pick', () => {
-  const VP = { w: 1920, h: 1080 };
+describe('World3D.pick', () => {
+  const VP = { w: 1600, h: 900 };
+  const PRESET = camera(TABLE_VIEW, VP);
   const mount = () => {
-    const world = new World2D(() => Texture.WHITE);
-    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
+    const world = world3d(VP.w, VP.h);
+    world.setCamera({ preset: PRESET }, VP);
     return world;
   };
   const texture = cardFace();
+  const AIR = { x: 1200, y: 900, height: 200 };
+  const onScreen = (shot: CameraPose = poseOf(PRESET, VP)): Point =>
+    project(shot, VP, { x: AIR.x, y: AIR.height, z: AIR.y })!;
 
   it('finds the last of 30 stacked tokens, and the one below once it is gone', () => {
     const world = mount();
@@ -107,31 +110,6 @@ describe('World2D.pick', () => {
     expect(world.pick(world.toScreen({ x: -20, y: 1000 }))).toBeUndefined();
     expect(world.pick(world.toScreen({ x: 1000, y: WORLD.h + 20 }))).toBeUndefined();
   });
-});
-
-describe('World2D', () => {
-  it('ignores the facing, which is the 3D table\u2019s', () => {
-    const world = new World2D(() => Texture.WHITE);
-    const texture = cardFace();
-    world.putCard('a', pose({ texture, x: 1000, y: 1000 }));
-    world.putCard('b', pose({ texture, x: 1000, y: 1000, facing: 1 }));
-    expect(world.cardQuad('b')).toEqual(world.cardQuad('a'));
-    expect(world.deep).toBe(false);
-  });
-});
-
-describe('World3D.pick', () => {
-  const VP = { w: 1600, h: 900 };
-  const PRESET = camera(TABLE_VIEW, VP);
-  const mount = () => {
-    const world = world3d(VP.w, VP.h);
-    world.setCamera({ preset: PRESET }, VP);
-    return world;
-  };
-  const texture = cardFace();
-  const AIR = { x: 1200, y: 900, height: 200 };
-  const onScreen = (shot: CameraPose = poseOf(PRESET, VP)): Point =>
-    project(shot, VP, { x: AIR.x, y: AIR.height, z: AIR.y })!;
 
   it('finds a card in the air over the one lying under it on the screen', () => {
     const world = mount();
@@ -209,7 +187,7 @@ function table() {
   t.settle();
   const inner = t.scene as unknown as { dropTargetAt(p: Point, sourceId: Id): Id | undefined };
   const at = (id: keyof typeof SPOTS): Point =>
-    worldToScreen(t.inner.director.cameraPreset(), spotToWorld(seatLayouts(board()), SPOTS[id])!);
+    t.inner.world.toScreen(spotToWorld(seatLayouts(board()), SPOTS[id])!);
   const box = (id: Id) => t.scene.scene().actors.find(a => a.objectId === id)!.screen!;
   return { ...t, at, box, drop: (p: Point, source: Id = 'x') => inner.dropTargetAt(p, source) };
 }
@@ -243,7 +221,7 @@ describe('the pointer on the table', () => {
       view.emit(type as 'pointerdown', { button, buttons: 1, pointerId: 1, pointerType: 'mouse', global } as never);
     };
     const click = (from: Point, to = from): void => { fire('pointerdown', from); fire('pointertap', to); };
-    const felt = worldToScreen(t.inner.director.cameraPreset(), spotToWorld(seatLayouts(board()), { seat: 'p1', u: 0.5, v: 0.4 })!);
+    const felt = t.inner.world.toScreen(spotToWorld(seatLayouts(board()), { seat: 'p1', u: 0.5, v: 0.4 })!);
     return { ...t, ...calls, view, fire, click, felt };
   }
 
@@ -324,6 +302,14 @@ it('the harness is told where the table is on the screen by what draws it', () =
   t.settle();
   const preset = t.inner.director.cameraPreset();
   const { camera: seen, toScreen } = t.scene.scene();
-  for (const p of [{ x: 0, y: 0 }, { x: 1700, y: 1234 }]) expect(toScreen!(p)).toEqual(worldToScreen(preset, p));
+  // The whole table at 1920×1080, as numbers: the camera has not gone to the seat yet.
+  for (const [p, want] of [
+    [{ x: 0, y: 0 }, { x: 406.5470304205123, y: 24.25999999999999 }],
+    [{ x: 1700, y: 1234 }, { x: 1199.0622311581747, y: 589.2069892974786 }],
+  ] as const) {
+    const got = toScreen!(p)!;
+    expect(got.x).toBeCloseTo(want.x, 6);
+    expect(got.y).toBeCloseTo(want.y, 6);
+  }
   expect(seen).toStrictEqual({ view: 'seat:0', x: preset.x, y: preset.y, scale: preset.scale });
 });
