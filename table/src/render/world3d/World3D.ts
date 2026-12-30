@@ -159,6 +159,11 @@ export class World3D implements WorldRenderer, UprightView {
     return rectContains(TABLE, at) ? { kind: 'felt', at } : undefined;
   }
 
+  cardsAt(screen: Point): string[] {
+    const at = this.toWorld(screen);
+    return at === undefined ? [] : this.order.allAt(at);
+  }
+
   // ── the camera ───────────────────────────────────────────────────────────────
 
   setCamera(shot: CameraShot, viewport: Size): void {

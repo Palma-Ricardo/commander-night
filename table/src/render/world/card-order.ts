@@ -49,6 +49,14 @@ export class CardOrder {
   /** The topmost card whose quad holds a point, which is in whatever the quads are in. */
   topAt(p: Point): string | undefined { return pickCard(p, this.keys, this.quads); }
 
+  /** Every card whose quad does, the top one first. */
+  allAt(p: Point): string[] {
+    return this.keys.filter(key => {
+      const quad = this.quads.get(key);
+      return quad !== undefined && pointInQuad(p, quad);
+    }).reverse();
+  }
+
   /** See `WorldRenderer.pick`. For quads on the screen. */
   pick(screen: Point, world: Pick<WorldRenderer, 'toScreen' | 'toWorld'>): WorldHit | undefined {
     const key = this.topAt(screen);

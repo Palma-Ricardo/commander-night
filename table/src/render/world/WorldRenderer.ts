@@ -37,6 +37,8 @@ export interface WorldRenderer extends Projector {
   cardQuad(key: string): Quad | undefined;
   /** The topmost card at a screen point, else the table there. Undefined off the table. */
   pick(screen: Point): WorldHit | undefined;
+  /** Every card at a screen point, the top one first. */
+  cardsAt(screen: Point): string[];
   /** The table point under a screen point. Undefined when it is off the table's plane. */
   toWorld(screen: Point): Point | undefined;
 

@@ -64,7 +64,7 @@ import {
 } from './carousel-store';
 import { promptObjectIds, promptSpreadsStack, promptWantsStack, stackTargetIds } from './prompt-objects';
 import {
-  highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
+  anchorContains, clipToWindow, highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
   type Projector, type ScreenAnchor,
 } from './interaction';
 
@@ -2169,16 +2169,16 @@ export class TableScene implements DirectorSink {
    *  hit → the quadrant's seat. The legality check stays with pointTarget/the intent
    *  buffer — an off-target drop records an intent that expires harmlessly.
    *  Among overlapping cards the first one in `actors` wins, and a card is hit anywhere
-   *  in its box. Neither is what is drawn on top, nor what `pick` says.
+   *  in its box. Neither is what is drawn on top, nor what `pick` says. Under the free
+   *  camera both are, for cards on the table (`cardsForDrop`).
    *  `attacking`: the drag is one of my attackers looking for its defender. */
   private dropTargetAt(p: Point, sourceId: Id, attacking = false): Id | undefined {
     const pending = this.currentPrompt?.pending;
     const candidates = pending?.kind === 'chooseTargets' ? new Set(pending.candidates) : undefined;
     const onPlacard = this.placardTargetAt(p, attacking);
     let anyHit: Id | undefined;
-    for (const a of this.actors.values()) {
+    for (const a of this.cardsForDrop(p)) {
       if (a.objectId === undefined || a.objectId === sourceId) continue;
-      if (!anchorContains(this.screenBounds(a), p)) continue;
       if (candidates?.has(a.objectId) === true && (onPlacard === undefined || a.space === 'screen')) return a.objectId;
       anyHit ??= a.objectId;
     }
@@ -2195,6 +2195,19 @@ export class TableScene implements DirectorSink {
       if (seat !== undefined) return seat.player.id;
     }
     return anyHit;
+  }
+
+  /** The cards a drop at a screen point may be for, the likeliest first. A turned card's
+   *  box reaches far over its neighbors, and that of one which runs past the eye over most
+   *  of the screen, so under the free camera a card on the table goes by its own outline. */
+  private cardsForDrop(p: Point): CardActor[] {
+    const all = [...this.actors.values()];
+    if (this.shotNow().pose === undefined) return all.filter(a => anchorContains(this.screenBounds(a), p));
+    this.world.setCamera(this.shotNow(), this.size);
+    return [
+      ...all.filter(a => a.space === 'screen' && anchorContains(a.bounds(), p)),
+      ...this.world.cardsAt(p).flatMap(key => this.actors.get(key) ?? []),
+    ];
   }
 
   /** The player whose placard is at a screen point, if they can be picked there: the
@@ -2390,7 +2403,7 @@ export class TableScene implements DirectorSink {
     const over = this.pointerOverKey !== undefined
       ? this.actors.get(this.pointerOverKey) ?? this.carouselActors.get(this.pointerOverKey) : undefined;
     if (this.pointerOverKey !== undefined
-        && (over === undefined || !readsByPanel(over) || p === undefined || !anchorContains(this.screenBounds(over), p))) {
+        && (over === undefined || !readsByPanel(over) || p === undefined || !this.isOn(over, p))) {
       this.trackCard(undefined);
       this.lostCardAt = p;
     }
@@ -2402,12 +2415,22 @@ export class TableScene implements DirectorSink {
     this.countRest(dtMs, onPanel);
     if (this.previewActorKey !== undefined) {
       const actor = this.actors.get(this.previewActorKey) ?? this.carouselActors.get(this.previewActorKey);
-      const onCard = actor !== undefined && p !== undefined && anchorContains(this.screenBounds(actor), p);
+      const onCard = actor !== undefined && p !== undefined && this.isOn(actor, p);
       if (actor === undefined || !readsByPanel(actor)) this.hidePreview();   // card gone → drop now
       else if (!this.altHeld && !this.previewEarned) this.hidePreview();
       else if (onCard || onPanel) this.previewGrace = HOVER_GRACE_MS;
       else if ((this.previewGrace -= dtMs) <= 0) this.hidePreview();
     }
+  }
+
+  /** Whether the pointer is still on a card: in its box, or under the free camera, where a
+   *  box can be far larger than the card, on the card itself. */
+  private isOn(actor: CardActor, p: Point): boolean {
+    if (actor.space === 'screen' || this.shotNow().pose === undefined) {
+      return anchorContains(this.screenBounds(actor), p);
+    }
+    const hit = this.world.pick(p);
+    return hit?.kind === 'card' && hit.key === actor.key;
   }
 
   /** Count the rest on the tracked card, and open its preview when it is long enough.
@@ -2425,9 +2448,12 @@ export class TableScene implements DirectorSink {
 
   /** The on-screen rect of an actor's card face, for anchoring a DOM hover
    *  preview (§10 sceneToScreen). Composes layout with the live camera preset;
-   *  world actors project through it, the screen-space hand does not. */
+   *  world actors project through it, the screen-space hand does not. Under the free
+   *  camera, only what the window shows of it. */
   private actorAnchor(actor: CardActor): ScreenAnchor | undefined {
-    return this.screenBounds(actor);
+    const box = this.screenBounds(actor);
+    if (box === undefined || actor.space === 'screen' || this.shotNow().pose === undefined) return box;
+    return clipToWindow(box, this.size);
   }
 
   private handleFeltTap(e: FederatedPointerEvent): void {
@@ -2474,7 +2500,7 @@ export class TableScene implements DirectorSink {
   anchorFor(objectId: Id): ScreenAnchor | undefined {
     const actor = this.actorByObject(objectId);
     if (actor === undefined || (actor.placement.zone === 'stack' && !this.stackShown)) return undefined;
-    return this.screenBounds(actor);
+    return this.actorAnchor(actor);
   }
 
   /** What a ping from here points at (protocol §10.1): the public card under the
@@ -2682,7 +2708,10 @@ export class TableScene implements DirectorSink {
       stackShown: this.stackShown,
       pickAt: p => this.cardAt(p)?.key,
       toScreen: p => this.screenAt(p),
-      setPose: pose => { this.heldPose = pose && { ...pose, viewOffset: { x: 0, y: 0 } }; },
+      setPose: pose => {
+        if (this.renderer !== '3d') return;
+        this.heldPose = pose && { ...pose, viewOffset: { x: 0, y: 0 } };
+      },
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {
@@ -2762,11 +2791,6 @@ function carouselCard(e: CarouselEntry): Card {
     id: e.id, name: e.label, set: '', number: '', manaValue: 0,
     types: [], subtypes: [], supertypes: [], colors: [], text: [],
   };
-}
-
-/** Whether a screen-space point falls inside a projected actor's bounding box. */
-function anchorContains(b: ScreenAnchor | undefined, p: Point): boolean {
-  return b !== undefined && p.x >= b.left && p.x <= b.left + b.width && p.y >= b.top && p.y <= b.top + b.height;
 }
 
 /** Which way a placed card faces on the 3D table. A card in a pile or a hand there
