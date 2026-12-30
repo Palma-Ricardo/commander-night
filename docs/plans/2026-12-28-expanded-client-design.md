@@ -422,13 +422,19 @@ the text above and below, or was settled while building:
     everything, and the wheel does not scroll the hand.
   - Esc, a seat key or the compass ends the look even with the button still down; it has to be
     pressed again to look around.
+  - While the camera is free, or the button is held, Esc releases the camera and does nothing else:
+    it cancels no cast, disarms no Pass Until Response, and leaves a card being moved and an open
+    fan alone. The next Esc does what it does on the 2D table. An open inspect sheet still closes
+    first. Releasing the camera ends a pinned seat view too.
+  - A new game starts without the free camera, wherever the last one left it.
   - The pull-back to the whole table (a prompt that names something off screen, combat) does not
     override the free camera, and neither does a turn change.
   - A left click on bare felt still pins that seat, and so ends the free camera.
 - *The room's light is baked* into vertex colors as the room is made: one lamp, a fill, and the
   table's shadow on the floor. There are no real-time lights or shadows. The same room with lit
-  materials cost up to 3 ms more GPU time a frame at 1600×900 on integrated graphics. The furniture
-  casts no shadow. The felt, the cards and all text stay unlit.
+  materials cost up to 3 ms more GPU time a frame at 1600×900 on integrated graphics. The ceiling has
+  a warm glow of its own around the lamp's mount, and the chairs' backs get a little light that fades
+  toward the foot. The furniture casts no shadow. The felt, the cards and all text stay unlit.
 - *Our own geometry:* floor, walls, ceiling, the table's body and its legs, which are plain boxes. The
   kit's floor and walls are plain slabs. *From the kit:* four chairs, the lamp, a rug, two bookcases
   and books (50 kB). A model that does not load is left out with one `[3d]` warning.
@@ -441,8 +447,10 @@ the text above and below, or was settled while building:
   the edge of the screen is sharp only 300–390 ms after a glide to the whole table. (With the room, a
   glide's worst frame was 4.1–5.5 ms.)
 - *The first frame is a test.* The bare table and its room are made and drawn once before the 3D table
-  is accepted. If that throws, or WebGL reports an error (Pixi only logs a shader that does not
-  compile), the page draws the 2D table and logs one `[3d]` warning.
+  is accepted. If that throws, or WebGL reports an invalid operation (Pixi only logs a shader that
+  does not compile, and its draws are then refused), an invalid framebuffer operation or no memory,
+  the page draws the 2D table and logs one `[3d]` warning. Any other WebGL error leaves the 3D table
+  and logs one warning with its code. Errors from before that frame are ignored.
 
 Known gaps, accepted for now:
 
@@ -451,7 +459,8 @@ Known gaps, accepted for now:
   nearly edge on and even life totals are lost.
 - A far card's power/toughness covers the start of its name, and the counters on a far seat's attachment
   can hide under its host.
-- The eye passes through the furniture.
+- The eye passes through the furniture, and so do clicks: picking knows only the plane of the felt.
+  From a low eye behind a chair, a click on the chair lands on the card it hides.
 - The compass keeps its layout when the camera is on the far side: the seat at the bottom of the
   screen can be a cell at the top.
 - Nothing was measured on a discrete GPU. On integrated graphics the room and its furniture take the
@@ -501,7 +510,7 @@ Carried into E4c from E4b:
 
 - A card easing its half turn is picked by its unturned footprint (`cardQuad` ignores `facing`), and rotation and facing ease separately. *(From E4a.)*
 - A look that ends over a hand card does not raise it until the pointer leaves the card and comes back.
-- An interrupted swing starts again from zero speed.
+- A swing that is sent elsewhere on its way starts again from zero speed.
 - The first pass over the images after a camera move (`softImages`) is outside the raster budget, and text that is new or has changed is rastered at once.
 - Untested: the harness's `toScreen` on the 3D world (its test uses the 2D one), the wheel's `deltaMode` on its way through the scene, and the line in `mount` that tells the 3D world whether the look is held.
 - A model request that never ends keeps `scene().animating` true, so the harness waits for it. Play is not affected.
@@ -519,9 +528,17 @@ Carried into E4d from E4b:
 - The first-frame check falls back to the 2D table, which the flip deletes. Decide what the page shows instead. On WebGPU a shader that does not compile is reported too late for the check.
 - `World3D` starts and draws the demo table in headless Firefox (162), with no fallback. Nobody has played on it there, and its frame rate was not measured.
 - Not measured on a discrete GPU or at 4K, where the room costs the most fill.
+- Model URLs are absolute from the root (`/models/…`), so a deploy under a sub-path would not find them.
+- The first-frame check draws only the felt and the room. A shader that fails only for cards or labels
+  is not caught, and neither is a failure on WebGPU.
+- The 2D page's eager JavaScript grew by about 12 kB gzipped: the pose, look and director code, plus
+  Pixi's bitmap-text modules, which the models' `Assets` import pulled into a shared chunk. A manual
+  chunk rule can undo part of it.
+- For Ricardo's judgment, on a real monitor, in Chromium and Firefox: how the camera feels (its speed,
+  the pitch limits, the wheel's step, how often it swings during a far player's turn), whether the flat
+  text can be read, and the look of the room.
 - Not tried on Windows: there the context menu comes after the right button is released, which only a unit test covers.
 - Furniture outlines thin out with distance in 3D; 2D keeps them at 1 px or more. *(From E4a.)*
-- The look of the room, for Ricardo's eye: the ceiling is almost black around a bright lamp, and the chairs' unlit sides are plain and dark.
 
 **Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
 move to three.js confined to one implementation. Rules text is readable only up close in 3D, so
