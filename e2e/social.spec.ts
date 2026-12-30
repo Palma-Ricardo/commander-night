@@ -38,7 +38,7 @@ async function hoverFelt(page: Page): Promise<void> {
     return camera?.view === 'table' && !animating && JSON.stringify(camera) === JSON.stringify(before.camera);
   })).toBe(true);
   const spot = await page.evaluate(() => {
-    const cards = window.__night!.scene().actors.flatMap(a => a.screen ?? []);
+    const cards = window.__night!.scene().actors.flatMap(a => [a.screen ?? [], a.world ?? []].flat());
     for (let y = innerHeight * 0.3; y < innerHeight * 0.6; y += 10) {
       for (let x = innerWidth * 0.3; x < innerWidth * 0.5; x += 10) {
         const clear = cards.every(r =>

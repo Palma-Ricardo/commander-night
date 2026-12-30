@@ -41,12 +41,14 @@ import {
 } from '../layout/world';
 import { worldToSpot } from '../layout/board-rect';
 import { cardFacing, seatFacing } from '../layout/facing';
+import { pilePlace } from '../layout/stack-pile';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
 import { camera, sameShot, type CameraView } from '../camera/camera';
-import type { CameraShot } from '../camera/pose';
+import { turnBetween, type CameraShot } from '../camera/pose';
+import { LYING } from '../camera/stance';
 import { EYE_BOUNDS } from '../render/world3d/room-bounds';
 import { Director, type DirectorSink } from './Director';
 import { buildFurniture, CommanderMemo, isOut } from './furniture';
@@ -55,6 +57,7 @@ import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { LookGesture } from './look';
 import { listenForLook } from './look-input';
+import { splitStack } from './mirrors';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, HOVER_DWELL_MS, PAGE_TURN_MS } from '../tuning';
 import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
@@ -161,8 +164,17 @@ export class TableScene implements DirectorSink {
   private readonly commanders = new CommanderMemo();
   /** What each placard shows, as of the last furniture refresh. */
   private placards: NightScene['placards'] = [];
-  private readonly screenActors = new Container();  // the hand + the stack pile
+  private readonly screenActors = new Container();  // the hand + the stack pile, or its mirrors
   private readonly actors = new Map<string, CardActor>();
+  /** On the 3D table the stack is a pile at its center, and those cards are in `actors`.
+   *  These are their second drawings, by the same keys: the pile on the screen, laid out as
+   *  2D has it. A mirror has no look of its own (`wear`) and stands in for its card under
+   *  the pointer. Always empty in 2D. */
+  private readonly stackMirrors = new Map<string, CardActor>();
+  /** The cards of the pile on the 3D table, bottom first, and the yaw they were last laid
+   *  out for. */
+  private pile: readonly string[] = [];
+  private pileYaw = 0;
   // The carousel browser (prompts-on-the-table §4.4): a screen-space fan above
   // the hand, its own actor map — its cards are not part of the keyframe layout
   // (a library look's cards exist nowhere else), so the director's diff never
@@ -299,7 +311,8 @@ export class TableScene implements DirectorSink {
   /** The player tucked the pile away (settings.stackHidden). */
   private stackHidden = false;
   /** Whether the pile is on screen: not hidden, or a prompt asks for a choice on
-   *  it. Hidden, its cards still exist, laid out past the right edge. */
+   *  it. Hidden, its cards still exist, laid out past the right edge. The one lying on
+   *  the 3D table is always there. */
   private stackShown = true;
   /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
   private spots: Readonly<Record<Id, Spot>> = {};
@@ -554,11 +567,15 @@ export class TableScene implements DirectorSink {
     this.updateStackPile();   // before the layout and the camera preset, which read it
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
-    const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
+    const keyed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
       this.handFan.offset, this.shownHandOrder(), this.stackShown, this.renderer === '3d');
     const seats = seatLayouts(to);
     const shot = this.director.cameraShot();              // §6.2: camera at start
     this.world.setCamera(shot, size);
+    this.pileYaw = yawOf(shot);
+    const { primary: placed, mirrors } = this.world.deep
+      ? splitStack(keyed, this.pileYaw) : { primary: keyed, mirrors: new Map<string, PlacedActor>() };
+    this.pile = [...mirrors.keys()];
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
     // An opponent's draw is hidden information: no object id exists on our side, so
@@ -611,10 +628,17 @@ export class TableScene implements DirectorSink {
         this.moveToSpace(actor, p.space);
         // Fly in from the zone the move names, else appear at the target.
         const origin = duration > 0 ? this.entryOrigin(p, entry?.from, to) : undefined;
-        actor.seedCurrent(origin ?? this.transformOf(p), origin !== undefined && p.space === 'world'
-          ? this.zoneFacing(entry!.from, p.placement.ownerId, to) : facingOf(p, to, seats));
+        if (origin === undefined) {
+          actor.seedCurrent(this.transformOf(p), facingOf(p, to, seats), p.placement.stance);
+        } else {
+          actor.seedCurrent(origin, p.space === 'world' ? this.zoneFacing(entry!.from, p.placement.ownerId, to) : 0);
+          if (inPile(p.placement)) refoldTurn(actor, p.placement, 0);
+        }
       } else {
         this.refreshTexture(actor, p);
+        if (duration > 0 && actor.space === 'world' && p.space === 'world' && inPile(actor.placement) !== inPile(p.placement)) {
+          refoldTurn(actor, p.placement, facingOf(p, to, seats));
+        }
         if (actor.space !== p.space) {
           if (duration > 0) this.reproject(actor, p);   // keep it glued across the seam
           this.moveToSpace(actor, p.space);
@@ -633,6 +657,9 @@ export class TableScene implements DirectorSink {
       }
       actor.alpha = this.dimAlpha(p.space, p.placement, focusedId);
       actor.facing = facingOf(p, to, seats);
+      actor.back = inPile(p.placement) ? this.textures.faceDown() : undefined;
+      const mirrored = mirrors.get(key);
+      if (mirrored !== undefined) this.placeMirror(actor, mirrored, duration);
     }
     this.orderFelt(onFelt);
 
@@ -641,6 +668,11 @@ export class TableScene implements DirectorSink {
       if (actor.space === 'world') this.takeOffTable(key);
       actor.destroy();
       this.actors.delete(key);
+    }
+    for (const [key, mirror] of this.stackMirrors) {
+      if (mirrors.has(key)) continue;
+      mirror.destroy();   // the card itself is what flies
+      this.stackMirrors.delete(key);
     }
 
     // Keep a hovered hand card raised to the front through the transition — the
@@ -667,10 +699,46 @@ export class TableScene implements DirectorSink {
     this.world.frame(0);
   }
 
+  /** Send a stack card's mirror to its place on the screen. A new one slides in from where
+   *  the hidden pile waits. */
+  private placeMirror(actor: CardActor, { objectId, placement }: PlacedActor, duration: number): void {
+    let mirror = this.stackMirrors.get(actor.key);
+    if (mirror === undefined) {
+      mirror = new CardActor(actor.key, objectId, actor.faceTexture);
+      mirror.space = 'screen';
+      this.listenTo(mirror, false, () => this.actors.get(actor.key));
+      mirror.seedCurrent({
+        ...stackAnchor(this.size, this.rightInset, false), rotation: placement.rotation, scale: placement.scale,
+      });
+      this.stackMirrors.set(actor.key, mirror);
+    }
+    this.screenActors.addChild(mirror.view);   // z in layout order
+    mirror.animateTo(placement, duration);
+  }
+
+  /** Where a card belongs now: its placement, but the pile's for the camera at `pileYaw`. */
+  private homeOf(actor: CardActor): ActorPlacement {
+    const i = this.pile.indexOf(actor.key);
+    return i === -1 ? actor.placement : { ...actor.placement, ...pilePlace(this.pile.length, i, this.pileYaw) };
+  }
+
+  /** Turn the pile with the camera. Not a card in the pointer's hold. */
+  private turnPile(shot: CameraShot): void {
+    const yaw = yawOf(shot);
+    if (yaw === this.pileYaw) return;
+    this.pileYaw = yaw;
+    for (const key of this.pile) {
+      const actor = this.actors.get(key);
+      if (actor !== undefined && !(this.drag?.moved === true && this.drag.key === key)) actor.follow(this.homeOf(actor));
+    }
+  }
+
   frame(dtMs: number, shot: CameraShot): void {
     for (const a of this.actors.values()) a.update(dtMs);
+    for (const a of this.stackMirrors.values()) a.update(dtMs);
     for (const a of this.carouselActors.values()) a.update(dtMs);
     this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
+    this.turnPile(shot);
     this.updateDrag();   // the drag pin wins over any tween this frame (§9 drag-to-cast)
     this.advanceTimers(dtMs);
     this.world.setCamera(shot, this.size);
@@ -698,6 +766,7 @@ export class TableScene implements DirectorSink {
     if (last.handFan !== this.handFan || last.carouselStrip !== this.carouselStrip) return true;
     if (last.dragKey !== this.drag?.key || this.drag?.moved === true) return true;
     for (const a of this.actors.values()) if (a.needsRender) return true;
+    for (const a of this.stackMirrors.values()) if (a.needsRender) return true;
     for (const a of this.carouselActors.values()) if (a.needsRender) return true;
     return false;
   }
@@ -715,6 +784,10 @@ export class TableScene implements DirectorSink {
     for (const a of this.actors.values()) {
       if (a.space === 'screen') a.render(SCREEN);
       else this.world.putCard(a.key, a.takePose());
+    }
+    for (const [key, mirror] of this.stackMirrors) {
+      mirror.wear(this.actors.get(key)!);
+      mirror.render(SCREEN);
     }
     this.paintCarousel();
     this.drawStackTethers();   // arrows read the cards' fresh projected bounds
@@ -830,9 +903,10 @@ export class TableScene implements DirectorSink {
    *  to arrival; particles are spawned into the effects layer at world anchors. */
   private playJuice(to: GameState, events: readonly GameEvent[], duration: number): void {
     const me = to.me?.playerId;
-    // The stack now lives at the right edge in screen space; unproject its anchor so
+    // In 2D the stack lives at the right edge in screen space; unproject its anchor so
     // a world-space trigger ghost/ribbon still flies to where the pile actually is.
-    const stack = this.world.toWorld(stackAnchor(this.size, this.rightInset, this.stackShown));
+    const stack = this.world.deep ? { x: WORLD.w / 2, y: WORLD.h / 2 }
+      : this.world.toWorld(stackAnchor(this.size, this.rightInset, this.stackShown));
     let untapIdx = 0;
     for (const e of events) {
       switch (e.k) {
@@ -1030,8 +1104,9 @@ export class TableScene implements DirectorSink {
     return fallback;
   }
 
-  /** An object's world anchor (its target placement), or undefined for a hand card
-   *  in screen space / an unknown id — juice on those has no felt point. */
+  /** An object's world anchor (its target placement), or undefined for a card in screen
+   *  space (my hand, and in 2D the stack) / an unknown id — juice on those has no felt
+   *  point. */
   private worldPointOf(id: Id | undefined): Point | undefined {
     const a = this.actorByObject(id);
     if (a === undefined || a.space === 'screen') return undefined;
@@ -1086,7 +1161,8 @@ export class TableScene implements DirectorSink {
   // ── stack tethers (design §9, T4): what's on the stack and where it points ─────
 
   /** Redraw the top-of-stack item's source + target arrows for the current camera.
-   *  Screen-space overlay: the pile end comes from the stack actor's bounds,
+   *  Screen-space overlay: the pile end comes from the bounds of the stack actor, as it
+   *  is on the screen while the pile there is shown, else as it lies on the 3D table,
    *  and each felt end (source permanent, target permanent/player) is projected,
    *  so the whole arrow keystones with the table every frame.
    *  Only the top item is tethered — it is what was just added and what resolves
@@ -1094,11 +1170,12 @@ export class TableScene implements DirectorSink {
   private drawStackTethers(): void {
     const g = this.stackTethers.clear();
     const state = this.director.presented;
-    if (!this.stackShown || state === undefined || this.topStackKey === undefined) return;
+    if (state === undefined || this.topStackKey === undefined) return;
+    if (!this.stackShown && !this.world.deep) return;
     const stackActor = this.actors.get(this.topStackKey);
     const top = state.stack[state.stack.length - 1];
     if (stackActor === undefined || top === undefined) return;
-    const pile = centreOf(this.screenBounds(stackActor));
+    const pile = centreOf(this.screenBounds(this.shownDrawing(stackActor)));
     if (pile === undefined) return;
 
     // Source arrow (triggered/activated abilities): the source permanent → the
@@ -1130,7 +1207,7 @@ export class TableScene implements DirectorSink {
    *  behind the eye. */
   private targetAnchor(id: Id, state: GameState): Point | undefined {
     const actor = this.actorByObject(id);
-    if (actor !== undefined) return centreOf(this.screenBounds(actor));
+    if (actor !== undefined) return centreOf(this.screenBounds(this.shownDrawing(actor)));
     const seat = this.seatPoint(id, state);
     return seat !== undefined ? this.onScreen(seat) : undefined;
   }
@@ -1169,15 +1246,23 @@ export class TableScene implements DirectorSink {
 
   /** Every card is hit-testable (§10: Pixi owns the table). Clicks route through the
    *  pending prompt's affordance; hover previews any face-up card. A card off the table
-   *  listens for itself; `listenToWorld` does it for those on the table. */
-  private listenTo(actor: CardActor, carousel: boolean): void {
-    const { view } = actor;
+   *  listens for itself; `listenToWorld` does it for those on the table. What happens to
+   *  a mirror happens to its card, which `of` gives. */
+  private listenTo(drawing: CardActor, carousel: boolean, of: () => CardActor | undefined): void {
+    const { view } = drawing;
+    const on = (type: 'pointerdown' | 'pointertap' | 'pointerover' | 'pointerout' | 'rightclick',
+      act: (actor: CardActor, e: FederatedPointerEvent) => void): void => {
+      view.on(type, (e: FederatedPointerEvent) => {
+        const actor = of();
+        if (actor !== undefined) act(actor, e);
+      });
+    };
     view.eventMode = 'static';
-    view.on('pointerdown', (e: FederatedPointerEvent) => this.handleActorDown(actor, e, carousel));
-    view.on('pointertap', (e: FederatedPointerEvent) => this.handleActorTap(actor, e));
-    view.on('pointerover', (e: FederatedPointerEvent) => this.handleActorOver(actor, e));
-    view.on('pointerout', () => this.handleActorOut(actor));
-    view.on('rightclick', () => this.handleRightClick(actor));
+    on('pointerdown', (actor, e) => this.handleActorDown(actor, e, carousel));
+    on('pointertap', (actor, e) => this.handleActorTap(actor, e, actor !== drawing));
+    on('pointerover', (actor, e) => this.handleActorOver(actor, e));
+    on('pointerout', actor => this.handleActorOut(actor));
+    on('rightclick', actor => this.handleRightClick(actor));
   }
 
   /** One listener for the whole table: Pixi says that the pointer is on it, the renderer
@@ -1274,6 +1359,7 @@ export class TableScene implements DirectorSink {
   private texturesInUse(): Set<TextureSource> {
     const used = new Set<TextureSource>(this.world.texturesInUse());
     for (const a of this.actors.values()) used.add(a.faceTexture.source);
+    for (const a of this.stackMirrors.values()) used.add(a.faceTexture.source);   // until it wears a new one
     for (const a of this.carouselActors.values()) used.add(a.faceTexture.source);
     return used;
   }
@@ -1283,7 +1369,7 @@ export class TableScene implements DirectorSink {
   private moveToSpace(actor: CardActor, space: ActorSpace): void {
     if (space === 'screen') {
       this.takeOffTable(actor.key);
-      if (actor.view.listenerCount('pointertap') === 0) this.listenTo(actor, false);
+      if (actor.view.listenerCount('pointertap') === 0) this.listenTo(actor, false, () => actor);
     } else if (actor.space === 'screen') {
       actor.view.removeFromParent();
     }
@@ -1301,6 +1387,12 @@ export class TableScene implements DirectorSink {
     if (actor.space === 'screen') return actor.bounds();
     const quad = this.world.cardQuad(actor.key);
     return quad !== undefined ? quadBounds(quad) : undefined;
+  }
+
+  /** Which drawing of a card to point at: a stack card's mirror while the pile on the
+   *  screen is shown, else the card itself. */
+  private shownDrawing(actor: CardActor): CardActor {
+    return (this.stackShown ? this.stackMirrors.get(actor.key) : undefined) ?? actor;
   }
 
   /** The screen point of a table point; undefined behind the free camera's eye. */
@@ -1321,15 +1413,17 @@ export class TableScene implements DirectorSink {
    *  crossing the world↔screen seam (a cast lifting off the hand, a draw sliding
    *  into it) stays visually continuous through the reparent (design §6.2). In 3D it
    *  keeps its turn too, all of it as rotation, since a card may lie facing another
-   *  seat. Behind the free camera's eye there is nothing to continue from, so the card
-   *  starts where it is going. */
+   *  seat, and one bound for the pile begins with the pile's yaw, upright to the viewer.
+   *  Behind the free camera's eye there is nothing to continue from, so the card starts
+   *  where it is going. */
   private reproject(actor: CardActor, to: PlacedActor): void {
     const p = actor.pos;
     const rotation = this.renderer === '3d' ? actor.yawNow : 0;
     if (to.space === 'world') {
       const w = this.world.toWorld(p) ?? to.placement;
       const f = this.world.scaleAt(w);   // screen px per world unit here
-      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: f > 0 ? actor.scaleNow / f : to.placement.scale }, 0);
+      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: f > 0 ? actor.scaleNow / f : to.placement.scale },
+        0, { ...LYING, yaw: to.placement.stance?.yaw ?? 0 });
     } else {
       const s = this.onScreen(p) ?? to.placement;
       const f = this.world.scaleAt(p);
@@ -1505,12 +1599,13 @@ export class TableScene implements DirectorSink {
     }
   }
 
-  private handleActorTap(actor: CardActor, e: FederatedPointerEvent): void {
+  /** `onMirror`: it was tapped on the screen, though it lies on the table. */
+  private handleActorTap(actor: CardActor, e: FederatedPointerEvent, onMirror = false): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
     if (this.quickTapPicked !== undefined) return;
     if (e.button === 2) return;   // Pixi taps for the right button too; `rightclick` inspects
     // A placard lies over the cards on the felt, so its player is what was clicked.
-    const player = actor.space === 'world' && this.currentPrompt?.inflight !== true
+    const player = actor.space === 'world' && !onMirror && this.currentPrompt?.inflight !== true
       ? this.placardTargetAt(e.global) : undefined;
     if (player !== undefined) {
       // After a drag the release answers (endDrag, which runs next), so not twice.
@@ -1656,7 +1751,7 @@ export class TableScene implements DirectorSink {
     // A carousel card can never arm a drag (it answers by click; §4.2 point drags
     // belong to the felt) — its press is tracked only for the touch gestures
     // (long-press to inspect, swipe to push the strip).
-    this.listenTo(actor, true);
+    this.listenTo(actor, true, () => actor);
     return actor;
   }
 
@@ -1821,8 +1916,8 @@ export class TableScene implements DirectorSink {
    *     itself (the wire is one toggle per round trip); the same hold becomes
    *     the attack/block pointer, and the release records the §4.3 intent for
    *     the follow-up ask. Release-without-drag is just the toggle.
-   *   • the asking spell during chooseTargets (§5.2) — the stack-top card is
-   *     the press subject; the release lands on a candidate. No press click.
+   *   • a card on the table during chooseTargets (§5.2) that is no candidate — the
+   *     release lands on one. No press click.
    *   • a castable hand card (§9) — drag-to-cast. manaOnly never lifts (§7 —
    *     never a click target either), and target/source affordances on hand
    *     cards keep their click-select meaning. */
@@ -1846,11 +1941,13 @@ export class TableScene implements DirectorSink {
     // `aff === undefined` matters: when the ask targets stack items (a
     // counterspell pick), the top card is a *candidate* and the press must stay
     // the plain candidate click, not become a source drag. Any non-candidate
-    // world actor can be the source — the asking spell on the stack top (§5.2),
-    // or a declared attacker whose "Select defender" follow-up arrived with no
-    // drag in flight (the All Attack path, §5.1). Legality stays with
+    // world actor can be the source — a declared attacker whose "Select defender"
+    // follow-up arrived with no drag in flight (the All Attack path, §5.1). Not a
+    // card of the stack: on the 3D table those are world actors too, but no drag
+    // from one has ever answered anything. Legality stays with
     // pointTarget: an off-candidate release records an intent that expires.
-    if (prompt.pending?.kind === 'chooseTargets' && actor.space === 'world' && aff === undefined) {
+    if (prompt.pending?.kind === 'chooseTargets' && actor.space === 'world' && !inPile(actor.placement)
+      && aff === undefined) {
       this.armDrag('point', HL_TARGET, actor);
       return;
     }
@@ -2173,7 +2270,7 @@ export class TableScene implements DirectorSink {
       this.relayHand(DRAG_HOME_MS);
       this.restackHand();
     }
-    actor.animateTo(actor.placement, DRAG_HOME_MS);
+    actor.animateTo(this.homeOf(actor), DRAG_HOME_MS);
   }
 
   /** What a point-drag release landed on, as an id the shared affordance/intent
@@ -2214,14 +2311,16 @@ export class TableScene implements DirectorSink {
 
   /** The cards a drop at a screen point may be for, the likeliest first. A turned card's
    *  box reaches far over its neighbors, and that of one which runs past the eye over most
-   *  of the screen, so under the free camera a card on the table goes by its own outline. */
+   *  of the screen, so under the free camera a card on the table goes by its own outline.
+   *  A card of the stack takes a drop on its mirror only: a drop on the pile at the table's
+   *  center goes to what it would go to without the pile. */
   private cardsForDrop(p: Point): CardActor[] {
-    const all = [...this.actors.values()];
+    const all = [...this.actors.values()].map(a => this.stackMirrors.get(a.key) ?? a);
     if (this.director.cameraShot().pose === undefined) return all.filter(a => anchorContains(this.screenBounds(a), p));
     this.world.setCamera(this.director.cameraShot(), this.size);
     return [
       ...all.filter(a => a.space === 'screen' && anchorContains(a.bounds(), p)),
-      ...this.world.cardsAt(p).flatMap(key => this.actors.get(key) ?? []),
+      ...this.world.cardsAt(p).flatMap(key => (this.stackMirrors.has(key) ? [] : this.actors.get(key) ?? [])),
     ];
   }
 
@@ -2338,9 +2437,12 @@ export class TableScene implements DirectorSink {
     this.restackScreen();
   }
 
-  /** Show the corner preview for a non-hand card and (re)arm its dismissal grace. */
+  /** Show the corner preview for a non-hand card and (re)arm its dismissal grace. It goes
+   *  beside the drawing the pointer is on. */
   private showPreview(actor: CardActor): void {
-    const anchor = this.actorAnchor(actor);
+    const mirror = this.stackMirrors.get(actor.key);
+    const onMirror = mirror !== undefined && this.pointer !== undefined && this.isOnDrawing(mirror, this.pointer);
+    const anchor = this.actorAnchor(onMirror ? mirror : actor);
     if (anchor === undefined) return;
     if (this.previewActorKey !== actor.key) this.previewEarned = false;
     this.previewActorKey = actor.key;
@@ -2363,17 +2465,18 @@ export class TableScene implements DirectorSink {
     return rect !== undefined && this.pointer !== undefined && anchorContains(rect, this.pointer);
   }
 
-  /** The topmost card at a screen point, your own hand and face-down ones included. */
+  /** The topmost card at a screen point, your own hand and face-down ones included. For a
+   *  mirror, the card it shows. */
   private cardAt(p: Point): CardActor | undefined {
     const byView = new Map<unknown, CardActor>();
-    for (const a of [...this.actors.values(), ...this.carouselActors.values()]) {
+    for (const a of [...this.actors.values(), ...this.stackMirrors.values(), ...this.carouselActors.values()]) {
       if (a.space === 'screen') byView.set(a.view, a);
     }
     const topDown = [this.carouselLayer, this.screenActors]
       .flatMap(layer => [...layer.children].reverse().map(view => byView.get(view)));
     const onScreen = topDown.find(a => a !== undefined
       && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), p));
-    if (onScreen !== undefined) return onScreen;
+    if (onScreen !== undefined) return this.stackMirrors.get(onScreen.key) === onScreen ? this.actors.get(onScreen.key) : onScreen;
     const hit = this.world.pick(p);
     return hit?.kind === 'card' ? this.actors.get(hit.key) : undefined;
   }
@@ -2388,8 +2491,8 @@ export class TableScene implements DirectorSink {
       this.handOffsetNow(), this.shownHandOrder());
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
-      const actor = this.actors.get(key);
-      if (actor !== undefined) this.screenActors.addChild(actor.view);
+      const actor = this.stackMirrors.get(key) ?? this.actors.get(key);
+      if (actor?.space === 'screen') this.screenActors.addChild(actor.view);
     }
   }
 
@@ -2440,10 +2543,16 @@ export class TableScene implements DirectorSink {
     }
   }
 
-  /** Whether the pointer is still on a card: in its box, or under the free camera, where a
-   *  box can be far larger than the card, on the card itself. */
+  /** Whether the pointer is still on a card, in either drawing of it. */
   private isOn(actor: CardActor, p: Point): boolean {
-    if (actor.space === 'screen' || this.director.cameraShot().pose === undefined) {
+    const mirror = this.stackMirrors.get(actor.key);
+    return this.isOnDrawing(actor, p) || (mirror !== undefined && this.isOnDrawing(mirror, p));
+  }
+
+  /** In its box, or under the free camera, where a box can be far larger than the card, and
+   *  in the pile, where it holds most of the cards on top, on the card itself. */
+  private isOnDrawing(actor: CardActor, p: Point): boolean {
+    if (actor.space === 'screen' || (this.director.cameraShot().pose === undefined && !inPile(actor.placement))) {
       return anchorContains(this.screenBounds(actor), p);
     }
     const hit = this.world.pick(p);
@@ -2513,11 +2622,13 @@ export class TableScene implements DirectorSink {
 
   /** The on-screen rect of the actor rendering `objectId`, if any — the anchor
    *  for a DOM prompt surface pinned to its subject (§5.4 chooseAbility). A card in
-   *  the hidden stack pile gives none: the surface would follow it off screen. */
+   *  the hidden stack pile gives its place in the pile on the 3D table; in 2D it has
+   *  none, as the surface would follow it off screen. */
   anchorFor(objectId: Id): ScreenAnchor | undefined {
     const actor = this.actorByObject(objectId);
-    if (actor === undefined || (actor.placement.zone === 'stack' && !this.stackShown)) return undefined;
-    return this.actorAnchor(actor);
+    if (actor === undefined) return undefined;
+    if (actor.placement.zone === 'stack' && !this.stackShown && !this.world.deep) return undefined;
+    return this.actorAnchor(this.shownDrawing(actor));
   }
 
   /** What a ping from here points at (protocol §10.1): the public card under the
@@ -2543,7 +2654,7 @@ export class TableScene implements DirectorSink {
   }
 
   /** Draw a ping's ripple in the pinger's seat color. A card with no place on the
-   *  felt (a spell on the stack, or one already gone) ripples on their placard.
+   *  felt (one already gone, or in 2D a spell on the stack) ripples on their placard.
    *  Information, not juice, so reduced motion does not silence it. Nothing in a
    *  hidden tab: the ticker is stopped there, so ripples would pile up and all
    *  play at once on return. */
@@ -2568,21 +2679,24 @@ export class TableScene implements DirectorSink {
    *  Recomputed on every prompt change *and* every state transition, so the pull-back
    *  tracks the live stack and never outlives its reason (the spell resolves off the
    *  stack → its target drops out → the lens returns to the pin/follow). Screen-space
-   *  objects (your hand) are always visible; only felt anchors — a permanent's
-   *  placement or a targeted player's placard — contribute points. */
+   *  objects (your hand) are always visible, and so is the stack, which the screen shows
+   *  when it is asked for: the pile at the 3D table's center widens no view. Only felt
+   *  anchors — a permanent's placement or a targeted player's placard — contribute
+   *  points. */
   private syncCameraFocus(state: GameState | undefined): void {
     const pts: Point[] = [];
     const prompt = this.currentPrompt;
     if (prompt?.pending !== undefined) {
       const ids = new Set(promptObjectIds(prompt));
       for (const a of this.actors.values()) {
-        if (a.objectId !== undefined && a.space === 'world' && ids.has(a.objectId)) {
+        if (a.objectId !== undefined && a.space === 'world' && !inPile(a.placement) && ids.has(a.objectId)) {
           pts.push({ x: a.placement.x, y: a.placement.y });
         }
       }
     }
     if (state !== undefined) {
       for (const tid of stackTargetIds(state.stack)) {
+        if (this.actorByObject(tid)?.placement.zone === 'stack') continue;
         const p = this.worldPointOf(tid) ?? this.seatPoint(tid, state);
         if (p !== undefined) pts.push(p);
       }
@@ -2684,7 +2798,8 @@ export class TableScene implements DirectorSink {
    *  toggle (the fan re-centres, the pile re-pins) and when the stack pile spreads,
    *  collapses, hides or shows. Lays out the state being eased *into*, or a card in
    *  flight would be sent back where it came from.
-   *  Goes through `layoutKeyed` so an adopted stack actor is found by its real key. */
+   *  Goes through `layoutKeyed` so an adopted stack actor is found by its real key. On the
+   *  3D table the stack's part is the mirrors', and the pile there stays as it is. */
   private relayScreen(durationMs: number): void {
     const state = this.shownState;
     if (state === undefined) return;
@@ -2694,7 +2809,7 @@ export class TableScene implements DirectorSink {
       this.handFan.offset, this.shownHandOrder(), this.stackShown);
     for (const [key, p] of placed) {
       if (p.space !== 'screen') continue;
-      const actor = this.actors.get(key);
+      const actor = this.stackMirrors.get(key) ?? this.actors.get(key);
       if (actor?.space === 'screen') actor.animateTo(p.placement, durationMs);
     }
   }
@@ -2725,10 +2840,15 @@ export class TableScene implements DirectorSink {
   }
 
   /** Close a stack card's preview now, and stop counting the rest on one. The pointer
-   *  may be on the panel, or on the card as it slides away. */
+   *  may be on the panel, or on the card as it slides away; on the pile of the 3D table,
+   *  which stays, nothing changes. */
   private dropStackHover(): void {
-    const onStack = (key: string | undefined): boolean =>
-      key !== undefined && this.actors.get(key)?.placement.zone === 'stack';
+    const { pointer } = this;
+    const onStack = (key: string | undefined): boolean => {
+      const actor = key !== undefined ? this.actors.get(key) : undefined;
+      if (actor?.placement.zone !== 'stack') return false;
+      return !(inPile(actor.placement) && pointer !== undefined && this.isOnDrawing(actor, pointer));
+    };
     if (onStack(this.previewActorKey)) this.hidePreview();
     if (onStack(this.pointerOverKey)) this.trackCard(undefined);
   }
@@ -2761,16 +2881,20 @@ export class TableScene implements DirectorSink {
 
   /** §12 scene accessor — real actor positions + the live camera for the harness.
    *  `animating` is the director's "board caught up" signal (§6.4), or a card
-   *  sliding to a new spot, which the director knows nothing about, or text on the 3D
-   *  table that is still to be made sharp, or its room's furniture still to come. */
+   *  sliding to a new spot, which the director knows nothing about, or a stack card in
+   *  either of its drawings on the 3D table, or text on that table that is still to be
+   *  made sharp, or its room's furniture still to come. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
     for (const a of this.actors.values()) {
-      const screen = this.screenBounds(a);
+      const mirror = this.stackMirrors.get(a.key);
+      const screen = this.screenBounds(mirror ?? a);
+      const world = mirror !== undefined ? this.screenBounds(a) : undefined;
       actors.push({
         key: a.key, objectId: a.objectId, zone: a.placement.zone, ownerId: a.placement.ownerId,
-        x: a.pos.x, y: a.pos.y, faceUp: a.placement.faceUp, animating: a.animating,
+        x: a.pos.x, y: a.pos.y, faceUp: a.placement.faceUp, animating: a.animating || mirror?.animating === true,
         ...(screen !== undefined && { screen }),
+        ...(world !== undefined && { world }),
       });
     }
     const view = this.director?.cameraView() ?? { kind: 'table' as const };
@@ -2789,7 +2913,9 @@ export class TableScene implements DirectorSink {
         this.director.setFreePose(pose && { ...pose, viewOffset: { x: 0, y: 0 } });
       },
       animating: (this.director !== undefined && !this.director.settled)
-        || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling)
+        || [...this.actors.values()].some(a => (a.placement.zone === 'battlefield' && a.travelling)
+          || (inPile(a.placement) && a.animating))
+        || [...this.stackMirrors.values()].some(a => a.animating)
         || (this.renderer === '3d' && (this.world.sharpening || this.world.loading)),
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
@@ -2838,6 +2964,8 @@ export class TableScene implements DirectorSink {
     this.timers = [];
     for (const a of this.actors.values()) a.destroy();
     this.actors.clear();
+    for (const a of this.stackMirrors.values()) a.destroy();
+    this.stackMirrors.clear();
     for (const a of this.carouselActors.values()) a.destroy();
     this.carouselActors.clear();
     this.world?.destroy();
@@ -2856,6 +2984,27 @@ function readsByPanel(a: CardActor): boolean {
   return a.objectId !== undefined && a.placement.faceUp && !isHandCard(a);
 }
 
+/** In the pile at the 3D table's center. Never in 2D, whose stack is off the table. */
+const inPile = ({ layer }: ActorPlacement): boolean => layer === 1;
+
+/** The turn the table is seen with. */
+const yawOf = ({ pose }: CameraShot): number => pose?.yaw ?? 0;
+
+/** A lying card looks the same whether its turn is its yaw or its facing. In the pile it is
+ *  the yaw, elsewhere the facing: move all of it to the one the card has at `to`, so that it
+ *  goes there the short way round. */
+function refoldTurn(actor: CardActor, to: ActorPlacement, facing: number): void {
+  const { yaw } = actor.stanceNow;
+  const turn = actor.yawNow - yaw;   // clockwise, where a yaw goes the other way
+  const at = { ...actor.pos, rotation: 0, scale: actor.scaleNow };
+  if (inPile(to)) {
+    const goal = to.stance!.yaw;
+    actor.seedCurrent(at, 0, { ...actor.stanceNow, yaw: goal + turnBetween(goal, -turn) });
+  } else {
+    actor.seedCurrent(at, facing + turnBetween(facing, turn), { ...actor.stanceNow, yaw: 0 });
+  }
+}
+
 /** The centre of an on-screen bounding box (a projected actor face), if there is one. */
 function centreOf(b: ScreenAnchor | undefined): Point | undefined {
   return b && { x: b.left + b.width / 2, y: b.top + b.height / 2 };
@@ -2872,9 +3021,9 @@ function carouselCard(e: CarouselEntry): Card {
 }
 
 /** Which way a placed card faces on the 3D table. A card in a pile or a hand there
- *  faces the seat it belongs to; one off the table faces me. */
+ *  faces the seat it belongs to; one of the stack or off the table faces me. */
 function facingOf({ space, objectId, placement }: PlacedActor, state: GameState, seats: readonly SeatLayout[]): number {
-  if (space === 'screen') return 0;
+  if (space === 'screen' || inPile(placement)) return 0;   // the pile has a yaw instead
   if (placement.zone === 'battlefield' && objectId !== undefined) return cardFacing(state, seats, objectId);
   const seat = seats.find(s => s.player.id === placement.ownerId);
   return seat === undefined ? 0 : seatFacing(seat);

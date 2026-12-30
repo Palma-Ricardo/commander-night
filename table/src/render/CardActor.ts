@@ -527,6 +527,7 @@ export class CardActor {
       // Exactly: a card that lands lies as flat as one that never moved.
       const { height, yaw, pitch } = this.target;
       Object.assign(this.current, { height, yaw, pitch });
+      this.turn = this.turnTo;
       return false;
     }
     return true;
