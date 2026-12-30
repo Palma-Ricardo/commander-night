@@ -75,7 +75,8 @@ export class World3D implements WorldRenderer, UprightView {
   /** The count at which each card was last drawn. */
   private readonly drawnIn = new Map<string, number>();
 
-  /** Throws when the 3D view cannot be made, having made nothing else. */
+  /** Throws when the 3D view cannot be made. Only the fields above exist by then, and
+   *  they hold nothing on the GPU until they are first drawn, so there is nothing to free. */
   constructor(private readonly textures: World3DTextures, makeView: () => View3D = defaultView) {
     this.view3d = makeView();
     const { camera, root } = this.view3d;

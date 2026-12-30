@@ -357,7 +357,7 @@ export class TableScene implements DirectorSink {
     parent.appendChild(this.app.canvas);
     this.textures = new CardTextures(this.app.renderer, resolver);
     if (renderer === '3d') {
-      const world = await startWorld3D(app.renderer);
+      const world = await startWorld3D(app.renderer, () => this.destroyed);
       if (this.destroyed) { world?.destroy(); return; }
       if (world !== undefined) {
         this.world = world;

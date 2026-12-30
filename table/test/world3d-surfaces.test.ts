@@ -250,7 +250,7 @@ describe('startWorld3D', () => {
 
   it('gives nothing and warns once when the view cannot be made', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await startWorld3D(renderer(2), () => { throw new Error('no 3D today'); })).toBeUndefined();
+    expect(await startWorld3D(renderer(2), undefined, () => { throw new Error('no 3D today'); })).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
   });
 

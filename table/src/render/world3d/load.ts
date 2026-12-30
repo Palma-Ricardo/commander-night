@@ -58,12 +58,16 @@ export async function startApp(
 }
 
 /** The 3D table on an initialized renderer, or undefined (with a warning) when it can't
- *  start there. `makeView` is for tests. */
-export async function startWorld3D(renderer: Renderer, makeView?: () => View3D): Promise<WorldRenderer | undefined> {
+ *  start there. Undefined without a word when it is no longer wanted once its modules have
+ *  loaded: `gone` says so, and the renderer may be destroyed then. `makeView` is for tests. */
+export async function startWorld3D(
+  renderer: Renderer, gone = (): boolean => false, makeView?: () => View3D,
+): Promise<WorldRenderer | undefined> {
   try {
     if (!canDraw3d(renderer)) throw new Error('it needs WebGL 2 or WebGPU');
     const [{ World3D }, { rasterLabel }, { bakePicture }] =
       await Promise.all([import('./World3D'), import('./surfaces'), import('./cards')]);
+    if (gone()) return undefined;
     return new World3D({
       bakeFelt: () => bakeFelt(renderer),
       labelTexture: rasterLabel,
@@ -71,6 +75,7 @@ export async function startWorld3D(renderer: Renderer, makeView?: () => View3D):
       resolution: () => renderer.resolution,
     }, makeView);
   } catch (err) {
+    if (gone()) return undefined;
     console.warn('[3d] could not start the 3D table, using the 2D one', err);
     return undefined;
   }
