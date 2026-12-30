@@ -19,13 +19,15 @@
 // surfaces around the board are DOM; the board half is the harness's
 // `highlights()` — the canvas rings.
 
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 import type { NightHarness, NightPromptView, NightSnapshot } from '@night/core/harness';
 import type { AnswerValue, Id } from '@night/core/protocol/protocol';
+import { RENDERER } from './target';
 
 const TICK_MS = 200;
 const DEFAULT_STUCK_MS = 60_000;
 const SOCKET_DEAD_MS = 60_000;
+const SCENE_MS = 30_000;
 const POOL_ORDER = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
 
 // ── the harness handle ───────────────────────────────────────────────────────
@@ -128,7 +130,9 @@ export function attachConsole(page: Page, label: string): string[] {
     // Card art is cosmetic by design (§9: an unresolved image falls back to the
     // text frame), and a network that can't reach Scryfall emits one CORS error
     // per card — hundreds of lines that bury the one that matters.
-    if (IMAGE_NOISE.test(msg.text()) || SCRYFALL_URL.test(msg.location().url)) return;
+    // Why the 3D table fell back to 2D names WebGL, but is no image noise.
+    const isNoise = IMAGE_NOISE.test(msg.text()) && !msg.text().startsWith('[3d]');
+    if (isNoise || SCRYFALL_URL.test(msg.location().url)) return;
     console.log(`[${label}/console ${type}] ${msg.text()}`);
     if (type === 'error') errors.push(msg.text());
   });
@@ -144,10 +148,33 @@ const IMAGE_NOISE = /scryfall|ERR_FAILED|ERR_NETWORK_CHANGED|Access to fetch|Web
  *  host, or an error raised in a source file of ours named scryfall would match. */
 const SCRYFALL_URL = /^https?:\/\/([^/]+\.)?scryfall\.(com|io)\//;
 
+const switched = new WeakSet<BrowserContext>();
+
+/** Every page of this context asks for the table under test (NIGHT_RENDERER). The
+ *  switch goes into the address as each document starts, before the client reads it,
+ *  so it is there after a reload or a `history.replaceState` too. Call before goto. */
+export async function useRenderer(page: Page): Promise<void> {
+  const context = page.context();
+  if (RENDERER === '2d' || switched.has(context)) return;
+  switched.add(context);
+  await context.addInitScript(() => {
+    if (!location.protocol.startsWith('http')) return;     // about:blank
+    const url = new URL(location.href);
+    url.searchParams.set('renderer', '3d');
+    history.replaceState(history.state, '', url);
+  });
+}
+
 /** The board is up: the game store holds a state with all four seats (the board
- *  itself is drawn on the canvas, so there is no DOM to probe). */
+ *  itself is drawn on the canvas, so there is no DOM to probe). In a 3D run the 3D
+ *  scene is up too: `renderer` says '2d' before there is a scene and after a fallback,
+ *  so a page that fell back fails here. */
 export async function waitForBoard(page: Page, timeout: number): Promise<void> {
   await expect.poll(async () => (await snapshot(page))?.seats ?? 0, { timeout }).toBe(4);
+  if (RENDERER === '2d') return;
+  await expect.poll(() => page.evaluate(() => window.__night!.renderer), {
+    timeout: SCENE_MS, message: 'NIGHT_RENDERER=3d, but the page is not drawing the 3D table',
+  }).toBe('3d');
 }
 
 // ── the loop ─────────────────────────────────────────────────────────────────

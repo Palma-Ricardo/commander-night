@@ -13,7 +13,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { NightCard, NightPromptView, NightSeat } from '@night/core/harness';
 import type { AnswerValue, Prompt, Zone } from '@night/core/protocol/protocol';
-import { attachConsole, promptView, snapshot, waitForBoard } from './driver';
+import { attachConsole, promptView, snapshot, useRenderer, waitForBoard } from './driver';
 
 const READY_MS = 60_000;     // a turn-2 scenario plays a whole round first (~11 s)
 const STEP_MS = 20_000;      // one step of a line: a prompt arriving, a spell resolving
@@ -24,6 +24,7 @@ type PromptOf<K extends Prompt['kind']> = Extract<Prompt, { kind: K }>;
  *  describes and the hero has a prompt to answer. */
 export async function openScenario(page: Page, name: string): Promise<void> {
   attachConsole(page, name);
+  await useRenderer(page);
   await page.goto(`/?scenario=${name}`);
   await expect.poll(async () => {
     const s = (await snapshot(page).catch(() => null))?.scenario;

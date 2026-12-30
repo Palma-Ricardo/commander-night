@@ -363,7 +363,21 @@ today's projection exactly, so projection and picking are shared math that both 
 
 **Four stages**, each its own plan and PR, stacked:
 
-**E4a — the seam and the 3D world at parity.**
+**E4a — the seam and the 3D world at parity.** *Built (2026-12-29), behind `?renderer=3d`.* What
+differs from the text above and below, or was settled while building:
+
+- Text furniture and badges are upright quads that face the screen, ordered with the table's
+  drawing. They do not lie on the felt.
+- A badge keeps to its card's own corner: power/toughness at the card's bottom right, counters at
+  its top right. On a far seat's card that is the viewer's top left and bottom left, so the name
+  stays readable.
+- A far seat's piles, commander and hand are turned with its permanents.
+- Effects are the 2D overlay, projected through the 3D camera; ghosts and fly-ins turn with their
+  card.
+- If the 3D table cannot start (no WebGL 2, or a chunk that does not load), the page draws the 2D
+  one and logs one `[3d]` warning. `window.__night.renderer` says which one is drawn.
+- Mipmaps make small card text and thin borders smoother and softer than in 2D, in the hand and
+  the stack too.
 
 - *First, the three things the spike left untested*, on the real `table/` package and before the
   bulk of the work: Firefox on Ricardo's machine (the red/blue swap and performance), picking

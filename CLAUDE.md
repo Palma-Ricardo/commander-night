@@ -70,6 +70,11 @@ npx playwright test -c e2e/playwright.config.ts two-browser   # one spec (12 s s
 npm run scenario:up               # test-mode XMage + bridge + table dev server (scenario:down stops them)
 npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers in e2e/scenario.ts)
                                   # then open http://localhost:5273/?scenario=<name>  (scenarios/*.yaml)
+npm run e2e:scenarios:3d          # the same specs on the 3D table; NIGHT_RENDERER=3d does it for any e2e run,
+                                  # and a page that fell back to 2D fails
+npm run e2e:parity                # the same boards shot in 2D and 3D: e2e/artifacts/e4a-parity-*.png
+
+# The 3D table (E4, not the default yet): add ?renderer=3d to any table URL (&renderer=3d after ?scenario=…).
 ```
 
 ## Hard constraints
