@@ -2628,7 +2628,7 @@ export class TableScene implements DirectorSink {
   }
 
   /** A key went down or up, by its place on the keyboard; whether the look takes it. */
-  lookKey(code: string, down: boolean): boolean { return this.look.key(code, down); }
+  lookKey(code: string, down: boolean, repeat = false): boolean { return this.look.key(code, down, repeat); }
 
   /** The turn a seat is viewed with: from its own side on the 3D table. */
   private facingOfSeat(display: number): number {

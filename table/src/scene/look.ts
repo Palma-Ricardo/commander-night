@@ -45,6 +45,8 @@ export class LookGesture {
   private travel: Point = { x: 0, y: 0 };
   private notches = 0;
   private readonly down = new Set<string>();
+  /** Keys pressed during a look and not let go of since. */
+  private readonly taken = new Set<string>();
 
   /** The right button went down on the canvas. */
   press(p: Point): void {
@@ -66,9 +68,14 @@ export class LookGesture {
     this.from = p;
   }
 
-  /** A key went down or up, by `KeyboardEvent.code`; whether the look takes it. */
-  key(code: string, down: boolean): boolean {
-    if (!this.isHeld || KEYS[code] === undefined) return false;
+  /** A key went down or up, by `KeyboardEvent.code`; whether the look takes it. One still
+   *  down when the look ends goes on repeating: those are the look's too, or a held A
+   *  would answer the prompt. */
+  key(code: string, down: boolean, repeat = false): boolean {
+    if (KEYS[code] === undefined) return false;
+    if (!down) this.taken.delete(code);
+    if (!this.isHeld) return down && repeat && this.taken.has(code);
+    if (down) this.taken.add(code);
     if (!down) {
       this.down.delete(code);
     } else if (!this.isSpent) {

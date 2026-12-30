@@ -205,7 +205,7 @@ describe('key handlers', () => {
     keys.keyup(a(INPUT));
     expect(taken.preventDefault).toHaveBeenCalled();
     expect(calls()).toEqual([]);
-    expect(scene.lookKey.mock.calls).toEqual([['KeyA', true], ['KeyA', false], ['KeyA', false]]);
+    expect(scene.lookKey.mock.calls).toEqual([['KeyA', true, false], ['KeyA', false], ['KeyA', false]]);
     keys.keydown(a(INPUT));
     expect(scene.lookKey).toHaveBeenCalledTimes(3);
 
