@@ -35,6 +35,7 @@ function mount() {
   const labels: { text: string; texture: Texture }[] = [];
   const world = new World3D({
     bakeFelt: () => felt,
+    roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: (text: Text) => {
       const texture = image(text.text.length * 8, 10);
       labels.push({ text: text.text, texture });
@@ -139,7 +140,7 @@ describe('World3D', () => {
       [0xffffff, 1, 2, 2, 2, 2, 3, 0xffffff, 4, 0xffffff]);
     expect(meshes[0]!.renderOrder).toBe(ORDER.felt);
     expect(meshes[7]!.renderOrder).toBeLessThan(ORDER.cards);
-    expect(meshes.map(m => m.material.state.depthTest)).toEqual([...Array(8).fill(true), false, false]);
+    expect(meshes.map(m => m.material.state.depthTest)).toEqual(Array(10).fill(true));
   });
 
   it('draws only what the last furniture named', () => {

@@ -11,7 +11,7 @@ import { FlatMaterial, PlaneGeometry, View3D } from '@pixi/3d';
 import { Container, type Text, type Texture, type TextureSource } from 'pixi.js';
 import { depthScaleAt, sameShot, screenToWorld, worldToScreen } from '../../camera/camera';
 import {
-  FAR, NEAR, project, projectFace, unproject, type CameraPose, type CameraShot, type Projected,
+  FAR, NEAR, poseOf, project, projectFace, unproject, type CameraPose, type CameraShot, type Projected,
 } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
 import { WORLD } from '../../layout/world';
@@ -25,6 +25,7 @@ import { cardQuad, quadBounds, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
 import { camera3d, tableToWorld3d } from './camera3d';
 import { CARD_STRIDE, CardView3D, SharedBakes, type Bake } from './cards';
+import { Room, type RoomImages } from './room';
 import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type UprightView } from './surfaces';
 
 /** Screen px drawn past every edge. The 3D view shows nothing outside its own rectangle,
@@ -43,6 +44,8 @@ const ON_TABLE: Projector = { toScreen: p => p, scaleAt: () => 1 };
 export interface World3DTextures {
   /** Makes the felt texture, when the table is first laid; it is ours to free. */
   bakeFelt(): Texture;
+  /** Makes the images of the room around it, at the same time; the room frees them. */
+  roomImages(): RoomImages;
   /** Makes a label's image at so many device px per text px, on the GPU already. It is
    *  ours to free too. */
   labelTexture(text: Text, resolution: number): Texture;
@@ -64,6 +67,7 @@ export class World3D implements WorldRenderer, UprightView {
   readonly effects = new Effects(true);
   private readonly view3d: View3D;
   private readonly tile = new PlaneGeometry({ flipV: true });   // 1×1, for every surface
+  private room?: Room;
   private felt?: { texture: Texture; material: FlatMaterial };
   private readonly furniture: SurfaceLayer;
   /** Above the cards whatever their height, so no card can hide a life total. */
@@ -103,8 +107,8 @@ export class World3D implements WorldRenderer, UprightView {
     this.pixelRatio = textures.resolution();
     this.bakes = new SharedBakes((target, resolution) => textures.bake(target, resolution));
     const raster = (text: Text, resolution: number): Texture => textures.labelTexture(text, resolution);
-    this.furniture = new SurfaceLayer(root, this.tile, raster, ORDER.furniture, true);
-    this.placards = new SurfaceLayer(root, this.tile, raster, ORDER.placards, false);
+    this.furniture = new SurfaceLayer(root, this.tile, raster, ORDER.furniture);
+    this.placards = new SurfaceLayer(root, this.tile, raster, ORDER.placards);
     this.view.addChild(this.view3d, this.effects.worldFx);
   }
 
@@ -217,7 +221,7 @@ export class World3D implements WorldRenderer, UprightView {
     return project(pose, this.viewport, tableToWorld3d(p));
   }
 
-  get tilt(): number { return this.shot.preset.tilt; }
+  get standing(): CameraPose { return this.pose ?? poseOf(this.shot.preset, this.viewport); }
   get resolution(): number { return this.pixelRatio; }
 
   private aimCamera(): void {
@@ -246,6 +250,7 @@ export class World3D implements WorldRenderer, UprightView {
   // ── the felt and the furniture ───────────────────────────────────────────────
 
   setFurniture(model: FurnitureModel): void {
+    this.room ??= new Room({ parent: this.view3d.root, images: this.textures.roomImages() });
     if (this.felt === undefined) {
       const texture = this.textures.bakeFelt();
       const material = new FlatMaterial({ baseColorTexture: texture, alphaMode: 'blend' });
@@ -334,6 +339,7 @@ export class World3D implements WorldRenderer, UprightView {
     this.effects.clear();
     for (const card of this.cards.values()) card.destroy();
     this.cards.clear();
+    this.room?.destroy();
     this.view.destroy(FREE_TREE);   // and the 3D scene in it
     this.furniture.destroy();
     this.placards.destroy();

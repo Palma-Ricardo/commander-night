@@ -33,6 +33,7 @@ function mount() {
   const ratio = { now: 1 };
   const world = new World3D({
     bakeFelt: () => image(),
+    roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: () => image(8, 8),
     // A 40×20 plate in the card's bottom right corner.
     bake: (_, resolution) => {

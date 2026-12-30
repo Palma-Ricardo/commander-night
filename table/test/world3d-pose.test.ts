@@ -54,6 +54,7 @@ function mount(pose?: CameraPose) {
   const labels = new Map<string, Texture>();
   const world = new World3D({
     bakeFelt: () => image(),
+    roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: (text: Text, resolution) => {
       const texture = image(Math.ceil(text.text.length * 8 * resolution), Math.ceil(20 * resolution));
       labels.set(text.text, texture);

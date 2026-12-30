@@ -66,11 +66,12 @@ export async function startWorld3D(
 ): Promise<WorldRenderer | undefined> {
   try {
     if (!canDraw3d(renderer)) throw new Error('it needs WebGL 2 or WebGPU');
-    const [{ World3D }, { rasterLabel }, { bakePicture }] =
-      await Promise.all([import('./World3D'), import('./surfaces'), import('./cards')]);
+    const [{ World3D }, { rasterLabel }, { bakePicture }, { bakeRoomImages }] =
+      await Promise.all([import('./World3D'), import('./surfaces'), import('./cards'), import('./room')]);
     if (gone()) return undefined;
     return new World3D({
       bakeFelt: () => bakeFelt(renderer),
+      roomImages: bakeRoomImages,
       labelTexture: (text, resolution) => {
         const texture = rasterLabel(text, resolution);
         // To the GPU now, not when it is first drawn: the time that takes is in the budget.

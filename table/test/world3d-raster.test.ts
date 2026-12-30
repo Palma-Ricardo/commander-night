@@ -57,6 +57,7 @@ function mount(rasterMs = 2) {
   const view3d = new View3D({ width: VP.w, height: VP.h });
   const world = new World3D({
     bakeFelt: () => image(),
+    roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: (text: Text, resolution) => make(text.text, text.text, resolution,
       image(Math.ceil(text.text.length * 8 * resolution), Math.ceil(20 * resolution))),
     bake: (target, resolution) => ({

@@ -1,7 +1,8 @@
 // The tiles the 3D table is made of. The felt lies in one plane, and the furniture in it:
 // its shapes and its text, which reads from its own seat's side of the table. Only the badges of cards
 // stand up to the camera (`standTile`). The painter's order (`ORDER`, through
-// `renderOrder`) decides what covers what, not depth: blended surfaces write none.
+// `renderOrder`) decides what covers what among them, as blended surfaces write no depth.
+// They are tested against the room's (room.ts), which is solid and drawn first.
 
 import { FlatMaterial, Mesh3D, PlaneGeometry, Quaternion, type Container3D } from '@pixi/3d';
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
@@ -18,8 +19,8 @@ export const ORDER = { felt: 0, furniture: 100, cards: 1000, placards: 100000 } 
 
 export const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
 
-/** How far above the felt an upright tile's lowest edge stays at a free pose, so that the
- *  table never cuts it. */
+/** How far above the felt an upright tile's lowest edge stays, so that the table never cuts
+ *  it. */
 export const CLEAR = 1;
 
 /** Where a shape's rect lies on the table: its center and its extent. */
@@ -89,8 +90,8 @@ export function rasterLabel(text: Text, resolution: number): Texture {
 /** The camera as standing tiles need it. */
 export interface UprightView extends Projector {
   toWorld(screen: Point): Point | undefined;
-  /** The preset's lean, in radians. */
-  readonly tilt: number;
+  /** The camera as a pose, at a preset too. */
+  readonly standing: CameraPose;
   /** The free camera's, which then replaces the preset. */
   readonly pose: CameraPose | undefined;
   readonly viewport: Size;
@@ -109,23 +110,11 @@ export function cameraTurn({ yaw, pitch }: CameraPose): Quaternion {
 
 /** Stand a tile up square to the camera, `size` screen px large around `center` on the
  *  screen. A tile parallel to the picture plane is drawn at one scale all over, so it can
- *  stand anywhere on the ray through `center`. At a preset that is on the table; at a pose, as deep as a table point drawn at `scale`, or nearer. */
+ *  stand anywhere on the ray through `center`: as deep as a table point drawn at `scale`,
+ *  or nearer. */
 export function standTile(tile: Mesh3D, center: Point, size: Size, scale: number, view: UprightView): void {
   tile.visible = true;
-  if (view.pose !== undefined) {
-    standAtPose(tile, center, size, scale, view.pose, view.viewport);
-    return;
-  }
-  const at = view.toWorld(center)!;   // a preset sees the table's plane everywhere
-  const there = view.scaleAt(at);
-  tile.position.set(at.x, 0, at.y);
-  tile.rotation = { x: view.tilt - Math.PI / 2, y: 0, z: 0 };   // `set` misses a `quaternion` put before
-  tile.scale.set(size.w / there, size.h / there, 1);
-}
-
-function standAtPose(
-  tile: Mesh3D, center: Point, size: Size, scale: number, pose: CameraPose, viewport: Size,
-): void {
+  const { standing: pose, viewport } = view;
   const { eye } = pose;
   const ray = rayThrough(pose, viewport, center);
   const focal = focalOf(pose, viewport);
@@ -222,7 +211,6 @@ export class SurfaceLayer {
     private readonly geometry: PlaneGeometry,
     private readonly raster: (text: Text, resolution: number) => Texture,
     private readonly base: number,
-    private readonly depthTest: boolean,
   ) {}
 
   /** Shown by the next `draw`; what is no longer named goes at once. */
@@ -343,9 +331,7 @@ export class SurfaceLayer {
   }
 
   private material(options: ConstructorParameters<typeof FlatMaterial>[0]): FlatMaterial {
-    const material = new FlatMaterial({ ...options, alphaMode: 'blend' });
-    material.state.depthTest = this.depthTest;
-    return material;
+    return new FlatMaterial({ ...options, alphaMode: 'blend' });
   }
 
   /** The tiles themselves go with the view they are in, before this. */
