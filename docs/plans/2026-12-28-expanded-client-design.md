@@ -421,9 +421,11 @@ the text above and below, or was settled while building:
   that eases in and out; the others keep their timing.
 - *The free camera* turns about the point of the table in the middle of the window while the right
   mouse button is held on the table. That point is never more than a little off the table's edge,
-  and is kept until the button is up. W, A, S and D move the eye level with the floor. The wheel is a dolly along the view, by its delta (120
-  units per classic notch), and not a zoom. Letting go leaves the camera where it is; Esc glides to
-  the seat that is followed by then. The eye stays inside the room and above the felt.
+  and is kept until the button is up. W, A, S and D move the eye level with the floor; it gets
+  going in 90 ms and comes to rest a little past its stop and back (260 ms), or stops dead under
+  reduced motion. The wheel is a dolly along the view, by its delta (120 units per classic notch),
+  and not a zoom. Letting go leaves the camera where it is; Esc glides to the seat that is followed
+  by then. The eye stays inside the room and above the felt.
   - While the button is held, WASD and the wheel belong to the camera: `A` does not attack with
     everything, and the wheel does not scroll the hand.
   - Esc, a seat key or the compass ends the look even with the button still down; it has to be

@@ -31,6 +31,14 @@ export const ORBIT_MARGIN = 150;
  *  table's plane nowhere. */
 export const ORBIT_FALLBACK = 1500;
 
+/** How long the free camera takes from a standstill to its full speed over the ground (ms). */
+export const PAN_RISE_MS = 90;
+
+/** How long it takes to come to rest once the keys are up (ms), and how far past its resting
+ *  point it goes on the way: a part of the distance from where the keys came up. */
+export const PAN_SETTLE_MS = 260;
+export const PAN_OVERSHOOT = 0.04;
+
 /** How long the hand's row takes to fade out while the free camera is held, and to come
  *  back after (ms). */
 export const ROW_FADE_MS = 150;

@@ -3063,10 +3063,15 @@ export class TableScene implements DirectorSink {
   }
 
   private stepLook(dtMs: number): void {
-    if (!this.look.active) return;
-    this.hidePreview();
-    this.lowerHand();
-    const pose = this.look.step(dtMs, this.director.lookFrom(), { bounds: EYE_BOUNDS, viewport: this.size });
+    if (this.look.active) {
+      this.hidePreview();
+      this.lowerHand();
+    } else if (!this.look.settling || !this.director.isFree()) {   // a new game ends it too
+      return;
+    }
+    const pose = this.look.step(dtMs, this.director.lookFrom(), {
+      bounds: EYE_BOUNDS, viewport: this.size, reducedMotion: this.reducedMotion,
+    });
     if (pose !== undefined) this.director.setFreePose(pose);
   }
 

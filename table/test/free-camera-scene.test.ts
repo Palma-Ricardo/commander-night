@@ -312,6 +312,35 @@ describe('the right button', () => {
     expect(t.scene.lookKey('KeyW', true)).toBe(false);
   });
 
+  it('has the eye come to rest after the button is up, unless the camera is sent home', () => {
+    const letGo = () => {
+      const t = fly();
+      t.press({ x: 5, y: 500 });
+      t.scene.lookKey('KeyW', true);
+      t.run(160);
+      t.scene.lookKey('KeyW', false);
+      t.run(32);
+      t.glue.endLook();
+      return { t, there: t.pose()! };
+    };
+    const { t, there } = letGo();
+    t.run(500);
+    const rest = t.pose()!;
+    expect(rest.eye.z).toBeLessThan(there.eye.z);
+    t.run(500);
+    expect(t.pose()).toEqual(rest);
+
+    const sent = letGo().t;
+    sent.scene.releaseCamera();
+    sent.run(100);
+    expect(sent.inner.director.isFree()).toBe(false);
+
+    const over = letGo().t;
+    over.inner.director.setFreePose(undefined);   // as a new game does
+    over.run(100);
+    expect(over.inner.director.isFree()).toBe(false);
+  });
+
   it('is nothing to a pen or to another button', () => {
     const t = fly();
     expect(t.glue.lookDown({ button: 2, pointerType: 'pen' }, { x: 5, y: 5 })).toBe(false);

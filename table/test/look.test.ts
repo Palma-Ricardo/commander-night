@@ -9,7 +9,7 @@ import { clampEye, EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
 import {
   LOOK_PAN_PER_S, LOOK_PITCH_MAX, LOOK_PITCH_MIN, LOOK_RAD_PER_PX, LOOK_SLOP_PX, LOOK_WHEEL_STEP, LookGesture,
 } from '../src/scene/look';
-import { ORBIT_FALLBACK, ORBIT_MARGIN } from '../src/tuning';
+import { ORBIT_FALLBACK, ORBIT_MARGIN, PAN_OVERSHOOT, PAN_RISE_MS, PAN_SETTLE_MS } from '../src/tuning';
 
 const RIGHT = 2;
 const POSE: CameraPose = {
@@ -24,7 +24,10 @@ function held(): LookGesture {
   look.press(AT);
   return look;
 }
-const step = (look: LookGesture, pose = POSE, dt = 16) => look.step(dt, pose, { bounds: EYE_BOUNDS, viewport: VP });
+const step = (look: LookGesture, pose = POSE, dt = 16, reducedMotion = false) =>
+  look.step(dt, pose, { bounds: EYE_BOUNDS, viewport: VP, reducedMotion });
+/** How far the keys take the eye in this long from a standstill (table units). */
+const panned = (ms: number): number => LOOK_PAN_PER_S * (ms - PAN_RISE_MS / 2) / 1000;
 const near = (a: Vec3, b: Vec3): void => {
   for (const k of ['x', 'y', 'z'] as const) expect(a[k], k).toBeCloseTo(b[k], 9);
 };
@@ -174,8 +177,9 @@ describe('the point it turns about', () => {
     keeps(moved, again, feltAt(POSE));
     look.wheel(-100);
     look.key('KeyD', true);
-    const aside = step(look, again)!;
+    const going = step(look, again)!;
     look.key('KeyD', false);
+    const aside = step(look, going, PAN_SETTLE_MS)!;
     look.end();
     look.press(AT);
     look.move({ x: AT.x + 40, y: AT.y }, RIGHT);
@@ -255,11 +259,13 @@ describe('the point it turns about', () => {
 });
 
 describe('its numbers', () => {
-  it('are 1200 units a second, 120 a notch and 45 degrees up', () => {
+  it('are 2000 units a second, 120 a notch and 45 degrees up', () => {
     const look = held();
     look.key('KeyD', true);
-    expect(step(look, { ...POSE, yaw: 0 }, 1000)!.eye.x).toBeCloseTo(POSE.eye.x + 1200, 9);
+    step(look, { ...POSE, yaw: 0 }, PAN_RISE_MS);
+    expect(step(look, { ...POSE, yaw: 0 }, 1000)!.eye.x).toBeCloseTo(POSE.eye.x + 2000, 9);
     look.key('KeyD', false);
+    step(look, POSE, PAN_SETTLE_MS);
     look.wheel(-100);
     expect(step(look, { ...POSE, yaw: 0, pitch: 0 })!.eye.z).toBeCloseTo(POSE.eye.z - 120, 9);
     expect(LOOK_PITCH_MAX).toBeCloseTo(Math.PI / 4, 12);
@@ -279,20 +285,23 @@ describe('moving', () => {
     let pose = POSE;
     const k = 10;
     for (let i = 0; i < k; i++) pose = step(look, pose)!;
-    const far = LOOK_PAN_PER_S * k * 0.016, { x, z } = way(POSE.yaw);
+    const far = panned(k * 16), { x, z } = way(POSE.yaw);
     near(pose.eye, { x: POSE.eye.x + far * x, y: POSE.eye.y, z: POSE.eye.z + far * z });
     expect(look.key(code, false)).toBe(true);
-    expect(step(look, pose)).toBeUndefined();
+    const rest = step(look, pose, PAN_SETTLE_MS)!;
+    expect((rest.eye.x - pose.eye.x) * x + (rest.eye.z - pose.eye.z) * z).toBeGreaterThan(0);   // on the same way
+    expect(step(look, rest)).toBeUndefined();
   });
 
   it('is no faster along a diagonal, and stands still between opposite keys', () => {
     const look = held();
     look.key('KeyW', true);
     look.key('KeyD', true);
-    const { x, z } = step(look)!.eye;
-    expect(Math.hypot(x - POSE.eye.x, z - POSE.eye.z)).toBeCloseTo(LOOK_PAN_PER_S * 0.016, 9);
+    const { x, z } = step(look, POSE, 160)!.eye;
+    expect(Math.hypot(x - POSE.eye.x, z - POSE.eye.z)).toBeCloseTo(panned(160), 9);
     look.key('KeyS', true);
     look.key('KeyA', true);
+    step(look, POSE, PAN_SETTLE_MS);
     expect(step(look)).toBeUndefined();
   });
 
@@ -321,6 +330,119 @@ describe('moving', () => {
     look.press(AT);
     expect(['KeyQ', 'KeyE', 'Space', 'Escape'].map(c => look.key(c, true))).toEqual([false, false, false, false]);
     expect(look.moved).toBe(false);
+  });
+});
+
+describe('getting going and coming to rest', () => {
+  const START: CameraPose = { ...POSE, yaw: 0 };
+  /** Where the eye is along D's way, after each step of `dt` until `ms` have passed. */
+  const run = (look: LookGesture, ms: number, { from = 0, dt = 5, reduced = false } = {}): number[] => {
+    const xs: number[] = [];
+    let pose: CameraPose = { ...START, eye: { ...START.eye, x: START.eye.x + from } };
+    for (let t = 0; t < ms; t += dt) {
+      pose = step(look, pose, dt, reduced) ?? pose;
+      xs.push(pose.eye.x - START.eye.x);
+    }
+    return xs;
+  };
+  const going = (ms = 200): LookGesture => {
+    const look = held();
+    look.key('KeyD', true);
+    run(look, ms);
+    return look;
+  };
+
+  it('gains speed evenly, and has all of it after the rise', () => {
+    const look = held();
+    look.key('KeyD', true);
+    const xs = [0, ...run(look, PAN_RISE_MS + 30)];
+    const speeds = xs.slice(1).map((x, i) => (x - xs[i]!) / 5 * 1000);
+    const risen = PAN_RISE_MS / 5;
+    for (let i = 1; i < risen; i++) expect(speeds[i]).toBeGreaterThan(speeds[i - 1]!);
+    expect(speeds[risen - 1]).toBeLessThan(LOOK_PAN_PER_S);
+    for (const speed of speeds.slice(risen)) expect(speed).toBeCloseTo(LOOK_PAN_PER_S, 6);
+  });
+
+  it.each([['full speed', 200], ['half of it', PAN_RISE_MS / 2]])('goes a little past its stop and back, once, from %s', (_, ms) => {
+    const look = going(ms);
+    look.key('KeyD', false);
+    const xs = run(look, PAN_SETTLE_MS + 40);
+    const stop = xs.at(-1)!;
+    const settled = xs.slice(PAN_SETTLE_MS / 5 - 1);
+    expect(settled.every(x => x === stop)).toBe(true);
+    const past = Math.max(...xs) - stop;
+    expect(past).toBeGreaterThan(0.5 * PAN_OVERSHOOT * stop);   // it can be seen
+    expect(past).toBeLessThanOrEqual(PAN_OVERSHOOT * stop + 1e-9);
+    const top = xs.indexOf(Math.max(...xs));
+    xs.slice(1).forEach((x, i) => { if (i < top) expect(x).toBeGreaterThan(xs[i]!); else expect(x).toBeLessThanOrEqual(xs[i]!); });
+    expect(look.settling).toBe(false);
+  });
+
+  it('leaves off at the speed it had', () => {
+    const look = going();
+    look.key('KeyD', false);
+    expect(run(look, 1, { dt: 1 })[0]! * 1000 / LOOK_PAN_PER_S).toBeCloseTo(1, 1);
+  });
+
+  it('ends in one place whatever the frame rate', () => {
+    const ends = [1, 5, 13, 65, 400].map(dt => {
+      const look = held();
+      look.key('KeyD', true);
+      const from = run(look, 260, { dt: Math.min(dt, 65) }).at(-1)!;
+      look.key('KeyD', false);
+      return run(look, 400, { from, dt }).at(-1)!;
+    });
+    for (const end of ends) expect(end).toBeCloseTo(ends[0]!, 6);
+  });
+
+  it('goes on smoothly when a key comes down before it is at rest', () => {
+    const look = going();
+    look.key('KeyD', false);
+    run(look, 30);
+    look.key('KeyD', true);
+    const [x] = run(look, 5);
+    expect(x).toBeGreaterThan(0.2 * LOOK_PAN_PER_S * 0.005);
+    expect(x).toBeLessThan(LOOK_PAN_PER_S * 0.005);
+    run(look, PAN_RISE_MS);
+    expect(run(look, 5)[0]).toBeCloseTo(LOOK_PAN_PER_S * 0.005, 6);
+  });
+
+  it('has neither under reduced motion', () => {
+    const look = held();
+    look.key('KeyD', true);
+    expect(run(look, 5, { reduced: true })[0]).toBeCloseTo(LOOK_PAN_PER_S * 0.005, 9);
+    look.key('KeyD', false);
+    expect(look.settling).toBe(false);
+    expect(step(look, START, 16, true)).toBeUndefined();
+  });
+
+  it('comes to rest though the button is let go of meanwhile', () => {
+    const [kept, let_go] = [going(), going()];
+    for (const look of [kept, let_go]) {
+      look.key('KeyD', false);
+      run(look, 50);
+    }
+    let_go.end();
+    expect([let_go.active, let_go.settling]).toEqual([false, true]);
+    const rest = run(let_go, PAN_SETTLE_MS);
+    expect(rest.at(-1)).toBeGreaterThan(0);
+    expect(rest).toEqual(run(kept, PAN_SETTLE_MS));
+    expect(let_go.settling).toBe(false);
+  });
+
+  it.each([
+    ['the button is let go of with the key still down', (look: LookGesture) => look.end()],
+    ['the camera is sent elsewhere', (look: LookGesture) => look.spend()],
+    ['it is sent elsewhere after the button is up', (look: LookGesture) => {
+      look.key('KeyD', false);
+      run(look, 50);
+      look.end();
+      look.spend();
+    }],
+  ])('stops at once when %s', (_, stop) => {
+    const look = going();
+    stop(look);
+    expect([look.settling, step(look)]).toEqual([false, undefined]);
   });
 });
 
