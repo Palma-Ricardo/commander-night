@@ -8,16 +8,21 @@
 //
 // Not everything in a pair is meant to match. The 3D half has the room around the table and
 // its furniture, text that lies flat on the felt and faces its own seat, and the far seat
-// viewed from that seat's own side. The last test takes 3D pictures alone (`e4b-*`): what
-// only the free camera can see, and a far seat's view.
+// viewed from that seat's own side. Its stack also lies in a pile at the center, with the life
+// placards moved apart to make room for it, where 2D has the pile on the screen alone.
+//
+// The last tests take 3D pictures alone. `e4b-*`: what only the free camera can see, and a far
+// seat's view. `e4c-*`: the pile from three views, my hand on the table, which shows only with
+// the free camera, and a card held over the table on its way from the row.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import type { ScenePose } from '@night/core/harness';
 import {
   answer, card, cards, castFromHand, click, expectCards, openScenario, passUntil, waitForPrompt,
 } from '../scenario';
-import { boardAtRest, snapshot, waitForBoard } from '../driver';
+import { boardAtRest, dragActor, snapshot, waitForBoard } from '../driver';
 import { WEBGL2 } from '../target';
 
 const STEP_MS = 20_000;
@@ -165,7 +170,14 @@ test('incoming: the damage warning on an attacked player', async ({ page }) => {
   await shootPair(page, 'incoming', far);
 });
 
-/** Where the free camera stands for its two pictures; the angles are in degrees. */
+/** Where the free camera stands; the angles are in degrees. */
+interface Stand { eye: ScenePose['eye']; yaw: number; pitch: number }
+
+/** Take the free camera there. */
+const stand = (page: Page, { eye, yaw, pitch }: Stand): Promise<void> => page.evaluate(
+  pose => { window.__night!.scene().setPose!(pose); },
+  { eye, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, fovY: 50 * Math.PI / 180 });
+
 const FREE = {
   chair: { eye: { x: 700, y: 1000, z: 2500 }, yaw: -18, pitch: -29 },       // over my own chair
   corner: { eye: { x: 4400, y: 1500, z: 3800 }, yaw: 46.5, pitch: -19 },    // the room, from a corner of it
@@ -175,11 +187,51 @@ test('free: the table and its room from two free poses, and a far seat from its 
   const far = await open(page);
   await reload(page, '3d');
   await quiet(page);
-  for (const [name, { eye, yaw, pitch }] of Object.entries(FREE)) {
-    await page.evaluate(pose => { window.__night!.scene().setPose!(pose); },
-      { eye, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, fovY: 50 * Math.PI / 180 });
+  for (const [name, at] of Object.entries(FREE)) {
+    await stand(page, at);
     await capture(page, artifact(`e4b-free-${name}`));
   }
   await page.keyboard.press(far.key);
   await capture(page, artifact('e4b-far-seat'));
+});
+
+test('pile: two spells at the center, from the whole table, my seat and a far one', async ({ page }) => {
+  const far = await open(page);
+  await castFromHand(page, 'Opt');
+  await expectCards(page, 'Opt', { zone: 'stack' }, 1);
+  await castFromHand(page, 'Lightning Bolt');
+  await target(page, (await card(page, 'Hill Giant', { zone: 'battlefield', seat: far.name })).id);
+  await expectCards(page, 'Lightning Bolt', { zone: 'stack' }, 1);
+  await waitForPrompt(page, 'priority');
+  await reload(page, '3d');
+  await quiet(page);
+  for (const [key, name] of [['0', 'table'], ['1', 'own'], [far.key, 'far']] as const) {
+    await page.keyboard.press(key);
+    await capture(page, artifact(`e4c-pile-${name}`));
+  }
+});
+
+/** My hand on the table: from my chair, and from behind it. */
+const HAND: Record<string, Stand> = {
+  chair: { eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -35 },
+  behind: { eye: { x: 658, y: 700, z: 2700 }, yaw: 0, pitch: -28 },
+};
+
+test('hand: the fan at my edge of the table, and a card held over it', async ({ page }) => {
+  await open(page);
+  await reload(page, '3d');
+  await quiet(page);
+  for (const [name, at] of Object.entries(HAND)) {
+    await stand(page, at);
+    await capture(page, artifact(`e4c-hand-${name}`));
+  }
+
+  await page.keyboard.press('1');
+  await boardAtRest(page);
+  const opt = (await card(page, 'Opt', { zone: 'hand' })).id;
+  await dragActor(page, opt, { x: 0, y: -330 }, { drop: false });
+  await capture(page, artifact('e4c-held'));
+  // Back in the row before it is let go, so nothing is cast.
+  await page.mouse.move(700, 860);
+  await page.mouse.up();
 });
