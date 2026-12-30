@@ -295,8 +295,9 @@ function RotateHint() {
 }
 
 /** The camera override badge (§7.3): shown only when the lens is manually pinned
- *  off its default follow, or flown freely over the 3D table. Reads the camera-store; in follow mode it renders
- *  nothing (the compass already lights the followed seat). Esc releases it. */
+ *  off its default follow, or flown freely over the 3D table. Reads the
+ *  camera-store; in follow mode it renders nothing (the compass already lights the
+ *  followed seat). Esc releases it. */
 function Camstate() {
   const state = useStore(appStores.game, s => s.state);
   const { view, following, free } = useStore(cameraHudStore);

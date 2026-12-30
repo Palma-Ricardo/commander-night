@@ -27,7 +27,7 @@ const near = (a: Vec3, b: Vec3): void => {
 describe('looking around', () => {
   it('starts past the slop, not before', () => {
     const look = held();
-    look.move({ x: AT.x + 5, y: AT.y }, RIGHT);
+    look.move({ x: AT.x + 6, y: AT.y }, RIGHT);   // the slop itself is still a click
     expect([look.held, look.moved, step(look)]).toEqual([true, false, undefined]);
     look.move({ x: AT.x + 7, y: AT.y }, RIGHT);
     expect(look.moved).toBe(true);
@@ -58,10 +58,59 @@ describe('looking around', () => {
     look.move({ x: AT.x + 50, y: AT.y }, RIGHT | 1);
     look.key('KeyW', true);
     look.move({ x: AT.x + 60, y: AT.y }, 1);
-    expect([look.held, look.moved, step(look), look.key('KeyD', true), look.wheel(-100)])
+    expect([look.held, look.active, step(look), look.key('KeyD', true), look.wheel(-100)])
       .toEqual([false, false, undefined, false, false]);
     look.press(AT);
     expect([look.moved, step(look)]).toEqual([false, undefined]);
+    look.move({ x: AT.x + 7, y: AT.y }, RIGHT);
+    expect(step(look)!.eye).toEqual(POSE.eye);   // W is not still down
+  });
+
+  it('is remembered as a look after it ends, until the next press', () => {
+    const look = held();
+    look.move({ x: AT.x + 50, y: AT.y }, RIGHT);
+    look.end();
+    look.end();
+    expect([look.moved, look.active]).toEqual([true, false]);
+    look.clear();
+    expect(look.moved).toBe(false);
+  });
+
+  it('does nothing more once spent, but keeps its keys and wheel until the button is up', () => {
+    const look = held();
+    look.key('KeyW', true);
+    look.spend();
+    look.move({ x: AT.x + 50, y: AT.y }, RIGHT);
+    expect([look.key('KeyW', true), look.key('KeyA', true), look.wheel(-100)]).toEqual([true, true, true]);
+    expect([look.held, look.active, look.moved, step(look)]).toEqual([false, false, true, undefined]);
+    look.end();
+    expect([look.key('KeyA', true), look.wheel(-100)]).toEqual([false, false]);
+    look.press(AT);
+    look.move({ x: AT.x + 50, y: AT.y }, RIGHT);
+    expect([look.held, look.active]).toEqual([true, true]);
+    expect(step(look)!.eye).toEqual(POSE.eye);
+  });
+
+  it('is spent only if it is held', () => {
+    const look = new LookGesture();
+    look.spend();
+    expect(look.moved).toBe(false);
+    look.press(AT);
+    look.move({ x: AT.x + 50, y: AT.y }, RIGHT);
+    expect(step(look)).toBeDefined();
+  });
+});
+
+describe('its numbers', () => {
+  it('are 1200 units a second, 120 a notch and 45 degrees up', () => {
+    const look = held();
+    look.key('KeyD', true);
+    expect(step(look, { ...POSE, yaw: 0 }, 1000)!.eye.x).toBeCloseTo(POSE.eye.x + 1200, 9);
+    look.key('KeyD', false);
+    look.wheel(-100);
+    expect(step(look, { ...POSE, yaw: 0, pitch: 0 })!.eye.z).toBeCloseTo(POSE.eye.z - 120, 9);
+    look.move({ x: AT.x, y: AT.y - 5000 }, RIGHT);
+    expect(step(look)!.pitch).toBeCloseTo(Math.PI / 4, 12);
   });
 });
 
@@ -110,6 +159,13 @@ describe('moving', () => {
     near(step(look)!.eye, along(-2 * LOOK_WHEEL_STEP));
   });
 
+  it.each([[100, 0, -120], [10, 0, -12], [-250, 0, 300], [-3, 1, 118.8], [1, 2, -360]])(
+    'goes as far as the wheel did: %i in mode %i', (delta, mode, want) => {
+      const look = held();
+      look.wheel(delta, mode);
+      expect(step(look, { ...POSE, yaw: 0, pitch: 0 })!.eye.z).toBeCloseTo(POSE.eye.z - want, 9);
+    });
+
   it('takes only its own keys, and nothing while the button is up', () => {
     const look = new LookGesture();
     expect([look.key('KeyA', true), look.wheel(-100), look.moved]).toEqual([false, false, false]);
@@ -133,7 +189,7 @@ describe('the room', () => {
     if (how !== 'wheel') look.key(how, true);
     let pose = start;
     for (let i = 0; i < 1000; i++) {
-      if (how === 'wheel') look.wheel(-1);
+      if (how === 'wheel') look.wheel(-100);
       pose = step(look, pose) ?? pose;
     }
     expect(pose.eye).toMatchObject(end);

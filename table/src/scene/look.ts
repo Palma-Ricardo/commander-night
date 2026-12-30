@@ -8,13 +8,18 @@ import type { Point } from '../layout/types';
 import { clampEye, type RoomBounds } from '../render/world3d/room-bounds';
 import { DRAG_SLOP_PX } from '../tuning';
 
-/** Pointer travel (px) before the held button is a look, not a right-click. */
+/** The pointer travel (px) up to which the held button is still a right-click. */
 export const LOOK_SLOP_PX = DRAG_SLOP_PX;
 export const LOOK_RAD_PER_PX = 0.004;
 /** How fast the keys move the eye, in table units per second. */
 export const LOOK_PAN_PER_S = 1200;
 /** How far a notch of the wheel moves it along the view, in table units. */
 export const LOOK_WHEEL_STEP = 120;
+/** The px a classic wheel scrolls by in one notch. A finer wheel or a trackpad sends less. */
+const NOTCH_PX = 100;
+/** Px per unit of `WheelEvent.deltaY` in each `deltaMode`: px, lines, and pages, which are
+ *  taken as three notches and not as the height of anything. */
+const WHEEL_PX = [1, 33, 300];
 export const LOOK_PITCH_MIN = -89 * Math.PI / 180;
 export const LOOK_PITCH_MAX = 45 * Math.PI / 180;
 
@@ -32,6 +37,8 @@ const KEYS: Readonly<Record<string, { right: number; ahead: number }>> = {
 export class LookGesture {
   private isHeld = false;
   private hasMoved = false;
+  /** The camera was sent elsewhere while the button is still down: it does no more. */
+  private isSpent = false;
   /** Where the pointer was when its travel was last taken into account. */
   private from: Point = { x: 0, y: 0 };
   /** Not yet taken by `step`: pointer travel, in px, and wheel notches, forward positive. */
@@ -41,7 +48,7 @@ export class LookGesture {
 
   /** The right button went down on the canvas. */
   press(p: Point): void {
-    this.end();
+    this.clear();
     this.isHeld = true;
     this.from = p;
   }
@@ -51,8 +58,9 @@ export class LookGesture {
   move(p: Point, buttons: number): void {
     if (!this.isHeld) return;
     if ((buttons & RIGHT_BUTTON) === 0) { this.end(); return; }
+    if (this.isSpent) return;
     const dx = p.x - this.from.x, dy = p.y - this.from.y;
-    if (!this.hasMoved && Math.hypot(dx, dy) < LOOK_SLOP_PX) return;
+    if (!this.hasMoved && Math.hypot(dx, dy) <= LOOK_SLOP_PX) return;
     this.hasMoved = true;
     this.travel = { x: this.travel.x + dx, y: this.travel.y + dy };
     this.from = p;
@@ -61,40 +69,67 @@ export class LookGesture {
   /** A key went down or up, by `KeyboardEvent.code`; whether the look takes it. */
   key(code: string, down: boolean): boolean {
     if (!this.isHeld || KEYS[code] === undefined) return false;
-    if (down) {
+    if (!down) {
+      this.down.delete(code);
+    } else if (!this.isSpent) {
       this.down.add(code);
       this.hasMoved = true;
-    } else {
-      this.down.delete(code);
     }
     return true;
   }
 
-  /** The wheel turned; whether the look takes it. */
-  wheel(deltaY: number): boolean {
+  /** The wheel turned, by a `WheelEvent`'s delta and mode; whether the look takes it. */
+  wheel(delta: number, mode = 0): boolean {
     if (!this.isHeld) return false;
-    this.notches -= Math.sign(deltaY);
+    if (this.isSpent) return true;
+    this.notches -= delta * (WHEEL_PX[mode] ?? 1) / NOTCH_PX;
     this.hasMoved = true;
     return true;
   }
 
+  /** The button is up. `moved` still says what its press came to, for a right-click that is
+   *  reported only now. */
   end(): void {
+    this.drop();
     this.isHeld = false;
+    this.isSpent = false;
+  }
+
+  /** The camera was sent elsewhere. Until the button is up the look moves it no more, but
+   *  still takes its keys and the wheel, and is no right-click. */
+  spend(): void {
+    if (!this.isHeld) return;
+    this.drop();
+    this.isSpent = true;
+    this.hasMoved = true;
+  }
+
+  /** Another press begins, so the last look is forgotten. */
+  clear(): void {
+    this.end();
     this.hasMoved = false;
+  }
+
+  /** Forget what `step` has not taken. */
+  private drop(): void {
     this.travel = { x: 0, y: 0 };
     this.notches = 0;
     this.down.clear();
   }
 
-  get held(): boolean { return this.isHeld; }
+  /** The button is down and the look not spent, though it may yet be a right-click. */
+  get held(): boolean { return this.isHeld && !this.isSpent; }
 
-  /** Past the slop, or a key or the wheel was used: no longer a right-click. */
+  /** Past the slop, or a key or the wheel was used: no right-click. */
   get moved(): boolean { return this.hasMoved; }
+
+  /** It is moving the camera now. */
+  get active(): boolean { return this.held && this.hasMoved; }
 
   /** Where all that came in since the last step takes the camera from `pose`. Undefined
    *  when that is nowhere. */
   step(dtMs: number, pose: CameraPose, bounds: RoomBounds): CameraPose | undefined {
-    if (!this.hasMoved) return undefined;
+    if (!this.active) return undefined;
     const { travel, notches } = this;
     this.travel = { x: 0, y: 0 };
     this.notches = 0;

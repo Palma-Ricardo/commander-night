@@ -54,6 +54,7 @@ import { measureLabel } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { LookGesture } from './look';
+import { listenForLook } from './look-input';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, HOVER_DWELL_MS, PAGE_TURN_MS } from '../tuning';
 import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
@@ -362,7 +363,7 @@ export class TableScene implements DirectorSink {
     parent.appendChild(this.app.canvas);
     this.textures = new CardTextures(this.app.renderer, resolver);
     if (renderer === '3d') {
-      const world = await startWorld3D(app.renderer, () => this.destroyed);
+      const world = await startWorld3D(app.renderer, () => this.destroyed, undefined, () => this.look.held);
       if (this.destroyed) { world?.destroy(); return; }
       if (world !== undefined) {
         this.world = world;
@@ -410,7 +411,7 @@ export class TableScene implements DirectorSink {
     });
     this.app.ticker.add(t => {
       this.tick(t.deltaMS);
-      this.app.canvas.classList.toggle('looking', this.look.moved);
+      this.app.canvas.classList.toggle('looking', this.look.active);
     });
 
     // Track the pointer in the renderer's own (screen) coords — the space card bounds
@@ -418,28 +419,12 @@ export class TableScene implements DirectorSink {
     // Leaving the canvas dismisses any hover; the DOM preview holds itself open if
     // the pointer crossed onto it (hover.ts grace).
     const canvas = this.app.canvas;
-    const pointOf = (e: PointerEvent): Point => {
-      const r = canvas.getBoundingClientRect();
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
-    };
     const onMove = (e: PointerEvent): void => {
-      this.pointer = pointOf(e);
+      const r = canvas.getBoundingClientRect();
+      this.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
       this.buttonHeld = e.buttons !== 0;   // also catches a release that got lost
-      this.lookMove(e, this.pointer);
-      // From here on over the panels and past the window's edge too.
-      if (this.look.moved && !canvas.hasPointerCapture(e.pointerId)) canvas.setPointerCapture(e.pointerId);
     };
-    // The browser's menu belongs to the press that opens it: some systems ask for it on
-    // the press, others on the release, which after a look can be over any panel.
-    let lookPress = false;
-    const onAnyDown = (): void => { lookPress = false; };
-    const onAnyMenu = (e: Event): void => { if (lookPress) e.preventDefault(); };
-    const onDown = (e: PointerEvent): void => {
-      this.handlePointerDown();
-      lookPress = e.button === 2 && this.lookDown(e, pointOf(e));
-      // Its keys would go into a text field that has the focus.
-      if (lookPress) (document.activeElement as HTMLElement | null)?.blur();
-    };
+    const onDown = (): void => this.handlePointerDown();
     // Pointer left the canvas entirely (to the log panel, off-window). Clearing the
     // tracked position makes the next verifyHover drop both the lift and the preview.
     const onLeave = (): void => { this.pointer = undefined; };
@@ -451,10 +436,9 @@ export class TableScene implements DirectorSink {
       this.buttonHeld = false;
       this.endDrag(e);
       this.press = undefined;
-      this.endLook();   // Pixi's `rightclick` has come by now, and asked it
       if (isTouchPointer(e.pointerType)) this.pointer = undefined;
     };
-    const onCancel = (): void => { this.buttonHeld = false; this.endLook(); this.interrupt(); };
+    const onCancel = (): void => { this.buttonHeld = false; this.interrupt(); };
     // The canvas never shows the browser's context menu: right-click inspects a
     // card (rightclick on the actor), and a touch long-press is ours too.
     const onContextMenu = (e: Event): void => e.preventDefault();
@@ -470,32 +454,29 @@ export class TableScene implements DirectorSink {
     // missing the same way, so blur ends the drag too.
     const onKeyDown = (e: KeyboardEvent): void => { if (e.altKey) this.setAltHeld(true); };
     const onKeyUp = (e: KeyboardEvent): void => { if (!e.altKey) this.setAltHeld(false); };
-    const onBlur = (): void => {
-      this.buttonHeld = false;
-      this.setAltHeld(false);
-      this.endLook();
-      this.interrupt();
-    };
+    const onBlur = (): void => { this.buttonHeld = false; this.setAltHeld(false); this.interrupt(); };
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContextMenu);
-    window.addEventListener('pointerdown', onAnyDown, true);
-    window.addEventListener('contextmenu', onAnyMenu, true);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    const stopLook = listenForLook(canvas, window, {   // after ours, which say where the pointer is
+      lookDown: (e, p) => this.lookDown(e, p),
+      lookMove: (e, p) => this.lookMove(e, p),
+      endLook: () => this.endLook(),
+    });
     this.detachPointer = () => {
+      stopLook();
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
-      window.removeEventListener('pointerdown', onAnyDown, true);
-      window.removeEventListener('contextmenu', onAnyMenu, true);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKeyDown);
@@ -1242,7 +1223,7 @@ export class TableScene implements DirectorSink {
     });
 
     const moveOnto = (hit: CardActor | undefined, e: FederatedPointerEvent): void => {
-      const actor = this.look.moved ? undefined : hit;   // so the card there is new when it ends
+      const actor = this.look.active ? undefined : hit;   // so the card there is new when it ends
       view.cursor = actor?.clickable === true ? 'pointer' : 'default';   // Pixi reads it after this
       if (actor?.key === this.worldOver) return;
       const left = this.worldOver !== undefined ? this.actors.get(this.worldOver) : undefined;
@@ -1712,7 +1693,7 @@ export class TableScene implements DirectorSink {
   private handleWheel(e: WheelEvent): void {
     this.dwellMs = Math.min(this.dwellMs, 0);   // a spent rest stays spent
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-    if (this.look.wheel(delta)) { e.preventDefault(); return; }
+    if (this.look.wheel(delta, e.deltaMode)) { e.preventDefault(); return; }
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
       // panel (§9), so the lift *is* its preview. Otherwise any open preview
@@ -2269,7 +2250,7 @@ export class TableScene implements DirectorSink {
       if ((e.buttons & 1) !== 0) this.quickTapPick(actor);   // sweeping
       return;
     }
-    if (this.look.moved) return;
+    if (this.look.active) return;
     if (this.drag?.moved === true) return;   // a dragged card crossing others pops nothing
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
     // Hand cards read via the in-place raise (§9) — no corner preview, and no wait:
@@ -2318,7 +2299,7 @@ export class TableScene implements DirectorSink {
     if (held === this.altHeld) return;
     this.altHeld = held;
     if (!held) { if (!this.previewEarned) this.hidePreview(); return; }
-    if (this.look.moved) return;
+    if (this.look.active) return;
     const key = this.pointerOverKey;
     if (key === undefined || key === this.previewActorKey || this.onPreviewPanel()) return;
     const actor = this.actors.get(key) ?? this.carouselActors.get(key);
@@ -2618,7 +2599,7 @@ export class TableScene implements DirectorSink {
   }
 
   private stepLook(dtMs: number): void {
-    if (!this.look.moved) return;
+    if (!this.look.active) return;
     this.hidePreview();
     this.lowerHand();
     const pose = this.look.step(dtMs, this.director.lookFrom(), EYE_BOUNDS);
@@ -2627,19 +2608,22 @@ export class TableScene implements DirectorSink {
 
   /** A button went down on the canvas; whether a look may come of it. */
   private lookDown(e: { button: number; pointerType: string }, p: Point): boolean {
+    this.look.clear();
     if (this.renderer !== '3d' || e.button !== 2 || e.pointerType !== 'mouse') return false;
     this.look.press(p);
     return true;
   }
 
-  private lookMove(e: { buttons: number }, p: Point): void {
-    const { moved } = this.look;
+  /** The pointer moved, or a second button went down or up; whether it looks around now. */
+  private lookMove(e: { buttons: number }, p: Point): boolean {
+    const { active } = this.look;
     this.look.move(p, e.buttons);
-    if (moved && !this.look.held) this.lostCardAt = p;   // it has just ended
+    if (active && !this.look.active) this.lostCardAt = this.pointer;   // as in `endLook`
+    return this.look.active;
   }
 
   private endLook(): void {
-    if (this.look.moved) this.lostCardAt = this.pointer;   // see what card is there now
+    if (this.look.active) this.lostCardAt = this.pointer;   // see what card is there now
     this.look.end();
   }
 
@@ -2655,9 +2639,10 @@ export class TableScene implements DirectorSink {
 
   // ── camera controls (design §7.3), delegated to the director ──────────────────
 
-  focusSeat(display: number): void { this.director.focusSeat(display); }
-  showTable(): void { this.director.showTable(); }
-  releaseCamera(): void { this.director.releaseCamera(); }
+  // Each ends a look, or the button still held would take the camera straight back.
+  focusSeat(display: number): void { this.look.spend(); this.director.focusSeat(display); }
+  showTable(): void { this.look.spend(); this.director.showTable(); }
+  releaseCamera(): void { this.look.spend(); this.director.releaseCamera(); }
 
   /** The log panel's current intrusion from the right edge (0 when collapsed): the
    *  camera frames the felt clear of it *and* the hand fan re-centres in what's

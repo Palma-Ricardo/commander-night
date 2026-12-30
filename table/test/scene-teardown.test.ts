@@ -22,6 +22,7 @@ class Listeners {
     if (i >= 0) this.live.splice(i, 1);
   };
   fire(type: string): void { for (const [t, fn] of [...this.live]) if (t === type) (fn as (e: object) => void)({}); }
+  getBoundingClientRect = () => ({ left: 0, top: 0 });
   get types(): string[] { return this.live.map(([t]) => t); }
 }
 

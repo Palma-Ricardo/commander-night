@@ -12,6 +12,7 @@ import type { CardActor } from '../src/render/CardActor';
 import { World3D } from '../src/render/world3d/World3D';
 import type { RendererKind } from '../src/render/world3d/load';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import type { TableScene } from '../src/scene/TableScene';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -164,7 +165,48 @@ describe('the right button', () => {
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 
-  it('is let go of when the window loses the focus', () => {
+  it.each(['p1-bear', 'h0'])('is no right-click on a card (%s) when it was let go of before the button', id => {
+    const t = fly();
+    const p = t.middle(id);
+    t.press(p, id);
+    t.move(by(p, 40));
+    t.move(p);
+    t.glue.endLook();                       // the window lost the focus
+    t.release(id);
+    expect(t.onInspect).not.toHaveBeenCalled();
+    t.press(p, id);
+    t.release(id);
+    expect(t.onInspect).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['Esc', (s: TableScene) => s.releaseCamera(), seatView(0), true],
+    ['a seat key', (s: TableScene) => s.focusSeat(3), seatView(3), false],
+    ['the whole table', (s: TableScene) => s.showTable(), TABLE_VIEW, false],
+  ])('is over at %s, though it is still held', (_, go, view, following) => {
+    const t = fly();
+    const p = t.middle('p1-bear');
+    t.press(p, 'p1-bear');
+    t.scene.lookKey('KeyW', true);
+    t.run(160);
+    expect(t.inner.director.isFree()).toBe(true);
+    go(t.scene);
+    for (let i = 0; i < 60; i++) {
+      t.move(by(p, i % 20 * 5));
+      expect(t.scene.lookKey('KeyW', true)).toBe(true);   // the key repeats, and answers nothing
+    }
+    const { director } = t.inner;
+    expect([director.isFree(), director.isFollowing(), director.cameraView()]).toEqual([false, following, view]);
+    expect(director.cameraShot()).toStrictEqual({ preset: camera(view, VP) });
+    t.release('p1-bear');
+    expect(t.onInspect).not.toHaveBeenCalled();
+
+    t.press(p);
+    t.move(by(p, 40));
+    expect(director.isFree()).toBe(true);
+  });
+
+  it('stays where it is when it ends, and leaves the keys alone', () => {
     const t = fly();
     t.press({ x: 5, y: 500 });
     t.scene.lookKey('KeyW', true);
