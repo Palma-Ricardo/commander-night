@@ -92,11 +92,13 @@ export class World3D implements WorldRenderer, UprightView {
   // ── cards ────────────────────────────────────────────────────────────────────
 
   putCard(key: string, pose: CardPose): void {
+    // Always, even for a card left alone below: `sharpen` may have drawn it for a new
+    // camera since, and that moves its place on the screen.
+    this.order.put(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, this));
     let card = this.cards.get(key);
     // The scene puts every card when any of them moves. One that looks as it did is left
     // alone: drawing it again would take its badges off their whole pixels.
     if (card !== undefined && this.drawnIn.get(key) === this.viewId && samePose(pose, card.pose)) return;
-    this.order.put(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, this));
     if (card === undefined) {
       card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);
       this.cards.set(key, card);

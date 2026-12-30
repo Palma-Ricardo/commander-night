@@ -111,6 +111,24 @@ describe('a card', () => {
     }
   });
 
+  it('is found where it is drawn after the camera cuts to another view', () => {
+    const { world } = mount();
+    const p = pose({ texture: image() });
+    const cut = camera(seatView(0), VP);
+    // As the scene orders a tick: the camera, the frame, then the cards. The cut comes in
+    // the frame that would have made the resting card's badges sharp.
+    world.putCard('a', p);
+    world.frame(16);
+    world.setCamera(cut, VP);
+    world.frame(16);
+    world.putCard('a', { ...p });
+    const fresh = mount().world;
+    fresh.setCamera(cut, VP);
+    fresh.putCard('a', p);
+    expect(world.cardQuad('a')).toEqual(fresh.cardQuad('a'));
+    expect(world.pick(world.toScreen(p))).toEqual({ kind: 'card', key: 'a' });
+  });
+
   it('is tinted, and dimmed with its fade', () => {
     const { world, drawn } = mount();
     const texture = image();
