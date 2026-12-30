@@ -186,9 +186,11 @@ export class World3D implements WorldRenderer, UprightView {
   }
 
   scaleAt(p: Point): number {
-    if (this.pose === undefined) return this.shot.preset.scale * depthScaleAt(this.shot.preset, p);
+    if (this.pose === undefined) return this.presetScaleAt(p);
     return this.projected(this.pose, p)?.scale ?? 0;
   }
+
+  presetScaleAt(p: Point): number { return this.shot.preset.scale * depthScaleAt(this.shot.preset, p); }
 
   toWorld(screen: Point): Point | undefined {
     return this.pose === undefined

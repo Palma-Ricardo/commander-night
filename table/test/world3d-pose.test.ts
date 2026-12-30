@@ -13,7 +13,7 @@ import { seatLayouts, TAP_ANGLE, WORLD } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { tableToWorld3d } from '../src/render/world3d/camera3d';
 import { chromeAnchor } from '../src/render/world3d/cards';
-import { CLEAR } from '../src/render/world3d/surfaces';
+import { CLEAR, RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import { buildFurniture, CommanderMemo, type BuiltFurniture, type FurnitureModel } from '../src/scene/furniture';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
@@ -278,13 +278,53 @@ describe('text furniture', () => {
     const label = { style: { fontSize: 20 }, ax: 0.5, ay: 0.5 };
     const anchors = { near: { x: 1300, y: 1500 }, far: { x: 1300, y: 100 } };
     world.setFurniture(model({ labels: Object.entries(anchors).map(([key, anchor]) => ({ ...label, key, text: key, anchor })) }));
-    for (const pose of [around(0, -0.8), undefined, around(Math.PI, -0.8), around(0, -0.8, 900)]) {
+    for (const pose of [around(0, -0.8), undefined, around(Math.PI, -0.8), around(0, -0.8, 1200)]) {
       look(pose);
       for (let i = 0; i < 3; i++) world.frame(16);
       for (const [key, anchor] of Object.entries(anchors)) {
         expect(labels.get(key)!.height).toBe(Math.ceil(20 * 2 * world.scaleAt(anchor)));
       }
     }
+  });
+
+  it('is never rastered finer than the cap, however near the eye is', () => {
+    const { world, labels, look } = mount();
+    const anchor = { x: 1300, y: 700 };
+    const long = 'x'.repeat(100);
+    world.setFurniture(model({
+      labels: ['life', long].map(text => ({ key: text, text, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor })),
+    }));
+    world.frame(0);
+    const base = 2 * world.scaleAt(anchor);
+    look({ eye: { x: anchor.x, y: 30, z: anchor.y + 5 }, yaw: 0, pitch: -1.4, fovY: 1, viewOffset: { x: 0, y: 0 } });
+    for (let i = 0; i < 3; i++) world.frame(16);
+    expect(world.scaleAt(anchor)).toBeGreaterThan(10 * base);
+    expect(labels.get('life')!.height).toBe(Math.ceil(20 * RASTER_MAX_RATIO * base));
+    expect(labels.get(long)!.width).toBeGreaterThan(2000);
+    expect(labels.get(long)!.width).toBeLessThanOrEqual(2048);
+  });
+
+  it('is not rastered again while it is off the screen', () => {
+    const { world, labels, look } = mount(around(0, -0.8));
+    const put = (text: string): void => world.setFurniture(model({
+      labels: [{ key: 'count', text, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor: { x: 60, y: 1500 } }],
+    }));
+    const rest = (): void => { for (let i = 0; i < 3; i++) world.frame(16); };
+    put('GY 1');
+    rest();
+    const first = labels.get('GY 1')!;
+    const beside: CameraPose = { ...around(0, -0.8), eye: { x: 2300, y: 500, z: 1900 } };
+    look(beside);
+    const p = world.toScreen({ x: 60, y: 1500 });
+    expect(world.scaleAt({ x: 60, y: 1500 })).toBeGreaterThan(0);
+    expect(p.x).toBeLessThan(-100);
+    rest();
+    put('GY 2');
+    rest();
+    expect(labels.get('GY 1')).toBe(first);
+    expect(labels.has('GY 2')).toBe(false);
+    look(around(0, -0.8));
+    expect(labels.has('GY 2')).toBe(true);
   });
 
   it('is ordered as at a preset: under the cards, but the placards over them', () => {

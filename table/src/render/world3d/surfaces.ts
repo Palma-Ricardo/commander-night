@@ -5,7 +5,7 @@
 
 import { FlatMaterial, Mesh3D, PlaneGeometry, Quaternion, type Container3D } from '@pixi/3d';
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
-import { basis, focalOf, rayThrough, type CameraPose } from '../../camera/pose';
+import { basis, focalOf, projectFace, rayThrough, type CameraPose } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
 import type { FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels, type HalfTurn, type KeyedLabelSpec } from '../../scene/FurnitureLabels';
@@ -94,6 +94,8 @@ export interface UprightView extends Projector {
   /** The free camera's, which then replaces the preset. */
   readonly pose: CameraPose | undefined;
   readonly viewport: Size;
+  /** `scaleAt` as the preset has it, whatever the pose. */
+  presetScaleAt(p: Point): number;
   /** Device px per screen px. */
   readonly resolution: number;
 }
@@ -151,6 +153,21 @@ export function layTile(
 // it blurs; twice as large, "Marta" can be read at the whole-table view. Mipmaps blur it
 // again. Chosen by eye.
 const FINE = 2;
+
+/** At a pose the eye can be next to a label. It is drawn at most this many times as fine as
+ *  the preset would have it, */
+export const RASTER_MAX_RATIO = 4;
+/** and no image is longer than this many px. */
+const RASTER_MAX_SIDE = 2048;
+
+/** Whether any of a rect on the table is in the window. */
+function inWindow({ x, y, w, h }: Rect, pose: CameraPose, viewport: Size): boolean {
+  const seen = projectFace(pose, viewport, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    .map(([px, py]) => ({ x: px!, y: 0, z: py! })));
+  if (seen.length === 0) return false;
+  const xs = seen.map(p => p.x), ys = seen.map(p => p.y);
+  return Math.max(...xs) > 0 && Math.min(...xs) < viewport.w && Math.max(...ys) > 0 && Math.min(...ys) < viewport.h;
+}
 
 const across = (p: Point, about: Point): Point => ({ x: 2 * about.x - p.x, y: 2 * about.y - p.y });
 
@@ -220,18 +237,30 @@ export class SurfaceLayer {
   private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean): void {
     let label = this.labels.get(node);
     const { anchor, ax, ay, turned } = spec;
-    const scale = view.scaleAt(turned?.about === undefined ? anchor : across(anchor, turned.about));   // screen px per text px; 0 behind the eye
+    const at = turned?.about === undefined ? anchor : across(anchor, turned.about);
+    const scale = view.scaleAt(at);   // screen px per text px; 0 behind the eye
     const shown = node.visible && scale > 0;
     if (label !== undefined) label.tile.visible = shown;
     if (!shown) return;
-    const resolution = FINE * scale * view.resolution;
+    const { pose, viewport } = view;
+    const { padding } = node.style;
+    const place = (image: Size): Rect => turnedRect(labelRect(anchor, { x: ax, y: ay }, image, padding), turned);
+    let resolution = FINE * scale * view.resolution;
+    let stale = label === undefined || label.styleKey !== node.styleKey;
+    if (pose !== undefined) {
+      const own = { w: node.bounds.width + 2 * padding, h: node.bounds.height + 2 * padding };
+      resolution = Math.min(resolution, RASTER_MAX_RATIO * FINE * view.presetScaleAt(at) * view.resolution,
+        RASTER_MAX_SIDE / Math.ceil(Math.max(own.w, own.h)));
+      // Off the screen it keeps the image it has, even an old text's, until it is back.
+      if (label !== undefined && !inWindow(place(own), pose, viewport)) { stale = false; sharp = false; }
+    }
     if (label === undefined) {
       const texture = this.raster(node, resolution);
       const material = this.material({ baseColorTexture: texture });
       const tile = new Mesh3D({ geometry: this.geometry, material, rotation: FLAT, parent: this.parent });
       label = { tile, material, texture, resolution, styleKey: node.styleKey };
       this.labels.set(node, label);
-    } else if (label.styleKey !== node.styleKey || (sharp && label.resolution !== resolution)) {
+    } else if (stale || (sharp && label.resolution !== resolution)) {
       const old = label.texture;
       label.texture = this.raster(node, resolution);
       label.material.textures.baseColor = label.texture;
@@ -243,7 +272,7 @@ export class SurfaceLayer {
     // Labels never cover one another, so they share a place: over every shape.
     const order = this.base + 2 * this.shapes.length;
     const image = { w: texture.width / label.resolution, h: texture.height / label.resolution };
-    placeTile(tile, turnedRect(labelRect(anchor, { x: ax, y: ay }, image, node.style.padding), turned), order);
+    placeTile(tile, place(image), order);
     tile.rotation.set(FLAT.x, 0, turned === undefined ? 0 : Math.PI);
   }
 
