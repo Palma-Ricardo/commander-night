@@ -6,6 +6,7 @@ import { Container, Graphics, PerspectiveMesh, Texture, type TextureSource } fro
 import {
   depthScaleAt, samePreset, screenToWorld, worldToScreen, type CameraPreset,
 } from '../../camera/camera';
+import type { CameraShot } from '../../camera/pose';
 import type { Point, Size } from '../../layout/types';
 import type { FurnitureModel, FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels } from '../../scene/FurnitureLabels';
@@ -90,7 +91,8 @@ export class World2D implements WorldRenderer {
 
   // ── the camera ───────────────────────────────────────────────────────────────
 
-  setCamera(preset: CameraPreset, _viewport: Size): void {
+  /** Goes by the preset alone: the free camera is the 3D table's. */
+  setCamera({ preset }: CameraShot, _viewport: Size): void {
     if (samePreset(preset, this.preset)) return;
     this.preset = preset;
     this.stale = true;

@@ -7,6 +7,7 @@ import { BrowserAdapter, DOMAdapter, Texture, TextureSource } from 'pixi.js';
 import type { FederatedPointerEvent, ICanvas } from 'pixi.js';
 import type { CardActor } from '../src/render/CardActor';
 import { World2D } from '../src/render/world/World2D';
+import type { WorldRenderer } from '../src/render/world/WorldRenderer';
 import type { RendererKind } from '../src/render/world3d/load';
 import { BASE_STEP_MS, Director } from '../src/scene/Director';
 import type { ScreenAnchor } from '../src/scene/interaction';
@@ -41,7 +42,7 @@ export const cardFace = (): Texture => new Texture({ source: new TextureSource({
 interface Internals {
   app: unknown;
   textures: unknown;
-  world: World2D;
+  world: WorldRenderer;
   director: Director;
   listenToWorld(): void;
   screenBounds(actor: CardActor): ScreenAnchor;
@@ -49,9 +50,10 @@ interface Internals {
 }
 
 /** `face` is every card's texture, so it sets their size. With `renderer` '3d' the scene
- *  treats `world`, still a 2D one, as the 3D table. */
+ *  treats `world` as the 3D table, though it is a 2D one unless you pass another. */
 export function mountScene(
-  face: Texture = Texture.WHITE, { renderer = '2d' as RendererKind, world = new World2D(() => Texture.WHITE) } = {},
+  face: Texture = Texture.WHITE,
+  { renderer = '2d' as RendererKind, world = new World2D(() => Texture.WHITE) as WorldRenderer } = {},
 ) {
   const scene = new TableScene();
   scene.renderer = renderer;

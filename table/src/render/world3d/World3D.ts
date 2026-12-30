@@ -8,9 +8,8 @@
 
 import { FlatMaterial, PlaneGeometry, View3D } from '@pixi/3d';
 import { Container, type Text, type Texture, type TextureSource } from 'pixi.js';
-import {
-  depthScaleAt, samePreset, screenToWorld, worldToScreen, type CameraPreset,
-} from '../../camera/camera';
+import { depthScaleAt, sameShot, screenToWorld, worldToScreen } from '../../camera/camera';
+import type { CameraShot } from '../../camera/pose';
 import type { Point, Size } from '../../layout/types';
 import { WORLD } from '../../layout/world';
 import type { FurnitureModel } from '../../scene/furniture';
@@ -61,7 +60,7 @@ export class World3D implements WorldRenderer, UprightView {
    *  the last frame, which may still be on the move. */
   private readonly unsharp = new Set<string>();
   private readonly justPut = new Set<string>();
-  private preset: CameraPreset = { x: 0, y: 0, scale: 1, tilt: 0 };
+  private shot: CameraShot = { preset: { x: 0, y: 0, scale: 1, tilt: 0 } };
   private viewport: Size = { w: 1, h: 1 };
   /** The camera or the furniture has changed since the last `frame`. */
   private stale = true;
@@ -138,9 +137,9 @@ export class World3D implements WorldRenderer, UprightView {
 
   // ── the camera ───────────────────────────────────────────────────────────────
 
-  setCamera(preset: CameraPreset, viewport: Size): void {
-    if (samePreset(preset, this.preset) && viewport.w === this.viewport.w && viewport.h === this.viewport.h) return;
-    this.preset = preset;
+  setCamera(shot: CameraShot, viewport: Size): void {
+    if (sameShot(shot, this.shot) && viewport.w === this.viewport.w && viewport.h === this.viewport.h) return;
+    this.shot = shot;
     this.viewport = viewport;
     this.viewId += 1;
     this.stale = true;
@@ -148,18 +147,18 @@ export class World3D implements WorldRenderer, UprightView {
     this.sharp = false;
   }
 
-  toScreen(p: Point): Point { return worldToScreen(this.preset, p); }
-  scaleAt(p: Point): number { return this.preset.scale * depthScaleAt(this.preset, p); }
-  toWorld(screen: Point): Point { return screenToWorld(this.preset, screen); }
-  get tilt(): number { return this.preset.tilt; }
+  toScreen(p: Point): Point { return worldToScreen(this.shot.preset, p); }
+  scaleAt(p: Point): number { return this.shot.preset.scale * depthScaleAt(this.shot.preset, p); }
+  toWorld(screen: Point): Point { return screenToWorld(this.shot.preset, screen); }
+  get tilt(): number { return this.shot.preset.tilt; }
   get resolution(): number { return this.pixelRatio; }
 
   private aimCamera(): void {
-    const { x, y } = this.preset;
+    const { x, y } = this.shot.preset;
     const size = { w: this.viewport.w + 2 * OVERSCAN, h: this.viewport.h + 2 * OVERSCAN };
     this.view3d.position.set(-OVERSCAN);
     this.view3d.setSize(size.w, size.h);
-    const { position, target, fovY, viewOffset } = camera3d({ ...this.preset, x: x + OVERSCAN, y: y + OVERSCAN }, size);
+    const { position, target, fovY, viewOffset } = camera3d({ ...this.shot.preset, x: x + OVERSCAN, y: y + OVERSCAN }, size);
     const { camera } = this.view3d;
     camera.fov = fovY * 180 / Math.PI;
     camera.position.set(position.x, position.y, position.z);   // before lookAt, which turns it from here

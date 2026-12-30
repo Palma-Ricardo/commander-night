@@ -45,7 +45,8 @@ import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
-import { camera, samePreset, type CameraPreset, type CameraView } from '../camera/camera';
+import { camera, sameShot, type CameraView } from '../camera/camera';
+import type { CameraShot } from '../camera/pose';
 import { Director, type DirectorSink } from './Director';
 import { buildFurniture, CommanderMemo, isOut } from './furniture';
 import { measureLabel } from './FurnitureLabels';
@@ -128,7 +129,7 @@ interface CardLift {
 
 /** The inputs `paint` reads that are cheap to compare, as of its last run. */
 interface PaintedInputs {
-  preset: CameraPreset;
+  shot: CameraShot;
   presented: GameState | undefined;
   handFan: HandFan | undefined;
   carouselStrip: CarouselStrip | undefined;
@@ -540,8 +541,8 @@ export class TableScene implements DirectorSink {
     const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
       this.handFan.offset, this.shownHandOrder(), this.stackShown, this.renderer === '3d');
     const seats = seatLayouts(to);
-    const preset = this.director.cameraPreset();          // §6.2: camera at start
-    this.world.setCamera(preset, size);
+    const shot = this.director.cameraShot();              // §6.2: camera at start
+    this.world.setCamera(shot, size);
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
     // An opponent's draw is hidden information: no object id exists on our side, so
@@ -646,22 +647,22 @@ export class TableScene implements DirectorSink {
       this.playHiddenArrivals(hiddenIn, flewIn, to, duration);
       this.playJuice(to, events.filter(e => e.k !== 'tap' || !shownTaps.has(e.objectId)), duration);
     }
-    this.paint(preset);          // place everything now, so nothing flashes unplaced
+    this.paint(shot);            // place everything now, so nothing flashes unplaced
     this.world.frame(0);
   }
 
-  frame(dtMs: number, preset: CameraPreset): void {
+  frame(dtMs: number, shot: CameraShot): void {
     for (const a of this.actors.values()) a.update(dtMs);
     for (const a of this.carouselActors.values()) a.update(dtMs);
     this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
     this.updateDrag();   // the drag pin wins over any tween this frame (§9 drag-to-cast)
     this.advanceTimers(dtMs);
-    this.world.setCamera(preset, this.size);
+    this.world.setCamera(shot, this.size);
     this.world.frame(dtMs);
     this.screenEffects.update(dtMs);
     const shake = this.screenEffects.shakeOffset();
     this.app.stage.position.set(shake.x, shake.y);
-    if (this.needsPaint(preset)) this.paint(preset);
+    if (this.needsPaint(shot)) this.paint(shot);
     this.verifyHover(dtMs);   // the scene's hover authority — never let a preview stick (§10)
     // Re-dim only when the focused seat actually changed (a manual camera move
     // has no state transition to re-apply §7.3 dimming, so do it here).
@@ -674,9 +675,9 @@ export class TableScene implements DirectorSink {
    *  not reach it at all: re-filling a Graphics makes Pixi rebuild its draw list even
    *  when the shapes come out identical. Anything new that `paint` reads has to be
    *  accounted for here. */
-  private needsPaint(preset: CameraPreset): boolean {
+  private needsPaint(shot: CameraShot): boolean {
     const last = this.painted;
-    if (this.repaint || last === undefined || !samePreset(last.preset, preset)) return true;
+    if (this.repaint || last === undefined || !sameShot(last.shot, shot)) return true;
     if (last.presented !== this.director.presented) return true;          // the stack tethers
     if (last.handFan !== this.handFan || last.carouselStrip !== this.carouselStrip) return true;
     if (last.dragKey !== this.drag?.key || this.drag?.moved === true) return true;
@@ -686,12 +687,12 @@ export class TableScene implements DirectorSink {
   }
 
   /** Draw every card where it is now, and the lines that end on them. The world
-   *  renderer's camera is already at `preset`; the felt, the furniture and the effects
+   *  renderer's camera is already at `shot`; the felt, the furniture and the effects
    *  are its own to redraw (`frame`). */
-  private paint(preset: CameraPreset): void {
+  private paint(shot: CameraShot): void {
     this.repaint = false;
     this.painted = {
-      preset, presented: this.director.presented, handFan: this.handFan,
+      shot, presented: this.director.presented, handFan: this.handFan,
       carouselStrip: this.carouselStrip, dragKey: this.drag?.key,
     };
     this.fadeHandEnds();
@@ -2045,8 +2046,14 @@ export class TableScene implements DirectorSink {
   /** The table point under a screen point. Aimed first: between frames the director's
    *  camera may be ahead of the one last drawn with. */
   private tableAt(p: Point): Point | undefined {
-    this.world.setCamera(this.director.cameraPreset(), this.size);
+    this.world.setCamera(this.director.cameraShot(), this.size);
     return this.world.toWorld(p);
+  }
+
+  /** The screen point of a table point; aimed first, as `tableAt` is. */
+  private screenAt(p: Point): Point {
+    this.world.setCamera(this.director.cameraShot(), this.size);
+    return this.world.toScreen(p);
   }
 
   /** The §4.2 chalk line, redrawn each frame of a moved point drag: subject's
@@ -2643,17 +2650,19 @@ export class TableScene implements DirectorSink {
       });
     }
     const view = this.director?.cameraView() ?? { kind: 'table' as const };
-    const preset = this.director?.cameraPreset() ?? camera({ kind: 'table' }, this.size);
+    const { preset, pose } = this.director?.cameraShot() ?? { preset: camera({ kind: 'table' }, this.size) };
     return {
       actors,
       placards: this.placards,
       stackShown: this.stackShown,
       pickAt: p => this.cardAt(p)?.key,
+      toScreen: p => this.screenAt(p),
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
         x: preset.x, y: preset.y, scale: preset.scale,
+        ...(pose !== undefined && { pose: { eye: pose.eye, yaw: pose.yaw, pitch: pose.pitch, fovY: pose.fovY } }),
       },
     };
   }

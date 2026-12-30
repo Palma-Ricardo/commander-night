@@ -4,7 +4,7 @@
 // layers (the hand, the stack pile, the carousel, ScreenEffects), which go on top.
 
 import type { Container, Texture, TextureSource } from 'pixi.js';
-import type { CameraPreset } from '../../camera/camera';
+import type { CameraShot } from '../../camera/pose';
 import type { Point, Size } from '../../layout/types';
 import type { FurnitureModel } from '../../scene/furniture';
 import type { Projector } from '../../scene/interaction';
@@ -31,7 +31,7 @@ export interface WorldRenderer extends Projector {
 
   setFurniture(model: FurnitureModel): void;
   /** Projections and `putCard` go by it at once; the rest is redrawn by `frame`. */
-  setCamera(preset: CameraPreset, viewport: Size): void;
+  setCamera(shot: CameraShot, viewport: Size): void;
   /** Where a card's face is on the screen, as last put. */
   cardQuad(key: string): Quad | undefined;
   /** The topmost card at a screen point, else the table there. Undefined off the table. */

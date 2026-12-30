@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GameEvent, GameState } from '@night/core';
 import { Director, BASE_STEP_MS, type DirectorSink } from '../src/scene/Director';
 import { camera, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import type { CameraShot } from '../src/camera/pose';
 import { mkCard, mkPlayer, mkState } from './helpers';
 import { WORLD } from '../src/layout/world';
 import type { Size } from '../src/layout/types';
@@ -175,6 +176,16 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     const want = camera(seatView(1), VP);
     expect(dir.cameraPreset().scale).toBeCloseTo(want.scale, 3);
     expect(dir.cameraPreset().x).toBeCloseTo(want.x, 1);
+  });
+
+  it('hands the sink the preset as a shot with no pose, on every tick', () => {
+    const shots: CameraShot[] = [];
+    const dir = new Director({ applyTransition() {}, frame(_dtMs, shot) { shots.push(shot); } }, { viewport: VP });
+    dir.present(game('a', 'p1'), []);
+    dir.present(game('a', 'p4'), STEP);    // a glide to another seat
+    const presets = Array.from({ length: 40 }, () => { dir.tick(16); return dir.cameraPreset(); });
+    expect(presets[0]).not.toEqual(presets.at(-1));
+    expect(shots).toStrictEqual(presets.map(preset => ({ preset })));
   });
 
   it('the table makes room for the stack pile, and takes it back (#9)', () => {

@@ -43,7 +43,7 @@ function mount() {
     bake: () => ({ texture: image(8, 8), rect: { x: -4, y: -4, w: 8, h: 8 } }),
     resolution: () => 1,
   }, () => view3d);
-  world.setCamera(camera(TABLE_VIEW, VP), VP);
+  world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
   /** What is drawn, bottom to top. */
   const drawn = (): Mesh3D[] => (view3d.root.children as unknown as Mesh3D[])
     .filter(c => 'renderOrder' in c && c.visible)
@@ -100,8 +100,8 @@ describe('World3D', () => {
   it.each(views.map((p, i) => [i, p] as const))('draws the table on the 2D pixels at preset %i', (_, preset) => {
     const { world, view3d } = mount();
     const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera(preset, VP);
-    world.setCamera(preset, VP);
+    flat.setCamera({ preset }, VP);
+    world.setCamera({ preset }, VP);
     world.frame(0);
     for (const p of [{ x: 0, y: 0 }, { x: WORLD.w, y: 0 }, { x: WORLD.w, y: WORLD.h }, { x: 0, y: WORLD.h }, { x: 700, y: 900 }]) {
       const want = flat.toScreen(p);
@@ -115,7 +115,7 @@ describe('World3D', () => {
   it('draws past every edge of the screen as far as a shake can move it in', () => {
     const { world, view3d } = mount();
     for (const { w, h } of [VP, { w: 900, h: 700 }]) {
-      world.setCamera(camera(TABLE_VIEW, { w, h }), { w, h });
+      world.setCamera({ preset: camera(TABLE_VIEW, { w, h }) }, { w, h });
       world.frame(0);
       const { x, y } = view3d.position;
       expect(Math.max(x, y)).toBeLessThanOrEqual(-SHAKE_MAX);
@@ -180,7 +180,7 @@ describe('World3D', () => {
   it('answers for cards as the 2D world does', () => {
     const { world } = mount();
     const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera(camera(TABLE_VIEW, VP), VP);
+    flat.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
     for (const w of [world, flat]) {
       w.setCardOrder(['under', 'late', 'top']);
       w.putCard('under', pose());

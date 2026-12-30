@@ -61,7 +61,7 @@ describe('World2D.pick', () => {
   const VP = { w: 1920, h: 1080 };
   const mount = () => {
     const world = new World2D(() => Texture.WHITE);
-    world.setCamera(camera(TABLE_VIEW, VP), VP);
+    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
     return world;
   };
   const texture = cardFace();
@@ -232,4 +232,14 @@ it('a card is drawn by the table while it lies there, and by itself in my hand, 
     }
     expect(onInspect).toHaveBeenCalledTimes(i + 1);
   }
+});
+
+it('the harness is told where the table is on the screen by what draws it', () => {
+  const t = mountScene(cardFace());
+  t.scene.present(board());
+  t.settle();
+  const preset = t.inner.director.cameraPreset();
+  const { camera: seen, toScreen } = t.scene.scene();
+  for (const p of [{ x: 0, y: 0 }, { x: 1700, y: 1234 }]) expect(toScreen!(p)).toEqual(worldToScreen(preset, p));
+  expect(seen).toStrictEqual({ view: 'seat:0', x: preset.x, y: preset.y, scale: preset.scale });
 });

@@ -134,11 +134,22 @@ export interface NightScene {
   placards: ScenePlacard[];
   /** the stack pile is on screen: not hidden by the player, or a prompt needs it. */
   stackShown: boolean;
-  camera?: { view: string; x: number; y: number; scale: number };
+  camera?: {
+    view: string; x: number; y: number; scale: number;
+    /** Where the free camera or the glide back from it is, angles in radians; absent
+     *  while the preset above is what is shown. */
+    pose?: { eye: { x: number; y: number; z: number }; yaw: number; pitch: number; fovY: number };
+    /** The player is flying the camera. */
+    free?: boolean;
+  };
   /** The actor key of the card a press at this point goes to, in the coordinates of
    *  `SceneActor.screen`; undefined for bare felt (table client only). A function, so
    *  call it in the page: it does not come back from Playwright's `evaluate`. */
   pickAt?(point: { x: number; y: number }): string | undefined;
+  /** Where a table point (like an actor's `x`/`y`) is on the screen, in the coordinates
+   *  of `SceneActor.screen`, as the camera shows it now (table client only). A function,
+   *  like `pickAt`. */
+  toScreen?(point: { x: number; y: number }): { x: number; y: number };
   /** any actor is mid-flight — the auto-player's "board caught up" signal. */
   animating: boolean;
 }

@@ -26,6 +26,7 @@ import type { Size } from '../layout/types';
 import {
   camera, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
 } from '../camera/camera';
+import type { CameraShot } from '../camera/pose';
 import { CameraController } from '../camera/controller';
 import { stackGutterWidth } from '../layout/screen';
 import { accumulateStackLinks, pruneStackLinks, type StackLinks } from './keys';
@@ -43,7 +44,7 @@ export interface DirectorSink {
     links: StackLinks,
   ): void;
   /** Per-frame: advance actor tweens by `dtMs` and apply the interpolated camera. */
-  frame(dtMs: number, cameraPreset: CameraPreset): void;
+  frame(dtMs: number, shot: CameraShot): void;
 }
 
 interface Step { state: GameState; events: readonly GameEvent[] }
@@ -131,7 +132,7 @@ export class Director {
     } else {
       this.startNextStep();
     }
-    this.sink.frame(dtMs, this.cameraPreset());
+    this.sink.frame(dtMs, this.cameraShot());
   }
 
   private settle(state: GameState): void {
@@ -226,6 +227,9 @@ export class Director {
     if (this.camDuration <= 0) return this.camTo;
     return lerpPreset(this.camFrom, this.camTo, ease(Math.min(1, this.camElapsed / this.camDuration)));
   }
+
+  /** What the scene should hand its world renderer this frame. */
+  cameraShot(): CameraShot { return { preset: this.cameraPreset() }; }
 
   cameraView(): CameraView { return this.controller.view(); }
   isFollowing(): boolean { return this.controller.isFollowing(); }

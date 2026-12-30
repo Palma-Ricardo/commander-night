@@ -27,6 +27,7 @@
 import type { Point, Rect, Size } from '../layout/types';
 import { handBandHeight, isCompactViewport } from '../layout/screen';
 import { WORLD } from '../layout/world';
+import { sameCamera, type CameraShot } from './pose';
 
 export type CameraView = { kind: 'table' } | { kind: 'seat'; seat: number };
 export const TABLE_VIEW: CameraView = { kind: 'table' };
@@ -43,6 +44,12 @@ export interface CameraPreset { x: number; y: number; scale: number; tilt: numbe
 /** Whether two presets project every point identically. */
 export function samePreset(a: CameraPreset, b: CameraPreset): boolean {
   return a.x === b.x && a.y === b.y && a.scale === b.scale && a.tilt === b.tilt;
+}
+
+/** Whether two shots show the table identically. */
+export function sameShot(a: CameraShot, b: CameraShot): boolean {
+  if (!samePreset(a.preset, b.preset)) return false;
+  return a.pose === undefined || b.pose === undefined ? a.pose === b.pose : sameCamera(a.pose, b.pose);
 }
 
 const SAFE_MARGIN = 16;          // inset from the window edges

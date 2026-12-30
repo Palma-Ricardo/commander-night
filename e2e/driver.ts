@@ -508,29 +508,25 @@ export const cardUnder = (page: Page, at: { x: number; y: number }): Promise<Id 
     return actor === undefined ? null : actor.objectId ?? actor.key;
   }, at);
 
-/** The middle of a player's life placard, CSS px, as the camera shows it now. It
- *  reads the live scene through the dev server's module, so it needs one. */
+/** The middle of a player's life placard, CSS px, as the camera shows it now. */
 export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: number }> =>
-  page.evaluate(async id => {
-    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
-    // path would then be a second copy of the module, with no scene in it.
-    const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;
-    const scene = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
-    const { worldToScreen } = await import(/* @vite-ignore */ loaded('/src/camera/camera.ts'));
-    const { rect: r } = window.__night!.scene().placards.find(p => p.playerId === id)!;
-    const at = worldToScreen(scene.director.cameraPreset(), { x: r.x + r.w / 2, y: r.y + r.h / 2 });
-    const box = scene.app.canvas.getBoundingClientRect();
+  page.evaluate(id => {
+    const box = document.querySelector('canvas')!.getBoundingClientRect();
+    const scene = window.__night!.scene();
+    const { rect: r } = scene.placards.find(p => p.playerId === id)!;
+    const at = scene.toScreen!({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
     return { x: at.x + box.left, y: at.y + box.top };
   }, playerId);
 
 /** Resolves once the scene's own clock, the ticker that counts a hover rest, has run
- *  for twice the rest that opens a preview: one still shut then is not coming. Like
- *  placardPoint it reads the live scene, so it needs the dev server. */
+ *  for twice the rest that opens a preview: one still shut then is not coming. It
+ *  reads the live scene through the dev server's module, so it needs one. */
 export const outlastHoverRest = (page: Page): Promise<void> =>
   page.evaluate(async () => {
+    // The very URL the page loaded it by: after an edit vite adds a query, and the bare
+    // path would then be a second copy of the module, with no scene in it.
     const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;   // as placardPoint does
+      .find(url => new URL(url).pathname === path)!;
     const { ticker } = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene().app;
     const { HOVER_DWELL_MS } = await import(/* @vite-ignore */ loaded('/src/tuning.ts'));
     await new Promise<void>(resolve => {

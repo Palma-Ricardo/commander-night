@@ -25,7 +25,7 @@ describe('a card’s ghost or fly-in', () => {
   /** The mesh's corners halfway along: top left, top right, bottom right, bottom left. */
   const corners = (kind: 'ghost' | 'flyIn', faced: boolean, facing: number): number[][] => {
     const world = new World2D(() => Texture.WHITE);
-    world.setCamera(camera(TABLE_VIEW, VP), VP);
+    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
     const effects = new Effects(faced);
     if (kind === 'ghost') effects.ghost(cardFace(), FROM, TO, 0.5, facing);
     else effects.flyIn(cardFace(), FROM, TO, 0.5, 420, facing);

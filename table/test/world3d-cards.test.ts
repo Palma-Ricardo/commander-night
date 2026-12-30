@@ -42,7 +42,7 @@ function mount() {
     },
     resolution: () => ratio.now,
   }, () => view3d);
-  world.setCamera(camera(TABLE_VIEW, VP), VP);
+  world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
   /** What is drawn, bottom to top. */
   const drawn = () => (view3d.root.children as unknown as Mesh3D[])
     .filter(c => 'renderOrder' in c && c.visible)
@@ -94,7 +94,7 @@ describe('a card', () => {
   it.each(poses)('is drawn on the 2D pixels, and picked there: %s', (_, over) => {
     const { world, drawn, corner } = mount();
     const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera(camera(TABLE_VIEW, VP), VP);
+    flat.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
     world.frame(0);
     for (const facing of [0, Math.PI]) {
       const p = pose({ ...over, facing });
@@ -119,11 +119,11 @@ describe('a card', () => {
     // the frame that would have made the resting card's badges sharp.
     world.putCard('a', p);
     world.frame(16);
-    world.setCamera(cut, VP);
+    world.setCamera({ preset: cut }, VP);
     world.frame(16);
     world.putCard('a', { ...p });
     const fresh = mount().world;
-    fresh.setCamera(cut, VP);
+    fresh.setCamera({ preset: cut }, VP);
     fresh.putCard('a', p);
     expect(world.cardQuad('a')).toEqual(fresh.cardQuad('a'));
     expect(world.pick(world.toScreen(p))).toEqual({ kind: 'card', key: 'a' });
@@ -265,7 +265,7 @@ describe('a badge’s picture', () => {
     /** One tick of the scene, the camera at `scale` times the whole-table view. */
     const tick = (scale: number, put: boolean): void => {
       const preset = camera(TABLE_VIEW, VP);
-      world.setCamera({ ...preset, scale: preset.scale * scale }, VP);
+      world.setCamera({ preset: { ...preset, scale: preset.scale * scale } }, VP);
       world.frame(16);
       if (put) world.putCard('a', p);
     };
@@ -350,7 +350,7 @@ describe('a badge’s picture', () => {
     rest();
     const before = look();
     const preset = camera(TABLE_VIEW, VP);
-    world.setCamera({ ...preset, scale: preset.scale * 1.5 }, VP);
+    world.setCamera({ preset: { ...preset, scale: preset.scale * 1.5 } }, VP);
     rest();
     expect(look()).not.toBe(before);
   });
@@ -384,7 +384,7 @@ describe('a badge’s picture', () => {
 describe('at a seat view', () => {
   it('a far card’s badge still ends on its own corner', () => {
     const { world, drawn, corner } = mount();
-    world.setCamera(camera(seatView(2), VP), VP);
+    world.setCamera({ preset: camera(seatView(2), VP) }, VP);
     world.frame(0);
     const p = pose({ x: 1800, y: 300, facing: Math.PI, chrome: { ...bare, pt: '2/2' } });
     world.putCard('a', p);

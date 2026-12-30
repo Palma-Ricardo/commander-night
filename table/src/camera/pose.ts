@@ -35,6 +35,10 @@ export interface CameraPose {
   viewOffset: Point;
 }
 
+/** How the table is seen: a preset, and the pose that replaces it while the free camera,
+ *  or the glide back from it, is on. */
+export interface CameraShot { preset: CameraPreset; pose?: CameraPose }
+
 /** A point on screen, its distance along the view axis, and the screen px one table
  *  unit facing the camera covers there. */
 export interface Projected extends Point { depth: number; scale: number }
