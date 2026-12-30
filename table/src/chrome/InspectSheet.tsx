@@ -24,8 +24,8 @@ export function InspectSheet() {
   // The sheet opens under the pointer, as a right-click on the canvas is let go or a
   // name in the log is clicked. A click that belongs to a press from before it opened
   // must not act on whatever is now beneath the pointer: the backdrop, or a button that
-  // happened to land there. So nothing in the sheet acts on a click until the sheet has seen a press of its own, and the backdrop only
-  // dismisses a press that *began* on it.
+  // happened to land there. So nothing in the sheet acts on a click until the sheet has
+  // seen a press of its own, and the backdrop only dismisses a press that *began* on it.
   const armed = useRef(false);
   const downOnBackdrop = useRef(false);
   useEffect(() => { armed.current = false; }, [id]);
