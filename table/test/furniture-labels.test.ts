@@ -5,7 +5,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { BrowserAdapter, CanvasTextMetrics, DOMAdapter } from 'pixi.js';
 import type { ICanvas } from 'pixi.js';
-import { camera } from '../src/camera/camera';
 import { FurnitureLabels, labelWidth, measureLabel, type LabelSpec } from '../src/scene/FurnitureLabels';
 
 beforeAll(() => {
@@ -76,13 +75,12 @@ describe('FurnitureLabels', () => {
     expect(refresh(labels, [['dup', spec('5')], ['dup', spec('9')]])).toEqual(first);
   });
 
-  it('measures and fits in world px after a projection has scaled the node', () => {
+  it('measures and fits in world px whatever the node’s scale', () => {
     const labels = new FurnitureLabels();
     const name = "Atraxa, Praetors' Voice";
     const [a] = refresh(labels, [['a', spec(name, { maxWidth: 1000 })]]);
     const width = labelWidth(a!);
-    labels.project(camera({ kind: 'table' }, { w: 640, h: 360 }));
-    expect(a!.scale.x).not.toBe(1);
+    a!.scale.set(0.25);
     expect(labelWidth(a!)).toBe(width);
 
     // Shortened when the room shrinks, and whole again once it returns.

@@ -43,9 +43,10 @@ const pose = (over: Partial<CardPose> = {}): CardPose => ({
 function mount() {
   const view3d = new View3D({ width: VP.w, height: VP.h });
   const felt = image(WORLD.w, WORLD.h);
+  const bakeFelt = vi.fn(() => felt);
   const labels: { text: string; texture: Texture }[] = [];
   const world = new World3D({
-    bakeFelt: () => felt,
+    bakeFelt,
     roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: (text: Text) => {
       const texture = image(text.text.length * 8, 10);
@@ -60,7 +61,7 @@ function mount() {
   const drawn = (): Mesh3D[] => (view3d.root.children as unknown as Mesh3D[])
     .filter(c => 'renderOrder' in c && c.visible)
     .sort((a, b) => a.renderOrder - b.renderOrder);
-  return { world, view3d, felt, labels, drawn };
+  return { world, view3d, felt, bakeFelt, labels, drawn };
 }
 
 const plate = { x: 100, y: 200, w: 300, h: 50 };
@@ -161,6 +162,41 @@ describe('World3D', () => {
     expect(meshes[0]!.renderOrder).toBe(ORDER.felt);
     expect(meshes[7]!.renderOrder).toBeLessThan(ORDER.cards);
     expect(meshes.map(m => m.material.state.depthTest)).toEqual(Array(10).fill(true));
+  });
+
+  it('bakes the felt once, whatever is drawn after', () => {
+    const { world, bakeFelt, felt, drawn } = mount();
+    for (const [i, preset] of views.entries()) {
+      world.setFurniture(model({ shapes: [{ rect: plate, fill: { color: i, alpha: 1 } }] }));
+      world.setCamera({ preset }, VP);
+      world.frame(16);
+    }
+    expect(bakeFelt).toHaveBeenCalledTimes(1);
+    expect(drawn().filter(m => (m.material as FlatMaterial).textures.baseColor === felt)).toHaveLength(1);
+  });
+
+  it('draws a still table once, and again for a new camera or furniture', () => {
+    const { world, view3d, drawn } = mount();
+    const furniture = model({ shapes: [{ rect: plate, fill: { color: 1, alpha: 1 } }] });
+    world.setFurniture(furniture);
+    world.frame(16);
+    const aim = vi.spyOn(view3d, 'setSize');
+    /** Whether the next frame puts a moved tile back, and aims the camera. */
+    const redraws = (): [boolean, boolean] => {
+      const tile = drawn()[1]!;
+      tile.position.x = -1;
+      aim.mockClear();
+      world.frame(16);
+      return [tile.position.x !== -1, aim.mock.calls.length > 0];
+    };
+    expect(redraws()).toEqual([false, false]);
+    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, { ...VP });   // the one it has
+    expect(redraws()).toEqual([false, false]);
+    world.setCamera({ preset: views[1]! }, VP);
+    expect(redraws()).toEqual([true, true]);
+    expect(redraws()).toEqual([false, false]);
+    world.setFurniture(furniture);
+    expect(redraws()).toEqual([true, true]);
   });
 
   it('draws only what the last furniture named', () => {

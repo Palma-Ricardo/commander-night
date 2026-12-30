@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  camera, rectVisible, safeArea, seatFocusRect, seatView, TABLE_VIEW, worldToScreen, screenToWorld,
-  HUD_RIGHT_OVERHANG, HUD_RIGHT_OVERHANG_COMPACT,
+  camera, rectVisible, safeArea, seatFocusRect, seatView, TABLE_VIEW,
+  HUD_RIGHT_OVERHANG, HUD_RIGHT_OVERHANG_COMPACT, type CameraPreset,
 } from '../src/camera/camera';
 import { CameraController } from '../src/camera/controller';
+import { poseOf, project, tableToWorld3d, unproject } from '../src/camera/pose';
+import type { Point, Size } from '../src/layout/types';
 import { seatQuadrantRect, WORLD } from '../src/layout/world';
 import { handBandHeight } from '../src/layout/screen';
 import { SUPPORTED_VIEWPORTS } from './helpers';
 
 const WORLD_RECT = { x: 0, y: 0, w: WORLD.w, h: WORLD.h };
+const onScreen = (preset: CameraPreset, vp: Size, p: Point) => project(poseOf(preset, vp), vp, tableToWorld3d(p))!;
 
 describe('camera framing', () => {
   it('table view fits the whole felt clear of the hand at every window size', () => {
@@ -25,7 +28,7 @@ describe('camera framing', () => {
         const quad = seatQuadrantRect(seat);
         expect(rectVisible(preset, quad, vp), `seat ${seat} @ ${vp.w}x${vp.h}`).toBe(true);
         // and strictly above the hand band (clear, not merely inside the window)
-        const bottom = worldToScreen(preset, { x: quad.x, y: quad.y + quad.h });
+        const bottom = onScreen(preset, vp, { x: quad.x, y: quad.y + quad.h });
         expect(bottom.y).toBeLessThanOrEqual(vp.h - handBandHeight(vp) + 0.001);
       }
     }
@@ -34,10 +37,10 @@ describe('camera framing', () => {
   it('frames a focused seat against the middle: the outer side sits flush to the safe area', () => {
     const vp = { w: 1920, h: 1080 };
     const area = safeArea(vp);
-    // display 0 = bottom-left, a NEAR seat → its outer corner (0, H) is the warped
+    // display 0 = bottom-left, a NEAR seat → its outer corner (0, H) is the leaned
     // extreme, so it pins exactly to the safe-area bottom-left corner.
     const p0 = camera(seatView(0), vp);
-    const bl = worldToScreen(p0, { x: 0, y: WORLD.h });
+    const bl = onScreen(p0, vp, { x: 0, y: WORLD.h });
     expect(bl.x).toBeCloseTo(area.x, 3);
     expect(bl.y).toBeCloseTo(area.y + area.h, 3);
     // display 2 = top-right, a FAR seat → the top edge is flush to the area top
@@ -47,28 +50,28 @@ describe('camera framing', () => {
     // display 2 is right-column, so it insets from the right by the compass reserve.
     const area2 = safeArea(vp, HUD_RIGHT_OVERHANG);
     const p2 = camera(seatView(2), vp);
-    const tr = worldToScreen(p2, { x: WORLD.w, y: 0 });
+    const tr = onScreen(p2, vp, { x: WORLD.w, y: 0 });
     expect(tr.y).toBeCloseTo(area2.y, 3);
     expect(tr.x).toBeLessThanOrEqual(area2.x + area2.w + 1e-6);
     const focus2 = seatFocusRect(2);
-    const flush = worldToScreen(p2, { x: focus2.x + focus2.w, y: focus2.y + focus2.h });
+    const flush = onScreen(p2, vp, { x: focus2.x + focus2.w, y: focus2.y + focus2.h });
     expect(flush.x).toBeCloseTo(area2.x + area2.w, 3);
   });
 
   it('reserves the compass for right seats only — the whole-table view stays centred', () => {
     const vp = { w: 1920, h: 1080 };
     const a = safeArea(vp);
-    // Whole table: the warped world sits with equal gaps left and right of the safe
+    // Whole table: the leaned world sits with equal gaps left and right of the safe
     // area — no compass shove (that reserve is scoped to right-column seats).
     const pt = camera(TABLE_VIEW, vp);
     const xs = [[0, 0], [WORLD.w, 0], [WORLD.w, WORLD.h], [0, WORLD.h]]
-      .map(([x, y]) => worldToScreen(pt, { x: x!, y: y! }).x);
+      .map(([x, y]) => onScreen(pt, vp, { x: x!, y: y! }).x);
     expect(Math.min(...xs) - a.x).toBeCloseTo(a.x + a.w - Math.max(...xs), 1);
     // A right-column seat (display 3, bottom-right under the clockwise §7.2 order)
     // frames a compass-overhang short of the full width, so its pile column clears
     // the HUD.
     const p3 = camera(seatView(3), vp);
-    const outer3 = worldToScreen(p3, { x: WORLD.w, y: WORLD.h }).x;
+    const outer3 = onScreen(p3, vp, { x: WORLD.w, y: WORLD.h }).x;
     expect(outer3).toBeLessThan(a.x + a.w - HUD_RIGHT_OVERHANG + 1);
   });
 
@@ -101,14 +104,14 @@ describe('camera framing', () => {
 });
 
 describe('projection round-trip', () => {
-  it('screenToWorld ∘ worldToScreen is identity for every preset', () => {
+  it('unproject ∘ project is identity for every preset', () => {
     const views = [TABLE_VIEW, seatView(0), seatView(1), seatView(2), seatView(3)];
     const pts = [{ x: 0, y: 0 }, { x: 1200, y: 760 }, { x: 2400, y: 1520 }, { x: 137, y: 902 }];
     for (const vp of SUPPORTED_VIEWPORTS) {
       for (const v of views) {
         const preset = camera(v, vp);
         for (const p of pts) {
-          const back = screenToWorld(preset, worldToScreen(preset, p));
+          const back = unproject(poseOf(preset, vp), vp, onScreen(preset, vp, p))!;
           expect(back.x).toBeCloseTo(p.x, 6);
           expect(back.y).toBeCloseTo(p.y, 6);
         }

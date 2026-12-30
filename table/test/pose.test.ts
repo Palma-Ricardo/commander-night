@@ -6,7 +6,8 @@ import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
 import { acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
-  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, unproject, type CameraPose, type Vec3,
+  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, tableToWorld3d, unproject,
+  type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { seatLayouts, WORLD } from '../src/layout/world';
@@ -29,6 +30,11 @@ const TURNED: CameraPose = {
 };
 /** Straight ahead and level, so the horizon is the screen's middle row. */
 const LEVEL: CameraPose = { ...TURNED, yaw: 0, pitch: 0, viewOffset: { x: 0, y: 0 } };
+
+it('table x is x, table y is z and height is y', () => {
+  expect(tableToWorld3d({ x: 10, y: 20 })).toEqual({ x: 10, y: 0, z: 20 });
+  expect(tableToWorld3d({ x: 10, y: 20 }, 5)).toEqual({ x: 10, y: 5, z: 20 });
+});
 
 describe('poseOf', () => {
   it('projects every preset onto the frozen pixels, at the frozen sizes', () => {

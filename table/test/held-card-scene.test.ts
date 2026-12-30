@@ -738,6 +738,27 @@ describe('a cast, all the way', () => {
     expect(boss.stanceNow).toEqual({ height: 0, yaw: 0, pitch: -Math.PI / 2 });
     expect(t.onObjectClick).not.toHaveBeenCalled();
   });
+
+  it('puts a commander back on top of its partner', () => {
+    const t = setup();
+    const partner = { ...COMMANDER, id: 'mate', name: 'Mate' };
+    t.scene.present(table(s => { s.players[0]!.commandZone = [COMMANDER, partner]; }));
+    t.scene.focusSeat(0);
+    t.run(1000);
+    const { x, y } = t.drawn('boss');
+    const there = (): string[] => t.inner.world.cardsAt({ x, y });
+    const [boss, mate] = [t.actor('boss').key, t.actor('mate').key];
+    expect(there()).toEqual([mate, boss]);
+    // The partner leaves only a rim of it to press, at the bottom right.
+    const rim = t.inner.world.cardQuad(boss)![2];
+    t.glue.pointer = { x: rim.x - 0.3, y: rim.y - 0.3 };
+    t.fire('boss', 'pointerdown');
+    t.to(800, 650);
+    expect(there()).toEqual([mate]);
+    t.release();
+    t.run(400);
+    expect(there()).toEqual([boss, mate]);
+  });
 });
 
 it('a card of the battlefield is still moved lying down', () => {

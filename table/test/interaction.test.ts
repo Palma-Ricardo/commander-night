@@ -2,7 +2,7 @@
 // highlight mapping and the click gate are asserted end-to-end against the shared
 // @night/core affordance model (affordanceFor), so the canvas highlights exactly
 // the cards the DOM grids do — that shared model is the whole point of
-// §7. Plus the quadrant hit-test (felt tap → seat) and the world→screen anchor.
+// §7. Plus the quadrant hit-test (felt tap → seat).
 
 import { describe, expect, it } from 'vitest';
 import { affordanceFor } from '@night/core/state/selectors';
@@ -10,10 +10,9 @@ import { emptyScratch, type PromptStoreState } from '@night/core/stores/prompt';
 import type { Prompt } from '@night/core/protocol/protocol';
 import {
   HL_ACTION, HL_COMBAT, HL_SOURCE, HL_TARGET,
-  highlightForAffordance, isClickable, rectContains, screenAnchor,
+  highlightForAffordance, isClickable, rectContains,
 } from '../src/scene/interaction';
 import { seatQuadrantRect } from '../src/layout/world';
-import type { CameraPreset } from '../src/camera/camera';
 
 const base = { t: 'game.prompt', seq: 1, gameId: 'g', promptId: 7, message: 'm' } as const;
 const withPending = (pending: Prompt): PromptStoreState => ({ ...emptyScratch(), pending });
@@ -85,29 +84,5 @@ describe('quadrant hit-test (felt tap → seat, §7.3)', () => {
         if (other !== seat) expect(rectContains(seatQuadrantRect(other), centre)).toBe(false);
       }
     }
-  });
-});
-
-describe('screenAnchor (§10 sceneToScreen)', () => {
-  const preset: CameraPreset = { x: 100, y: 50, scale: 0.5, tilt: 0 };
-
-  it('a world actor projects through the live camera; the ring centres on it', () => {
-    const pos = { x: 400, y: 300 };
-    const scale = 0.62;
-    const a = screenAnchor('world', pos, scale, preset);
-    expect(a.left + a.width / 2).toBeCloseTo(300);   // 400 × 0.5 + 100
-    expect(a.top + a.height / 2).toBeCloseTo(200);   // 300 × 0.5 + 50
-    // width = native 200 × placement scale × camera scale
-    expect(a.width).toBeCloseTo(200 * scale * preset.scale);
-    expect(a.height).toBeCloseTo(280 * scale * preset.scale);
-  });
-
-  it('a screen actor (the hand) ignores the camera entirely', () => {
-    const pos = { x: 960, y: 900 };
-    const scale = 0.6;
-    const a = screenAnchor('screen', pos, scale, preset);
-    expect(a.left + a.width / 2).toBeCloseTo(pos.x);
-    expect(a.top + a.height / 2).toBeCloseTo(pos.y);
-    expect(a.width).toBeCloseTo(200 * scale);      // no camera factor
   });
 });

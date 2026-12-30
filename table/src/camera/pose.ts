@@ -1,6 +1,6 @@
 // The camera as a pose in the room: where the eye is, which way it looks and how wide
-// it sees. A 2D preset (camera.ts) is one of these, looking straight up the table, and
-// `project` then agrees with `worldToScreen`; any other yaw and pitch is equally valid.
+// it sees. A preset (camera.ts) is one of these, looking straight up the table (`poseOf`);
+// any other yaw and pitch is equally valid. Everything on the table is projected here.
 // No Pixi and no @pixi/3d here: all of it is tested in node.
 //
 // Axes (right-handed, y up, one unit = one table px):
@@ -9,18 +9,24 @@
 //   z = table y   → toward the viewer at yaw 0 (the near, bottom edge of the table)
 // The origin stays at the table's own origin; nothing is re-centered.
 //
-// From `warp()`: with (dx, dy) measured from the table center and D = 1500, a
-// point lands at (dx, dy·cos tilt)·D / (D − dy·sin tilt), then is scaled by
-// `scale` and placed by (x, y). A camera D from the center, raised `tilt` from
-// straight down toward the near edge, has depth D − dy·sin tilt and camera-up
-// offset −dy·cos tilt, so it matches with a focal length of D·scale screen px,
-// and its axis lands where the table center does in 2D.
+// A preset's camera is D = 1500 from the table center and looks at it, raised `tilt` from
+// straight down toward the near edge. With (dx, dy) measured from the center, a table point
+// is D − dy·sin tilt deep and −dy·cos tilt above the axis. A focal length of D·scale screen
+// px then gives the center the preset's `scale`, and the picture is slid to put the center
+// at (x, y) + scale·center.
 
 import type { Point, Size } from '../layout/types';
 import { WORLD } from '../layout/world';
 import type { CameraPreset } from './camera';
 
 export interface Vec3 { x: number; y: number; z: number }
+
+/** A table point, `height` above the felt. A card's `lift` is not a height: it slides the
+ *  card toward the far edge in the felt's plane, so that is
+ *  `tableToWorld3d({ x: p.x, y: p.y - lift })`. */
+export function tableToWorld3d(p: Point, height = 0): Vec3 {
+  return { x: p.x, y: height, z: p.y };
+}
 
 export interface CameraPose {
   eye: Vec3;
@@ -46,10 +52,10 @@ export interface Projected extends Point { depth: number; scale: number }
 export const NEAR = 20;
 export const FAR = 15000;
 
-/** Eye distance of a preset, in table px. Must equal `PERSP_D` in camera.ts. */
+/** Eye distance of a preset, in table px. Larger is a gentler perspective; chosen by eye. */
 const EYE_DISTANCE = 1500;
 
-/** The pose that puts every table point on the pixel `preset` does. */
+/** The camera that `preset` describes. */
 export function poseOf(preset: CameraPreset, viewport: Size): CameraPose {
   const { x, y, scale, tilt } = preset;
   const cx = WORLD.w / 2;

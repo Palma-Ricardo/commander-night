@@ -1,9 +1,9 @@
 // Where each view of the camera puts the felt, as numbers: nothing computes them here, so
-// whatever projects the table has to land on them. They were written down from
-// `worldToScreen`, the hand-made projection that the 3D camera replaces.
+// whatever projects the table has to land on them. They were written down from the 2D
+// table's own projection, which shared no code with the 3D camera's.
 
 import { describe, expect, it } from 'vitest';
-import { camera, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, project } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
@@ -130,15 +130,13 @@ const FRAMING: [string, Size, [keyof typeof VIEWS, [number, number][]][]][] = [
 
 describe.each(FRAMING)('the framing at %s', (_, vp, views) => {
   it.each(views)('of %s', (view, want) => {
-    const preset = camera(VIEWS[view], vp);
-    const pose = poseOf(preset, vp);
+    const pose = poseOf(camera(VIEWS[view], vp), vp);
     expect(want).toHaveLength(FELT.length);
     FELT.forEach((p, i) => {
       const [x, y] = want[i]!;
-      for (const got of [worldToScreen(preset, p), project(pose, vp, { x: p.x, y: 0, z: p.y })!]) {
-        expect(got.x).toBeCloseTo(x, 6);
-        expect(got.y).toBeCloseTo(y, 6);
-      }
+      const got = project(pose, vp, { x: p.x, y: 0, z: p.y })!;
+      expect(got.x).toBeCloseTo(x, 6);
+      expect(got.y).toBeCloseTo(y, 6);
     });
   });
 });

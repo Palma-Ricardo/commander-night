@@ -112,10 +112,10 @@ const PILE_W = CARD_TEX.w * PILE_SCALE;          // 84
 const PILE_GAP = 16;             // vertical gap between piles in the column
 const PILE_LABEL_GAP = 24;       // pile bottom → its count label baseline
 // Per-card thickness step for a stacked pile. The vertical step is toward the far
-// (top, small-y) edge — "away from the camera" — so under the perspective warp the
-// stack recedes into height. The lateral step points *outward*, toward the pile's
+// (top, small-y) edge — "away from the camera" — so in perspective
+// the stack recedes into height. The lateral step points *outward*, toward the pile's
 // own corner (its sign flips with the seat side), so each card peeks out on the
-// away-and-outward side the way the warp leans it. A single fixed +x only lined up
+// away-and-outward side the way perspective leans it. A single fixed +x only lined up
 // at the top-right corner and skewed the other three; pure -y killed the peek and
 // read flat. Outward-per-corner gives every pile the top-right's convincing lean.
 const PILE_STEP_AWAY = 2.2;      // world px per card toward the far edge (recession)
@@ -679,7 +679,7 @@ function layoutPile(
   const anchor = seat.piles[zone];
   const outward = seat.corner.left ? -1 : 1;   // toward this pile's own outer corner
   // Newest last renders on top (added later); each card steps away from the camera
-  // (toward the far edge) and outward toward its corner, so the warp reads the stack
+  // (toward the far edge) and outward toward its corner, so perspective reads the stack
   // as height and each card peeks out on the away-and-outward side. The step caps so
   // a deep pile can't climb into the zone above (the label carries true size).
   cards.forEach((card, i) => {

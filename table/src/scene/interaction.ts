@@ -1,12 +1,11 @@
 // The Pixi-free half of table interaction (design §7/§10). Kept out of TableScene
 // — which imports pixi.js and so cannot load in the vitest node env — so the
-// affordance→highlight mapping, the quadrant hit-test, and the world→screen
-// anchor projection are all unit-testable headlessly, exactly as the T2 director
-// keeps its clock Pixi-free. TableScene composes these with live actors + camera.
+// affordance→highlight mapping and the hit tests on boxes are unit-testable headlessly,
+// exactly as the T2 director keeps its clock Pixi-free. TableScene composes these with
+// live actors + camera.
 
 import type { Affordance } from '@night/core/state/selectors';
-import { worldToScreen, type CameraPreset } from '../camera/camera';
-import type { ActorSpace, Point, Rect, Size } from '../layout/types';
+import type { Point, Rect, Size } from '../layout/types';
 
 /** An affordance highlight the scene paints on an interactive actor (§7): a
  *  coloured ring, plus a selected fill for a chosen target. Pixi-free. */
@@ -17,7 +16,7 @@ export interface HighlightSpec { color: number; selected?: boolean; dim?: boolea
 export interface ScreenAnchor { left: number; top: number; width: number; height: number }
 
 /** How the render layer maps an actor's own space to the screen for the current
- *  frame (T4 perspective). `toScreen` warps + places a point (identity for the
+ *  frame (T4 perspective). `toScreen` projects a point (identity for the
  *  screen-space hand); `scaleAt` is the linear screen-scale factor there
  *  (`preset.scale × depth` for a world actor, 1 for a screen actor) — used to size
  *  a card's chrome and affordance ring, which billboard rather than keystone. Where
@@ -35,8 +34,6 @@ export const HL_ACTION = 0x9ece6a;
 export const HL_TARGET = 0x7aa2f7;
 export const HL_SOURCE = 0xe0af68;
 export const HL_COMBAT = 0xf7768e;
-
-const CARD_NATIVE = { w: 200, h: 280 } as const;   // native table-tier px (world.ts CARD_TEX)
 
 /** The ring an affordance paints on the felt. Undefined ⇒ no highlight — either
  *  no affordance, or manaOnly, which is never a click target (context menu only,
@@ -73,17 +70,4 @@ export function clipToWindow(b: ScreenAnchor, { w, h }: Size): ScreenAnchor | un
   const left = Math.max(0, b.left), top = Math.max(0, b.top);
   const width = Math.min(w, b.left + b.width) - left, height = Math.min(h, b.top + b.height) - top;
   return width > 0 && height > 0 ? { left, top, width, height } : undefined;
-}
-
-/** The on-screen rect of a card actor, for anchoring a DOM hover preview (§10
- *  sceneToScreen). World actors project through the live camera; the screen-space
- *  hand does not. `pos` is the actor's current (animated) position, `scale` its
- *  placement scale relative to the native 200×280 face. */
-export function screenAnchor(space: ActorSpace, pos: Point, scale: number, preset: CameraPreset): ScreenAnchor {
-  const world = space === 'world';
-  const s = world ? scale * preset.scale : scale;
-  const c = world ? worldToScreen(preset, pos) : pos;
-  const w = CARD_NATIVE.w * s;
-  const h = CARD_NATIVE.h * s;
-  return { left: c.x - w / 2, top: c.y - h / 2, width: w, height: h };
 }
