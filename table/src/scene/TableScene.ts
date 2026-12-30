@@ -198,6 +198,9 @@ export class TableScene implements DirectorSink {
   /** How much of the fan is seen: it is there with the free camera only, and takes the
    *  pointer only when it is all there. */
   private fanFade = 0;
+  /** Whether its cards have the table's own faces, which are asked for only when the fan is to
+   *  be seen. Until then each has the row's, and keeps nothing else in memory. */
+  private fanDressed = false;
   private mySeat: SeatLayout | undefined;
   /** How much of the row is seen: it makes way for the fan while the free camera is held. */
   private rowFade = 1;
@@ -814,7 +817,7 @@ export class TableScene implements DirectorSink {
   /** Send its card in the fan to its place. A new one comes from `from`, or is there at once. */
   private placeInFan(actor: CardActor, durationMs: number, from?: Transform & { stance: Stance }): void {
     const place = this.fanPlace(actor);
-    const face = this.faceNow(actor, 'world');
+    const face = this.fanFace(actor);
     let mirror = this.handMirrors.get(actor.key);
     if (mirror === undefined) {
       mirror = new CardActor(actor.key, actor.objectId, face);
@@ -825,6 +828,11 @@ export class TableScene implements DirectorSink {
     mirror.setTexture(face);
     mirror.back = this.textures.faceDown();
     mirror.animateTo(place, durationMs);
+  }
+
+  /** What a card of the row wears in the fan. */
+  private fanFace(actor: CardActor): Texture {
+    return this.fanDressed ? this.faceNow(actor, 'world') : actor.faceTexture;
   }
 
   /** Bring the fan in step with the row, whose cards have been sent to new places. */
@@ -902,6 +910,10 @@ export class TableScene implements DirectorSink {
     const fan = this.fanFadeTarget();
     this.fanFade = toward(this.fanFade, fan, FAN_FADE_MS);
     this.world.offersHand = fan === 1 && this.fanFade === 1;
+    const dressed = fan === 1 || this.fanFade > 0;
+    if (dressed === this.fanDressed) return;
+    this.fanDressed = dressed;
+    for (const [key, mirror] of this.handMirrors) mirror.setTexture(this.fanFace(this.actors.get(key)!));
   }
 
   /** How far the placards should be from their places. The free camera can turn the pile
@@ -1580,7 +1592,7 @@ export class TableScene implements DirectorSink {
       if (a.card === undefined || !a.placement.faceUp) continue;
       a.setTexture(this.faceNow(a));
       this.stackMirrors.get(a.key)?.setTexture(this.faceNow(a, 'screen'));
-      this.handMirrors.get(a.key)?.setTexture(this.faceNow(a, 'world'));
+      this.handMirrors.get(a.key)?.setTexture(this.fanFace(a));
     }
   }
 
@@ -1590,7 +1602,7 @@ export class TableScene implements DirectorSink {
     const used = new Set<TextureSource>(this.world.texturesInUse());
     for (const a of this.actors.values()) used.add(a.faceTexture.source);
     for (const a of this.stackMirrors.values()) used.add(a.faceTexture.source);
-    for (const a of this.handMirrors.values()) used.add(a.faceTexture.source);    // also while the fan is hidden
+    for (const a of this.handMirrors.values()) used.add(a.faceTexture.source);
     for (const a of this.carouselActors.values()) used.add(a.faceTexture.source);
     return used;
   }
