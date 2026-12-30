@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { appActions, appRenderer, appScryfall, appStores } from '../app';
 import { pendingTaps } from '@night/core/state/quicktap';
 import { findObject } from '@night/core/state/selectors';
-import { startProbe, type RendererKind } from '../render/world3d/load';
+import type { RendererKind } from '../render/world3d/load';
 import { TableScene } from '../scene/TableScene';
 import { toggleBrowse } from '../scene/carousel-store';
 import { objectClick } from './interact';
@@ -30,9 +30,6 @@ import { followTable } from './table-feed';
 import { pixiPlayer } from '../audio/pixi-player';
 import { createSoundBoard, paintCues } from '../audio/sound-board';
 
-/** `?renderer=3d&probe=1`: the temporary 3D test table (render/world3d/probe.ts). */
-const PROBE = new URLSearchParams(location.search).get('probe') === '1';
-
 export function TableCanvas(): React.JSX.Element {
   // Known at once in 2D; in 3D, once the library has loaded.
   const [renderer, setRenderer] = useState(typeof appRenderer === 'string' ? appRenderer : undefined);
@@ -41,26 +38,7 @@ export function TableCanvas(): React.JSX.Element {
   }, []);
 
   if (renderer === undefined) return <div className="table-canvas" />;
-  return renderer === '3d' && PROBE ? <ProbeCanvas onFail={() => setRenderer('2d')} /> : <SceneCanvas renderer={renderer} />;
-}
-
-function ProbeCanvas({ onFail }: { onFail: () => void }): React.JSX.Element {
-  const hostRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let disposed = false;
-    let unmount: (() => void) | undefined;
-    void startProbe(hostRef.current!, onFail).then(stop => {
-      if (disposed) stop?.();
-      else unmount = stop;
-    });
-    return () => {
-      disposed = true;
-      unmount?.();
-    };
-  }, []);
-
-  return <div className="table-canvas" ref={hostRef} />;
+  return <SceneCanvas renderer={renderer} />;
 }
 
 function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Element {

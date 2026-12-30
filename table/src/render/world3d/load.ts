@@ -81,16 +81,3 @@ function canDraw3d(renderer: Renderer): boolean {
   if (renderer.type === RendererType.WEBGL) return (renderer as WebGLRenderer).context.webGLVersion === 2;
   return renderer.type === RendererType.WEBGPU;
 }
-
-/** TEMPORARY (E4a task 1): loads and mounts the 3D probe, and returns its teardown.
- *  When it can't start, warns and calls `fallBack` instead. */
-export async function startProbe(host: HTMLElement, fallBack: () => void): Promise<(() => void) | undefined> {
-  try {
-    const { mountProbe } = await import('./probe');
-    return await mountProbe(host);
-  } catch (err) {
-    console.warn('[3d] could not start the 3D probe, using the 2D table', err);
-    fallBack();
-    return undefined;
-  }
-}

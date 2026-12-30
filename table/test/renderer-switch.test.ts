@@ -2,10 +2,9 @@
 // `renderer=3d` is the 2D table, and a failed load is a warning, never a throw.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadPixi3d, rendererFromUrl, resolveRenderer, startProbe } from '../src/render/world3d/load';
+import { loadPixi3d, rendererFromUrl, resolveRenderer } from '../src/render/world3d/load';
 
 vi.mock('@pixi/3d', () => { throw new Error('chunk missing'); });
-vi.mock('../src/render/world3d/probe', () => { throw new Error('chunk missing'); });
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -35,15 +34,5 @@ describe('resolveRenderer', () => {
   it('falls back to 2D when the 3D library cannot be loaded', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(resolveRenderer('?renderer=3d')).resolves.toBe('2d');
-  });
-});
-
-describe('startProbe', () => {
-  it('falls back to the 2D table and warns once when the probe cannot start', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fallBack = vi.fn();
-    await expect(startProbe({} as HTMLElement, fallBack)).resolves.toBeUndefined();
-    expect(fallBack).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
