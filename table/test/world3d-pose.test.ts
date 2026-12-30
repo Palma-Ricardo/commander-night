@@ -408,7 +408,7 @@ describe('the scene at a pose', () => {
     })), 'p1', {
       stack: [{ id: 'howl', controllerId: 'p1', kind: 'ability', text: ['Howl'], card: { ...mkCreature(), id: 'p1-bear' }, targets: ['p3-bear', 'p1'] }],
     });
-    const t = mountScene(cardFace(), { renderer: '3d', world: mount().world });
+    const t = mountScene(cardFace(), { world: mount().world });
     t.scene.present(state, [{ k: 'stackLink', stackId: 'howl', objectId: 'p1-bear' }]);
     t.scene.showTable();
     t.settle();
@@ -469,7 +469,7 @@ describe('the pointer at a pose', () => {
     const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, {
       human: id === 'p1', battlefield: id === 'p1' ? [creature('left'), creature('right')] : [],
     })), 'p1');
-    const t = mountScene(cardFace(), { renderer: '3d', world: mount().world });
+    const t = mountScene(cardFace(), { world: mount().world });
     t.scene.setSpots(SPOTS, 0);
     t.scene.present(state);
     t.scene.showTable();
@@ -549,12 +549,6 @@ describe('the pointer at a pose', () => {
     t.scene.scene().setPose!(around(Math.PI, -0.8, -4000));   // looking away from the table
     t.inner.director.tick(16);
     expect(t.scene.anchorFor('left')).toBeUndefined();
-  });
-
-  it('is the harness’s pose only on the 3D table', () => {
-    const t = mountScene(cardFace());
-    t.scene.scene().setPose!(INSIDE);
-    expect(t.scene.scene().camera!.pose).toBeUndefined();
   });
 });
 

@@ -1,29 +1,22 @@
 // Flying the camera over the 3D table, from the mouse and the keys to the pose, on a scene
 // in node. What `mount` listens for is reported here by calling what it calls.
 
-import { View3D } from '@pixi/3d';
 import type { GameState } from '@night/core';
-import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { basis, CAMERA_SWING_MS, poseOf, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
-import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
-import type { RendererKind } from '../src/render/world3d/load';
+import { SETTLE_MS } from '../src/render/world3d/World3D';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { LOOK_WHEEL_STEP } from '../src/scene/look';
 import type { TableScene } from '../src/scene/TableScene';
 import { ROW_FADE_MS } from '../src/tuning';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
 
 const VP = { w: 1920, h: 1080 };
-const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
-const world3d = (): World3D => new World3D({
-  bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image, bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
-}, () => new View3D({ width: VP.w, height: VP.h }));
 
 /** p1 is me. The hand is too long to show all of it. */
 const board = (active = 'p1'): GameState => {
@@ -45,8 +38,8 @@ interface Glue {
   scrollHandBy(dir: number): boolean;
 }
 
-function fly(renderer: RendererKind = '3d') {
-  const t = mountScene(cardFace(), renderer === '3d' ? { renderer, world: world3d() } : {});
+function fly() {
+  const t = mountScene(cardFace(), { world: world3d(VP.w, VP.h) });
   const calls = { onInspect: vi.fn(), onObjectClick: vi.fn(), onObjectHover: vi.fn(), onFocusSeat: vi.fn(), onCameraView: vi.fn() };
   Object.assign(t.scene, calls);
   const glue = t.scene as unknown as Glue;
@@ -301,10 +294,6 @@ describe('the right button', () => {
       expect([t.inner.director.isFree(), t.inner.director.isFollowing()]).toEqual([false, true]);
       expect(t.scene.leaveFreeCamera()).toBe(false);
     }
-    const flat = fly('2d');
-    flat.press({ x: 5, y: 500 });
-    flat.move({ x: 105, y: 500 });
-    expect(flat.scene.leaveFreeCamera()).toBe(false);
   });
 
   it('stays where it is when it ends, and leaves the keys alone', () => {
@@ -319,19 +308,10 @@ describe('the right button', () => {
     expect(t.scene.lookKey('KeyW', true)).toBe(false);
   });
 
-  it('is nothing to a pen, to another button or to the 2D table', () => {
+  it('is nothing to a pen or to another button', () => {
     const t = fly();
     expect(t.glue.lookDown({ button: 2, pointerType: 'pen' }, { x: 5, y: 5 })).toBe(false);
     expect(t.glue.lookDown({ button: 0, pointerType: 'mouse' }, { x: 5, y: 5 })).toBe(false);
-    const flat = fly('2d');
-    const p = flat.middle('p1-bear');
-    expect(flat.press(p, 'p1-bear')).toBe(false);
-    flat.move(by(p, 40));
-    flat.move(p);
-    expect(flat.scene.lookKey('KeyA', true)).toBe(false);
-    flat.release('p1-bear');
-    expect(flat.pose()).toBeUndefined();
-    expect(flat.onInspect).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -351,16 +331,14 @@ describe('the camera’s state', () => {
     expect(t.scene.scene().camera!.free).toBeUndefined();
   });
 
-  it('is from their own side for a far seat, on the 3D table only', () => {
-    for (const [renderer, yaw] of [['3d', Math.PI], ['2d', undefined]] as const) {
-      const t = fly(renderer);
-      t.scene.present(board('p3'));
-      t.scene.releaseCamera();
-      t.run(CAMERA_SWING_MS + 50);
-      expect(t.pose()?.yaw).toBe(yaw);
-      expect(t.inner.director.cameraView()).toEqual(seatView(2));
-      expect(t.onCameraView).toHaveBeenLastCalledWith(seatView(2), true, false);
-    }
+  it('is from their own side for a far seat', () => {
+    const t = fly();
+    t.scene.present(board('p3'));
+    t.scene.releaseCamera();
+    t.run(CAMERA_SWING_MS + 50);
+    expect(t.pose()?.yaw).toBe(Math.PI);
+    expect(t.inner.director.cameraView()).toEqual(seatView(2));
+    expect(t.onCameraView).toHaveBeenLastCalledWith(seatView(2), true, false);
   });
 
   it('is still once a swing is over, and not before', () => {
@@ -391,14 +369,5 @@ describe('the harness’s `animating`', () => {
     expect(animating()).toBe(true);
     t.run(SETTLE_MS);
     expect(animating()).toBe(false);
-  });
-
-  it('is no longer than the cards’ on the 2D table, whose camera needs no such thing', () => {
-    const t = fly('2d');
-    t.scene.focusSeat(1);
-    for (let i = 0; i < 30; i++) {
-      t.glue.tick(16);
-      expect([t.scene.scene().animating, t.inner.world.sharpening]).toEqual([false, false]);
-    }
   });
 });

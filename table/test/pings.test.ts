@@ -2,17 +2,15 @@
 // which entries of the pings store still need drawing.
 
 import { createPingsStore, seatColor, type Ping, type PingTarget } from '@night/core';
-import { View3D } from '@pixi/3d';
-import { Texture, TextureSource } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worldToScreen } from '../src/camera/camera';
 import { followPings } from '../src/chrome/pings';
 import { seatPointToWorld } from '../src/layout/seat-point';
+import { PLACARD_SLIDE } from '../src/layout/stack-pile';
 import { seatLayouts, WORLD } from '../src/layout/world';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { Effects } from '../src/render/Effects';
-import { World3D } from '../src/render/world3d/World3D';
 import { fourSeats, mkCard } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
@@ -47,12 +45,7 @@ function table() {
 
 /** My hand floats in sight of a camera in my chair. */
 function table3d() {
-  const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
-  const world = new World3D({
-    bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image,
-    bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
-  }, () => new View3D({ width: 1920, height: 1080 }));
-  const m = mountScene(cardFace(), { renderer: '3d', world });
+  const m = mountScene(cardFace());
   const state = fourSeats();
   state.me.hand = [mkCard('Shock', ['INSTANT'], { id: 'mine' })];
   m.scene.present(state, []);
@@ -138,9 +131,10 @@ describe('showPing', () => {
 
   it('ripples on the placard of the pinger for a card with no place on the felt', () => {
     const { calls, state } = shown(() => ({ card: 'gone' }));
-    const { placard } = seatLayouts(state).find(s => s.player.id === 'p3')!;
+    const { placard, corner } = seatLayouts(state).find(s => s.player.id === 'p3')!;
+    expect(corner.left).toBe(false);   // so the pile at the center has pushed it to the right
     expect(calls).toEqual([[
-      { x: placard.x + placard.w / 2, y: placard.y + placard.h / 2 }, seatColor(state, 'p3'),
+      { x: placard.x + PLACARD_SLIDE + placard.w / 2, y: placard.y + placard.h / 2 }, seatColor(state, 'p3'),
     ]]);
   });
 

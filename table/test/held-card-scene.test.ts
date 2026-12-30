@@ -1,7 +1,6 @@
 // A hand card or the commander dragged over the 3D table, on a scene in node: above the
 // hand's band it is a card of that table, held square to the camera under the pointer.
 
-import { View3D } from '@pixi/3d';
 import type { GameEvent, GameState, Id, PromptStoreState, StackItem } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
 import { EventBoundary, Texture, TextureSource, type Container, type Graphics } from 'pixi.js';
@@ -9,12 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMERA_SWING_MS } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
-import type { RendererKind } from '../src/render/world3d/load';
-import { World3D } from '../src/render/world3d/World3D';
 import { setHandOffset } from '../src/scene/carousel-store';
 import { DRAG_HOME_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
 beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(1000); });
@@ -23,11 +20,6 @@ afterEach(() => { vi.restoreAllMocks(); setHandOffset(0); });
 const VP = { w: 1600, h: 900 };
 const LINE = 702;                       // the hand band's top
 const CARD = { w: 200 * 198 * 0.9 / 280, h: 198 * 0.9 };   // in the row: 127.3 × 178.2
-const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
-const world3d = (): World3D => new World3D({
-  bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image,
-  bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
-}, () => new View3D({ width: VP.w, height: VP.h }));
 
 const HAND = ['a', 'b', 'c', 'd'];
 const COMMANDER = { ...mkCreature('Boss'), id: 'boss', kind: 'commander' as const };
@@ -60,8 +52,8 @@ interface Glue {
   lookDown(e: object, p: Point): boolean; lookMove(e: object, p: Point): boolean;
 }
 
-function setup({ renderer = '3d' as RendererKind, prompt = PRIORITY } = {}) {
-  const t = mountScene(cardFace(), renderer === '3d' ? { renderer, world: world3d() } : {});
+function setup({ prompt = PRIORITY } = {}) {
+  const t = mountScene(cardFace(), { world: world3d(VP.w, VP.h) });
   const onObjectClick = vi.fn(), onReorderHand = vi.fn((order: Id[]) => t.scene.setHandOrder(order));
   Object.assign(t.scene, { onObjectClick, onReorderHand });
   (t.inner.app as { screen: object }).screen = { width: VP.w, height: VP.h };
@@ -89,7 +81,7 @@ function setup({ renderer = '3d' as RendererKind, prompt = PRIORITY } = {}) {
     const screen = a.space === 'screen' && glue.screenActors.children.includes(a.view);
     const stray = a.space === 'world' && glue.screenActors.children.includes(a.view);
     const inFan = glue.handMirrors.has(a.key);
-    expect(inFan, `${id} is in the fan while it is in the row`).toBe(renderer === '3d' && screen && a.placement.zone === 'hand');
+    expect(inFan, `${id} is in the fan while it is in the row`).toBe(screen && a.placement.zone === 'hand');
     if (inFan) expect(cards3d()!.has(a.key), `${id} is on the table while the fan shows it`).toBe(glue.fanShown.has(a.key));
     const onTable = !inFan && cards3d()?.has(a.key) === true;
     expect(stray, `${id} left its sprite behind`).toBe(false);
@@ -298,17 +290,6 @@ describe('the swap line', () => {
     t.to(800, 740);
     t.to(800, 600);
     expect(drawn).toHaveBeenCalledTimes(3);
-  });
-
-  it('leaves the 2D table as it was', () => {
-    const t = setup({ renderer: '2d' });
-    t.press('b');
-    for (const y of [700, 650, 300]) {
-      t.to(800, y);
-      expect(t.actor('b').space).toBe('screen');
-      expect(t.actor('b').pos).toEqual({ x: 800, y });
-      expect(t.actor('b').placement).not.toHaveProperty('layer');
-    }
   });
 });
 

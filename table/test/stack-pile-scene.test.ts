@@ -1,33 +1,26 @@
 // The stack on the 3D table, on a scene in node: the cards lie in a pile at the table's
 // center, and the pile on the screen mirrors them.
 
-import { View3D, type Mesh3D } from '@pixi/3d';
+import type { Mesh3D } from '@pixi/3d';
 import type { GameEvent, GameState, Id, PromptStoreState, StackItem } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
-import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { seatView } from '../src/camera/camera';
 import { CAMERA_SWING_MS, turnBetween } from '../src/camera/pose';
+import { layoutScreen } from '../src/layout/screen';
 import { PLACARD_SLIDE_MS, pilePlace } from '../src/layout/stack-pile';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { WorldEffects } from '../src/render/world/WorldRenderer';
-import type { RendererKind } from '../src/render/world3d/load';
 import { ORDER } from '../src/render/world3d/surfaces';
-import { World3D } from '../src/render/world3d/World3D';
 import { HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { boxOnScreen, cardFace, image, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
 
 const VP = { w: 1600, h: 900 };
 const CENTER = { x: 1258, y: 818 };
-const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
-const world3d = (labelTexture: () => Texture = image): World3D => new World3D({
-  bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture,
-  bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
-}, () => new View3D({ width: VP.w, height: VP.h }));
 
 const spell = (id: string, o: Partial<StackItem> = {}): StackItem =>
   ({ id: `s-${id}`, kind: 'spell', controllerId: 'p1', text: [], card: mkCard(id, ['INSTANT'], { id }), ...o });
@@ -60,8 +53,8 @@ interface Glue {
   endDrag(e: object): void;
 }
 
-function setup(state: GameState, { hidden = false, renderer = '3d' as RendererKind, labelTexture = image } = {}) {
-  const t = mountScene(cardFace(), renderer === '3d' ? { renderer, world: world3d(labelTexture) } : {});
+function setup(state: GameState, { hidden = false, labelTexture = () => image() } = {}) {
+  const t = mountScene(cardFace(), { world: world3d(VP.w, VP.h, { labelTexture }) });
   const calls = { onObjectClick: vi.fn(), onObjectHover: vi.fn(), onPointTarget: vi.fn() };
   Object.assign(t.scene, calls);
   (t.inner.app as { screen: object }).screen = { width: VP.w, height: VP.h };
@@ -118,24 +111,25 @@ describe('where the pile is', () => {
     expect(t.scene.scene().animating).toBe(false);
   });
 
-  it('is mirrored exactly as the 2D table’s pile is: shown, hidden and spread', () => {
-    const flat = setup(table(spells(4)), { renderer: '2d' });
-    const deep = setup(table(spells(4)));
-    for (const act of [
-      () => {},
-      (t: typeof deep) => t.scene.setStackHidden(true),
-      (t: typeof deep) => t.scene.setPrompt(asking(['c1'])),
-    ]) {
-      for (const t of [flat, deep]) { act(t); t.run(1000); }
-      for (let i = 0; i < 4; i++) {
-        near(rect(deep.seen(`c${i}`).screen), rect(flat.seen(`c${i}`).screen), 1e-6);
-        expect(flat.seen(`c${i}`).world).toBeUndefined();
-        expect(deep.seen(`c${i}`)).toMatchObject({ x: 1258, y: pilePlace(4, i, 0).y });
+  it('is mirrored where the pile on the screen is laid out: shown, hidden and spread', () => {
+    const t = setup(table(spells(4)));
+    const stack = table(spells(4));
+    for (const [act, shown, spread] of [
+      [() => {}, true, false],
+      [() => t.scene.setStackHidden(true), false, false],
+      [() => t.scene.setPrompt(asking(['c1'])), true, true],
+    ] as const) {
+      act();
+      t.run(1000);
+      const places = layoutScreen(stack, VP, 0, spread, 0, [], shown);
+      expect(places).toHaveLength(4);
+      for (const [i, { placement }] of places.entries()) {
+        near(rect(t.seen(`c${i}`).screen), rect(boxOnScreen(placement)), 1e-6);
+        expect(t.seen(`c${i}`)).toMatchObject({ x: 1258, y: pilePlace(4, i, 0).y });
       }
-      expect(deep.scene.scene().animating).toBe(false);
+      expect(t.scene.scene().animating).toBe(false);
     }
-    expect(flat.glue.stackMirrors.size).toBe(0);
-    expect(deep.seen('p1-bear').world).toBeUndefined();
+    expect(t.seen('p1-bear').world).toBeUndefined();
   });
 
   it('leaves the pile alone when only the mirrors move', () => {
@@ -327,20 +321,18 @@ describe('the placards make room for the pile', () => {
     expect(xs(bare)).toEqual(HOME);
   });
 
-  it('at once with reduced motion, and never on the 2D table', () => {
+  it('at once with reduced motion', () => {
     const t = setup(table());
     (t.scene as unknown as { reducedMotion: boolean }).reducedMotion = true;
     t.scene.present(table(spells(1)));
     expect(xs(t)).toEqual(APART);
-    const flat = setup(table(spells(2)), { renderer: '2d' });
-    expect(xs(flat)).toEqual(HOME);
   });
 
   it.each([
     ['a preset', undefined],
     ['a free pose close by', { eye: { x: 1758, y: 400, z: 818 }, yaw: Math.PI / 2, pitch: -0.6, fovY: 0.9 }],
   ])('without a label rastered again, at %s', (_, pose) => {
-    const labelTexture = vi.fn(image);
+    const labelTexture = vi.fn(() => image());
     const t = setup(table(), { labelTexture, hidden: true });   // no mirror, so the camera stands still
     if (pose !== undefined) t.scene.scene().setPose!(pose);
     t.run(2000);
@@ -431,14 +423,14 @@ describe('the placards and the viewport panel beside an open log', () => {
     });
 
   it('move the camera in no other case', () => {
-    const shotOf = (stack: StackItem[], { log = LOG, seat = 0, hidden = true, renderer = '3d' as RendererKind } = {}) => {
-      const t = setup(table(stack), { hidden, renderer });
+    const shotOf = (stack: StackItem[], { log = LOG, seat = 0, hidden = true } = {}) => {
+      const t = setup(table(stack), { hidden });
       t.scene.setLogInset(log);
       if (seat >= 0) t.scene.focusSeat(seat); else t.scene.showTable();
       t.run(1000);
       return t.inner.director.lookFrom();
     };
-    for (const how of [{ log: 0 }, { seat: 1 }, { seat: 3 }, { seat: -1 }, { renderer: '2d' as const }]) {
+    for (const how of [{ log: 0 }, { seat: 1 }, { seat: 3 }, { seat: -1 }]) {
       expect(shotOf(spells(1), how), JSON.stringify(how)).toEqual(shotOf([], how));
     }
   });

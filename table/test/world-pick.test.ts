@@ -1,8 +1,7 @@
 // What is under a point on the table: the shared geometry, the 2D renderer's answer
 // from it, and the scene's.
 
-import { View3D } from '@pixi/3d';
-import { Texture, TextureSource } from 'pixi.js';
+import { Texture } from 'pixi.js';
 import type { GameState, Id, PromptStoreState } from '@night/core';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
@@ -14,10 +13,9 @@ import { seatLayouts, WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { cardQuad, pickCard, pointInQuad, type Quad } from '../src/render/world/geometry';
 import { World2D } from '../src/render/world/World2D';
-import { World3D } from '../src/render/world3d/World3D';
 import type { Projector } from '../src/scene/interaction';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { cardFace, image, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
 
@@ -125,17 +123,12 @@ describe('World2D', () => {
 describe('World3D.pick', () => {
   const VP = { w: 1600, h: 900 };
   const PRESET = camera(TABLE_VIEW, VP);
-  const image = (w = 200, h = 280): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
   const mount = () => {
-    const world = new World3D({
-      bakeFelt: () => image(), roomImages: () => ({ floor: image(), wall: image() }), labelTexture: () => image(8, 8),
-      bake: () => ({ texture: image(8, 8), rect: { x: 0, y: 0, w: 8, h: 8 } }),
-      resolution: () => 1, now: () => 0, lookHeld: () => false,
-    }, () => new View3D({ width: VP.w, height: VP.h }));
+    const world = world3d(VP.w, VP.h);
     world.setCamera({ preset: PRESET }, VP);
     return world;
   };
-  const texture = image();
+  const texture = cardFace();
   const AIR = { x: 1200, y: 900, height: 200 };
   const onScreen = (shot: CameraPose = poseOf(PRESET, VP)): Point =>
     project(shot, VP, { x: AIR.x, y: AIR.height, z: AIR.y })!;

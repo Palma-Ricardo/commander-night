@@ -3,7 +3,6 @@
 // behind. Real Pixi objects over a stub canvas; nothing here needs a GPU.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { View3D } from '@pixi/3d';
 import {
   CanvasSource, DOMAdapter, Graphics, type GraphicsContext, type Renderer, Texture, TextureSource,
 } from 'pixi.js';
@@ -11,7 +10,6 @@ import type { Card, GameState, Id, PromptStoreState, ScryfallResolver } from '@n
 import { CardActor } from '../src/render/CardActor';
 import { Effects } from '../src/render/Effects';
 import { CardTextures } from '../src/render/textures';
-import { World3D } from '../src/render/world3d/World3D';
 import { closeBrowse, toggleBrowse } from '../src/scene/carousel-store';
 import type { Projector } from '../src/scene/interaction';
 import { mkCard, mkPlayer, mkState } from './helpers';
@@ -269,14 +267,8 @@ describe('the faces of a scene', () => {
     pointer: { x: number; y: number }; tick(ms: number): void; endDrag(e: object): void;
   }
 
-  function mount(deep: boolean) {
-    const image = (): Texture => mkTexture();
-    const t = mountScene(mkTexture(), deep ? {
-      renderer: '3d', world: new World3D({
-        bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image,
-        bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
-      }, () => new View3D({ width: 1920, height: 1080 })),
-    } : {});
+  function mount() {
+    const t = mountScene(mkTexture());
     const { renderer, resolver } = mkTextures();
     const glue = t.scene as unknown as Glue;
     (t.inner.app as { renderer: unknown }).renderer = renderer;
@@ -297,7 +289,7 @@ describe('the faces of a scene', () => {
   afterEach(() => { closeBrowse(); });
 
   it('are plain on the screen and smooth on the 3D table, before and after the art is in', () => {
-    const t = mount(true);
+    const t = mount();
     toggleBrowse({ playerId: 'p1', zone: 'graveyard' });
     t.scene.present(table());
     t.run(400);
@@ -317,15 +309,8 @@ describe('the faces of a scene', () => {
     expect(t.actor('s1').faceTexture).toBe(t.glue.textures.face(card('s1'), 'table'));
   });
 
-  it('come from one cache on a flat table', () => {
-    const t = mount(false);
-    settleArt();
-    expect(t.glue.screenTextures).toBe(t.glue.textures);
-    expect(['h1', 's1', 'g1'].map(id => smooth(t.actor(id)))).toEqual([false, false, false]);
-  });
-
   it('change as a card crosses the hand’s line, never to its text frame', () => {
-    const t = mount(true);
+    const t = mount();
     settleArt();
     const h1 = t.actor('h1');
     const plain = h1.faceTexture;
@@ -349,7 +334,7 @@ describe('the faces of a scene', () => {
   });
 
   it('are lent by the other cache until the art for each arrives', () => {
-    const t = mount(true);
+    const t = mount();
     t.run(100);
     // The two caches ask for the same picture, the row's before the fan's.
     const [first, second] = images.filter(i => i.src.includes('/h1.jpg'));
@@ -366,7 +351,7 @@ describe('the faces of a scene', () => {
   });
 
   it('are asked for though one is lent, and one that is lent is not evicted', () => {
-    const t = mount(true);
+    const t = mount();
     settleArt();
     const g1 = t.glue.textures.face(card('g1'));       // seen on the table alone so far
     toggleBrowse({ playerId: 'p1', zone: 'graveyard' });
@@ -384,7 +369,7 @@ describe('the faces of a scene', () => {
     expect([isArt(browsed), smooth(browsed)]).toEqual([true, false]);  });
 
   it('are spared by either cache while they are on the screen or the table', () => {
-    const t = mount(true);
+    const t = mount();
     settleArt();
     const seen = [t.actor('h1'), t.glue.stackMirrors.get(t.actor('s1').key)!, t.glue.handMirrors.get('h1')!, t.actor('s1')];
     const used = t.glue.texturesInUse();
@@ -402,7 +387,7 @@ describe('the faces of a scene', () => {
   });
 
   it('are freed with the scene, in both caches', () => {
-    const t = mount(true);
+    const t = mount();
     settleArt();
     const faces = [t.actor('h1'), t.glue.handMirrors.get('h1')!].map(a => a.faceTexture);
     (t.inner.app as { destroy: unknown }).destroy = () => {};

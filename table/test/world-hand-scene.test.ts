@@ -1,35 +1,28 @@
 // My hand on the 3D table, on a scene in node: the fan at my edge of the table is the row on
 // the screen drawn a second time, and a press on either is one on the same card.
 
-import { View3D } from '@pixi/3d';
 import type { GameEvent, GameState, Id, PromptStoreState } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
-import { Texture, TextureSource, type Container, type Graphics } from 'pixi.js';
+import type { Container, Graphics } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { CAMERA_SWING_MS, poseOf } from '../src/camera/pose';
+import { layoutScreen } from '../src/layout/screen';
 import { handTilt } from '../src/layout/world-hand';
 import { PLACARD_SLIDE_FREE, PLACARD_SLIDE_MS } from '../src/layout/stack-pile';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
-import { World3D } from '../src/render/world3d/World3D';
-import type { RendererKind } from '../src/render/world3d/load';
 import { setHandOffset } from '../src/scene/carousel-store';
 import type { ScreenAnchor } from '../src/scene/interaction';
 import { FAN_FADE_MS, HOVER_DWELL_MS, ROW_FADE_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { boxOnScreen, cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
 beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(1000); });
 afterEach(() => { vi.restoreAllMocks(); setHandOffset(0); });
 
 const VP = { w: 1600, h: 900 };
-const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
-const world3d = (): World3D => new World3D({
-  bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image,
-  bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
-}, () => new View3D({ width: VP.w, height: VP.h }));
 
 const ids = (n: number): Id[] => Array.from({ length: n }, (_, i) => `h${i}`);
 /** p1 is me; every seat holds cards. */
@@ -59,8 +52,8 @@ interface Glue {
   lookDown(e: object, p: Point): boolean; lookMove(e: object, p: Point): boolean; endLook(): void;
 }
 
-function setup(n = 3, { renderer = '3d' as RendererKind, prompt = NOTHING } = {}) {
-  const t = mountScene(cardFace(), renderer === '3d' ? { renderer, world: world3d() } : {});
+function setup(n = 3, { prompt = NOTHING } = {}) {
+  const t = mountScene(cardFace(), { world: world3d(VP.w, VP.h) });
   const calls = {
     onObjectClick: vi.fn(), onReorderHand: vi.fn((order: Id[]) => t.scene.setHandOrder(order)), onPointTarget: vi.fn(),
     onObjectHover: vi.fn<(id: Id | undefined, anchor?: ScreenAnchor) => void>(), onInspect: vi.fn(),
@@ -117,20 +110,24 @@ const ACROSS: ScenePose = { eye: { x: 658, y: 500, z: -300 }, yaw: Math.PI, pitc
 
 describe('the fan', () => {
   it('is the row again: one actor per card, with its rect in either', () => {
-    const flat = setup(3, { renderer: '2d' }), deep = setup(3);
-    for (const id of ids(3)) {
-      expect(deep.seen(id).screen).toEqual(flat.seen(id).screen);
-      expect(flat.seen(id)).not.toHaveProperty('world');
-      expect(deep.seen(id)).toMatchObject({ x: flat.seen(id).x, y: flat.seen(id).y, zone: 'hand', faceUp: true });
+    const t = setup(3);
+    const row = layoutScreen(table(ids(3)), VP);
+    expect(row.map(p => p.objectId)).toEqual(ids(3));
+    const box = (i: number): number[] => {
+      const { left, top, width, height } = boxOnScreen(row[i]!.placement);
+      return [left, top, left + width, top + height];
+    };
+    for (const [i, { placement }] of row.entries()) {
+      near(t.seen(`h${i}`).screen, box(i), 1e-6);
+      expect(t.seen(`h${i}`)).toMatchObject({ x: placement.x, y: placement.y, zone: 'hand', faceUp: true });
     }
-    deep.above();
-    expect(deep.seen('h1').screen).toEqual(flat.seen('h1').screen);
-    near(deep.seen('h1').world, [463.6, 712.9, 510.6, 778.6]);
-    expect(deep.glue.handMirrors.size).toBe(3);        // mine alone
-    expect(flat.glue.handMirrors.size).toBe(0);
-    expect(deep.scene.scene().animating).toBe(false);
-    expect(deep.glue.handMirrors.get('h1')!.pose()).toMatchObject({ layer: 2, height: 75, facing: 0, alpha: 1 });
-    expect(deep.glue.handMirrors.get('h1')!.back).toBeDefined();
+    t.above();
+    near(t.seen('h1').screen, box(1), 1e-6);
+    near(t.seen('h1').world, [463.6, 712.9, 510.6, 778.6]);
+    expect(t.glue.handMirrors.size).toBe(3);        // mine alone
+    expect(t.scene.scene().animating).toBe(false);
+    expect(t.glue.handMirrors.get('h1')!.pose()).toMatchObject({ layer: 2, height: 75, facing: 0, alpha: 1 });
+    expect(t.glue.handMirrors.get('h1')!.back).toBeDefined();
   });
 
   it.each([['hidden', false], ['shown', true]])('is not painted again once it is at rest, %s', (_, shown) => {
@@ -622,7 +619,7 @@ describe('the fan is there with the free camera only', () => {
     const t = setup(3, { prompt: priority(...ids(3)) });
     const at = (): number => t.glue.handMirrors.get('h1')!.alpha;
     begin(t);
-    const text = vi.spyOn(t.inner.world as World3D, 'sharpening', 'get').mockReturnValue(false);
+    const text = vi.spyOn(t.inner.world, 'sharpening', 'get').mockReturnValue(false);
     expect(t.scene.scene().animating).toBe(true);
     for (const part of [1 / 3, 2 / 3]) {
       t.glue.tick(FAN_FADE_MS / 3);

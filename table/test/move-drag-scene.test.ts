@@ -399,5 +399,9 @@ it('a card sliding to a new spot counts as the table animating', () => {
   t.placed({ theirs: { seat: 'p2', u: 0.9, v: 0.4 } });
   expect(t.scene.scene().animating).toBe(true);
   t.tick(SPOT_MOVE_MS);
+  expect(t.inner.actors.get('theirs')!.animating).toBe(false);
+  expect(t.inner.world.sharpening).toBe(true);   // the badges of a card just moved are seen to next
+  t.tick();
+  t.tick();
   expect(t.scene.scene().animating).toBe(false);
 });

@@ -48,10 +48,13 @@ function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
   };
   const actor = (id: Id) => t.inner.actors.get(id)!;
   const tick = (ms = 16): void => { now += ms; t.inner.director.tick(ms); };
-  const inHand = () => [...t.inner.actors.values()].filter(a => a.space === 'screen' && a.placement.zone === 'hand');
-  /** The hand left to right, by where each card is going. */
-  const shown = (): Id[] => inHand().sort((x, y) => x.placement.x - y.placement.x).map(a => a.key);
-  const stacked = (): Id[] => inHand()
+  const inRow = () => [...t.inner.actors.values()].filter(a => a.space === 'screen' && a.placement.zone === 'hand');
+  /** The hand left to right, by where each card is going, or for one held over the table,
+   *  by the place that is kept for it. */
+  const shown = (): Id[] => [...t.inner.actors.values()]
+    .filter(a => a.placement.zone === 'hand' && a.placement.ownerId === 'p1')
+    .sort((x, y) => x.placement.x - y.placement.x).map(a => a.key);
+  const stacked = (): Id[] => inRow()
     .sort((x, y) => scene.screenActors.children.indexOf(x.view) - scene.screenActors.children.indexOf(y.view))
     .map(a => a.key);
   const slots = start.map(id => actor(id).placement.x);
