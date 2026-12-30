@@ -68,19 +68,42 @@ if (args.help) {
   process.exit(0);
 }
 
-// As e2e/driver.ts's boardAtRest. Slow frames, without a GPU, make the text take longer.
+// Slow frames, without a GPU, make the text take longer.
 const REST_MS = 30_000;
+/** Polls in a row, 50 ms apart, that have to find the board quiet and unchanged: card
+ *  art that arrives stirs it for a moment. */
+const REST_POLLS = 10;
+
+/** As e2e/driver.ts's boardAtRest. Asks again and again from here: `waitForFunction` takes
+ *  the promise of an async predicate for a yes. */
 async function atRest(page) {
-  const rested = await page.waitForFunction(async () => {
-    const read = () => {
-      const { actors, camera } = globalThis.__night.scene();
-      return JSON.stringify([camera, actors.map(a => [a.key, a.x, a.y, a.screen])]);
-    };
-    const before = read();
-    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
-    return !globalThis.__night.scene().animating && read() === before;
-  }, null, { timeout: REST_MS, polling: 100 }).then(() => true, () => false);
-  if (!rested) { sawError = true; console.error(`[shoot]   the board did not come to rest in ${REST_MS / 1000} s: this shot is not to be trusted`); }
+  const deadline = Date.now() + REST_MS;
+  let quiet = 0, before = null, busy = '';
+  while (quiet < REST_POLLS) {
+    if (Date.now() > deadline) {
+      sawError = true;
+      console.error(`[shoot]   the board did not come to rest in ${REST_MS / 1000} s (${busy}): this shot is not to be trusted`);
+      return;
+    }
+    const now = await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      const { actors, camera, animating } = globalThis.__night.scene();
+      return {
+        animating, moving: actors.filter(a => a.animating).map(a => a.key),
+        look: JSON.stringify([camera, actors.map(a => [a.key, a.x, a.y, a.screen])]),
+      };
+    });
+    const same = now.look === before;
+    if (now.animating || !same) {
+      busy = [
+        now.animating && `scene().animating, ${now.moving.length > 0 ? `cards ${now.moving.join(', ')}` : 'no card: the director or the 3D text'}`,
+        !same && 'the camera or the cards moved',
+      ].filter(Boolean).join('; ');
+    }
+    quiet = now.animating || !same ? 0 : quiet + 1;
+    before = now.look;
+    await page.waitForTimeout(50);
+  }
 }
 
 const originOf = u => { const x = new URL(u); return `${x.protocol}//${x.host}`; };
@@ -158,9 +181,7 @@ for (const size of args.sizes) {
   // so seat framings can be reviewed headless. Demo is a single static keyframe,
   // so follow never fires on its own — this is the only way to see a seat view.
   if (args.seat !== null && args.seat >= 0 && args.seat <= 3) {
-    await page.evaluate((seat) => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: String(seat + 1), bubbles: true }));
-    }, args.seat);
+    await page.keyboard.press(`Digit${args.seat + 1}`);   // the shortcuts go by the physical key
   }
 
   if (args.pose !== null) {
