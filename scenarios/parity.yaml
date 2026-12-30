@@ -2,7 +2,7 @@ name: parity
 description: >
   A full table on the hero's second turn, the same board for each opponent: creatures, two of them
   with counters, lands and an artifact. The hero can attack, tap a permanent, enchant one, and cast
-  spells with and without a target. For comparing the 2D and 3D tables (e2e/parity/).
+  spells with and without a target. For the review shots (e2e/parity/) and the free camera's spec.
 startAt: { turn: 2 }
 opponents: passive
 seats:
