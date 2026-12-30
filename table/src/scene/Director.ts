@@ -70,6 +70,8 @@ export interface DirectorOpts {
 }
 
 const ease = (t: number): number => 1 - (1 - t) ** 3;
+/** For a swing around the table, which `ease` would begin with a lurch. */
+const easeInOut = (t: number): number => t * t * (3 - 2 * t);
 
 export class Director {
   private readonly controller: CameraController;
@@ -112,7 +114,7 @@ export class Director {
   private turned?: { from: CameraPreset; to: CameraPreset; facing: number };
   /** A glide from a pose to the live view, whatever that is by then: back from the free
    *  camera, or around the table to or from a far seat. */
-  private glide?: { from: CameraPose; elapsed: number; duration: number };
+  private glide?: { from: CameraPose; elapsed: number; duration: number; ease: (t: number) => number };
 
   constructor(private readonly sink: DirectorSink, opts: DirectorOpts = {}) {
     this.viewport = opts.viewport ?? { w: 1920, h: 1080 };
@@ -259,7 +261,9 @@ export class Director {
 
   private glideFrom(from: CameraPose, durationMs: number): void {
     const turn = turnBetween(from.yaw, this.turned?.facing ?? 0);
-    this.glide = { from, elapsed: 0, duration: Math.abs(turn) > Math.PI / 2 ? CAMERA_SWING_MS : durationMs };
+    this.glide = Math.abs(turn) > Math.PI / 2
+      ? { from, elapsed: 0, duration: CAMERA_SWING_MS, ease: easeInOut }
+      : { from, elapsed: 0, duration: durationMs, ease };
   }
 
   /** A tween on the preset clock, now. */
@@ -286,8 +290,8 @@ export class Director {
 
   private glidePose(): CameraPose | undefined {
     if (this.glide === undefined) return undefined;
-    const { from, elapsed, duration } = this.glide;
-    return blendPose(from, this.turnedPose() ?? poseOf(this.cameraPreset(), this.viewport), ease(elapsed / duration));
+    const { from, elapsed, duration, ease: eased } = this.glide;
+    return blendPose(from, this.turnedPose() ?? poseOf(this.cameraPreset(), this.viewport), eased(elapsed / duration));
   }
 
   /** The pose on the screen now, a preset's too: where the free camera takes over. */

@@ -467,17 +467,19 @@ describe('Director — a far seat is seen from its own side', () => {
   const sideOf = (seat: number, vp = VP, inset = 0): CameraPose =>
     seatPose(camera(seatView(acrossSeat(seat)), vp, inset), vp, Math.PI);
 
-  it('swings there when the turn passes, by a quarter turn at the middle of the ease', () => {
+  it('swings there when the turn passes, a quarter turn round at half time', () => {
     const dir = start();
     const from = dir.lookFrom();
     dir.present(game('a', 'p4'), []);       // seat 1
     expect(dir.lookFrom()).toEqual(from);
     expect(dir.cameraView()).toEqual(seatView(1));
-    // ease(t) = 1 − (1 − t)³ is a half here:
-    dir.tick(CAMERA_SWING_MS * (1 - Math.cbrt(0.5)));
+    // It eases in as well as out, so it has done 5/32 of the turn at a quarter of the time.
+    dir.tick(CAMERA_SWING_MS / 4);
+    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(Math.PI * 5 / 32, 9);
+    dir.tick(CAMERA_SWING_MS / 4);
     expect(dir.cameraShot().pose!.yaw).toBeCloseTo(Math.PI / 2, 9);
-    expect(dir.cameraShot().pose).toEqual(blendPose(from, sideOf(1), 1 - (1 - (1 - Math.cbrt(0.5))) ** 3));
-    dir.tick(CAMERA_SWING_MS * Math.cbrt(0.5) - 1);
+    expect(dir.cameraShot().pose).toEqual(blendPose(from, sideOf(1), 0.5));
+    dir.tick(CAMERA_SWING_MS / 2 - 1);
     expect(dir.cameraShot().pose).not.toEqual(sideOf(1));
     dir.tick(1.001);
     expect(dir.cameraShot()).toEqual({ preset: camera(seatView(1), VP), pose: sideOf(1) });
