@@ -17,6 +17,16 @@ import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
 import { standInCanvas } from './scene-harness';
 
+// `startWorld3D` paints both itself, which needs a canvas, and fetches the furniture.
+vi.mock('../src/render/world/felt', () => ({ bakeFelt: () => image() }));
+vi.mock('../src/render/world3d/room', async original => ({
+  ...await original<typeof import('../src/render/world3d/room')>(),
+  bakeRoomImages: () => ({ floor: image(), wall: image() }),
+}));
+vi.mock('../src/render/world3d/room-models', async original => ({
+  ...await original<typeof import('../src/render/world3d/room-models')>(), modelFiles: undefined,
+}));
+
 standInCanvas();
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -242,8 +252,10 @@ describe('startApp', () => {
 });
 
 describe('startWorld3D', () => {
-  const renderer = (webGLVersion: number): Renderer =>
-    ({ type: RendererType.WEBGL, context: { webGLVersion }, resolution: 1 }) as unknown as Renderer;
+  const renderer = (webGLVersion: number): Renderer => ({
+    type: RendererType.WEBGL, context: { webGLVersion }, resolution: 1, screen: { width: VP.w, height: VP.h },
+    render: () => {}, gl: { NO_ERROR: 0, getError: () => 0 },
+  }) as unknown as Renderer;
 
   it('makes the 3D world', async () => {
     expect(await startWorld3D(renderer(2))).toBeInstanceOf(World3D);

@@ -6,7 +6,8 @@
 // bundle; the library must stay in its own chunk.
 
 import type { View3D } from '@pixi/3d';
-import { Application, RendererType, type ApplicationOptions, type Renderer, type WebGLRenderer } from 'pixi.js';
+import { Application, Container, RendererType, type ApplicationOptions, type Renderer, type WebGLRenderer } from 'pixi.js';
+import { camera, TABLE_VIEW } from '../../camera/camera';
 import { bakeFelt } from '../world/felt';
 import type { WorldRenderer } from '../world/WorldRenderer';
 
@@ -57,8 +58,8 @@ export async function startApp(
   return { app: plain, renderer: '2d' };
 }
 
-/** The 3D table on an initialized renderer, or undefined (with a warning) when it can't
- *  start there. Undefined without a word when it is no longer wanted once its modules have
+/** The 3D table on an initialized renderer, with its room made and drawn once, or undefined
+ *  (with a warning) when it can't start or can't be drawn there. Undefined without a word when it is no longer wanted once its modules have
  *  loaded: `gone` says so, and the renderer may be destroyed then. `makeView` is for tests.
  *  `lookHeld` is whether the free camera is being held. */
 export async function startWorld3D(
@@ -69,7 +70,7 @@ export async function startWorld3D(
     const [{ World3D }, { rasterLabel }, { bakePicture }, { bakeRoomImages }, { modelFiles }] = await Promise.all(
       [import('./World3D'), import('./surfaces'), import('./cards'), import('./room'), import('./room-models')]);
     if (gone()) return undefined;
-    return new World3D({
+    const world = new World3D({
       bakeFelt: () => bakeFelt(renderer),
       roomImages: bakeRoomImages,
       models: modelFiles,
@@ -84,11 +85,52 @@ export async function startWorld3D(
       now: () => performance.now(),
       lookHeld,
     }, makeView);
+    try {
+      drawOnce(world, renderer);
+    } catch (err) {
+      // Half made, it may not come apart either: the reason it failed is the one to tell.
+      try { world.destroy(); } catch { /* what is left of it is lost */ }
+      throw err;
+    }
+    return world;
   } catch (err) {
     if (gone()) return undefined;
     console.warn('[3d] could not start the 3D table, using the 2D one', err);
     return undefined;
   }
+}
+
+/** Draw the bare table and the room, while there is still the 2D table to turn to. Throws
+ *  when that fails. Nobody sees this picture: the app draws its own before the next one is
+ *  shown. (WebGPU reports a bad shader only later, so there only what throws is caught.) */
+function drawOnce(world: WorldRenderer, renderer: Renderer): void {
+  const viewport = { w: renderer.screen.width, h: renderer.screen.height };
+  world.setCamera({ preset: camera(TABLE_VIEW, viewport) }, viewport);
+  world.setFurniture({ shapes: [], labels: [], placardShapes: [], placardLabels: [] });
+  world.frame(0);
+  const gl = renderer.type === RendererType.WEBGL ? (renderer as WebGLRenderer).gl : undefined;
+  if (gl !== undefined) glError(gl);   // whatever went before is not ours
+  // In a container of its own, because Pixi treats what it is told to draw as a root from
+  // then on.
+  const stage = new Container();
+  stage.addChild(world.view);
+  try {
+    renderer.render({ container: stage });
+  } finally {
+    stage.removeChild(world.view);
+    stage.destroy();
+  }
+  // Pixi only logs a shader that does not compile. What it then draws is refused.
+  const error = gl === undefined ? 0 : glError(gl);
+  if (error !== 0) throw new Error(`WebGL error 0x${error.toString(16)} in the first frame`);
+}
+
+/** The first error WebGL has noted since it was last asked, or 0. It notes one of each kind,
+ *  and asking takes one away. */
+function glError(gl: WebGL2RenderingContext): number {
+  const first = gl.getError();
+  for (let i = 0, next = first; next !== gl.NO_ERROR && i < 8; i++) next = gl.getError();
+  return first;
 }
 
 /** Pixi itself makes do with WebGL 1 or a plain canvas; the 3D library does not. */

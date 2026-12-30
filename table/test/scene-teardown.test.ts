@@ -7,11 +7,21 @@
 // they are what threw when destroyed before init() had resolved.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Application, RendererType, Ticker } from 'pixi.js';
+import { View3D } from '@pixi/3d';
+import { Application, Assets, type Container, RendererType, Texture, TextureSource, Ticker } from 'pixi.js';
 import type { ScryfallResolver } from '@night/core';
 import { World2D } from '../src/render/world/World2D';
 import type { RendererKind } from '../src/render/world3d/load';
+import { World3D } from '../src/render/world3d/World3D';
 import { getActiveScene, TableScene } from '../src/scene/TableScene';
+
+// Painting the felt and the room needs a canvas.
+const paint = vi.hoisted(() => ({ room: (): object => ({}) }));
+vi.mock('../src/render/world/felt', () => ({ bakeFelt: () => image() }));
+vi.mock('../src/render/world3d/room', async original => ({
+  ...await original<typeof import('../src/render/world3d/room')>(), bakeRoomImages: () => paint.room(),
+}));
+const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
 
 /** Records which listeners are still attached. */
 class Listeners {
@@ -138,6 +148,70 @@ it('is the 2D table, and says so, when the 3D one cannot start', async () => {
   expect(inner.textures.mipmaps).toBe(false);
   expect(warn.mock.calls.map(c => c[0])).toEqual(['[3d] could not start the 3D table, using the 2D one']);
   t.scene.destroy();
+});
+
+describe('a 3D table that starts but fails at its first frame', () => {
+  /** Mounts the 3D table on a renderer that has WebGL 2, then waits for whatever comes. */
+  async function start({ render = () => {}, glErrors = [] as number[] } = {}) {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = setup('3d');
+    const rendered = vi.fn(render);
+    const has3d = (c: Container): boolean => c instanceof View3D || c.children.some(has3d);
+    Object.assign(t.renderer, {
+      type: RendererType.WEBGL, context: { webGLVersion: 2 }, resolution: 1,
+      // The app draws its empty stage as it starts.
+      render: ({ container }: { container: Container }) => { if (has3d(container)) rendered(); },
+      gl: { NO_ERROR: 0, getError: () => (rendered.mock.calls.length > 0 ? glErrors.shift() ?? 0 : 0) },
+    });
+    t.rendererReady();
+    // Its modules load in their own time: go by the art, which is asked for after them.
+    await vi.waitFor(() => { expect(FakeImage.pending).toHaveLength(1); }, { interval: 1, timeout: 10_000 });
+    await t.settleImages();
+    await t.settleImages();
+    await t.mounted;
+    const { world, textures } = t.scene as unknown as { world: unknown; textures: { mipmaps: boolean } };
+    return { ...t, warn, rendered, world, textures };
+  }
+  const NO_3D = ['[3d] could not start the 3D table, using the 2D one'];
+
+  beforeEach(() => {
+    paint.room = () => ({ floor: image(), wall: image() });
+    // The furniture's files never arrive here.
+    vi.spyOn(Assets, 'load').mockReturnValue(new Promise(() => {}) as never);
+  });
+
+  it('is the 3D table when the frame is drawn', async () => {
+    const t = await start();
+    expect(t.scene.renderer).toBe('3d');
+    expect(t.rendered).toHaveBeenCalledTimes(1);
+    expect(t.warn).not.toHaveBeenCalled();
+    t.scene.destroy();
+  });
+
+  it.each([
+    ['the frame throws', { render: () => { throw new Error('no such pipe'); } }, () => {}],
+    // Pixi does not throw for a shader that does not compile: the draw is refused.
+    ['WebGL refuses the draw', { glErrors: [0x502] }, () => {}],
+    ['the room cannot be made', {}, () => { paint.room = () => { throw new Error('no 2d context'); }; }],
+  ])('is the 2D one, with one warning, when %s', async (_name, renderer, arrange) => {
+    arrange();
+    const destroyed = vi.spyOn(World3D.prototype, 'destroy');
+    const t = await start(renderer);
+    expect(t.scene.renderer).toBe('2d');
+    expect(t.world).toBeInstanceOf(World2D);
+    expect(t.textures.mipmaps).toBe(false);
+    expect(t.warn.mock.calls.map(c => c[0])).toEqual(NO_3D);
+    expect(destroyed).toHaveBeenCalledTimes(1);
+    t.scene.destroy();
+  });
+
+  it('is the 2D one even when what was made cannot be freed', async () => {
+    vi.spyOn(World3D.prototype, 'destroy').mockImplementation(() => { throw new Error('half made'); });
+    const t = await start({ render: () => { throw new Error('no such pipe'); } });
+    expect(t.scene.renderer).toBe('2d');
+    expect(t.warn.mock.calls.map(c => c[0])).toEqual(NO_3D);
+    t.scene.destroy();
+  });
 });
 
 describe('destroying the scene during startup', () => {
