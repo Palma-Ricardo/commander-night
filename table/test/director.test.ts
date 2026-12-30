@@ -271,6 +271,31 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     expect(dir.cameraView()).toEqual(seatView(0));
   });
 
+  // The placard that slides toward the viewport panel takes room beside an open log, so a left
+  // seat is framed smaller and shows more to the far side: such a point needs no wider view.
+  it.each([[0, { x: 400, y: 480 }], [2, { x: WORLD.w - 400, y: WORLD.h - 480 }]])(
+    '§14: judges what seat %i’s view shows by the frame it has beside an open log and a hidden pile', (seat, point) => {
+      const small = { w: 1280, h: 720 };
+      const pulls = (stacked: boolean): boolean => {
+        const { dir } = spy({ facing: s => (s === 1 || s === 2 ? Math.PI : 0) });
+        dir.setViewport(small);
+        dir.setRightInset(352);
+        dir.setStackShown(false);
+        const stack = [
+          { id: 'stk', kind: 'spell' as const, controllerId: 'p1', text: [], card: mkCard('Bolt', ['INSTANT']) },
+        ];
+        dir.present({ ...game('a'), ...(stacked && { stack }) }, []);
+        dir.focusSeat(seat);
+        for (let t = 0; t < 1000; t += 16) dir.tick(16);
+        const { preset, pose } = dir.cameraShot();
+        const at = project(pose ?? poseOf(preset, small), small, { x: point.x, y: 0, z: point.y })!;
+        expect(at.y >= 0, 'on the screen').toBe(stacked);
+        return dir.keepVisible([point]);
+      };
+      expect(pulls(true)).toBe(false);
+      expect(pulls(false)).toBe(true);
+    });
+
   it('a turn change eases the camera even when the state step is a cut (eventless)', () => {
     const { dir } = spy();
     dir.present(game('a', 'p1'), []);      // baseline

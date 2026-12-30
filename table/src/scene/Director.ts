@@ -240,10 +240,13 @@ export class Director {
     return this.stackSize > 0 && !this.stackShown && this.rightInset > 0 ? PLACARD_ROOM : 0;
   }
 
-  /** The preset for `view`, framed beside all that. */
+  /** All of that, for `view`. */
+  private insetOf(view: CameraView): number {
+    return this.cameraInset() + (view.kind === 'seat' && isLeftSeat(view.seat) ? this.placardRoom() : 0);
+  }
+
   private framed(view: CameraView): CameraPreset {
-    const room = view.kind === 'seat' && isLeftSeat(view.seat) ? this.placardRoom() : 0;
-    return camera(view, this.viewport, this.cameraInset() + room);
+    return camera(view, this.viewport, this.insetOf(view));
   }
 
   /** Retarget the camera, tweening from its current interpolated preset. A 0
@@ -364,7 +367,7 @@ export class Director {
    *  each interrupts an in-flight move smoothly (moveCameraTo eases from the live
    *  interpolated preset). Returns true if it moved the camera. */
   keepVisible(points: Point[]): boolean {
-    if (!this.controller.keepVisible(points, this.viewport, this.cameraInset())) return false;
+    if (!this.controller.keepVisible(points, this.viewport, view => this.insetOf(view))) return false;
     this.moveCameraTo(this.controller.view(), CAMERA_FOLLOW_MS);
     return true;
   }

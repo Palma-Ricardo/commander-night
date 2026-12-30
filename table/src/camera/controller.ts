@@ -105,10 +105,11 @@ export class CameraController {
    *  to the pin or the followed seat — the moment they're all visible again, or there
    *  are none (the prompt cleared, the spell resolved off the stack). Idempotent:
    *  recomputed each call, so it never sticks on the table after its reason is gone.
+   *  `insetOf` is the width at the right that a view is framed beside.
    *  Returns true if the *rendered* view changed. */
-  keepVisible(points: Point[], viewport: Size, rightInset = 0): boolean {
+  keepVisible(points: Point[], viewport: Size, insetOf: (view: CameraView) => number = () => 0): boolean {
     const before = this.view();
-    this.pulledBack = !this.intentShows(points, viewport, rightInset);
+    this.pulledBack = !this.intentShows(points, viewport, insetOf);
     return !sameView(before, this.view());
   }
 
@@ -116,13 +117,15 @@ export class CameraController {
    *  combat) frames every point inside the safe area (above the hand band, clear of
    *  the open log). The whole table shows everything by construction, and an empty
    *  point set has nothing to hide. */
-  private intentShows(points: Point[], viewport: Size, rightInset: number): boolean {
+  private intentShows(points: Point[], viewport: Size, insetOf: (view: CameraView) => number): boolean {
     const base = this.effectiveIntent();
     if (base.kind === 'table' || points.length === 0) return true;
     const turned = this.facing(base.seat) !== 0;
-    const preset = camera(turned ? seatView(acrossSeat(base.seat)) : base, viewport, rightInset);
+    const framed = turned ? seatView(acrossSeat(base.seat)) : base;
+    const inset = insetOf(framed);
+    const preset = camera(framed, viewport, inset);
     return points.every(p =>
-      rectVisible(preset, { ...(turned ? acrossTable(p) : p), w: 0, h: 0 }, viewport, rightInset));
+      rectVisible(preset, { ...(turned ? acrossTable(p) : p), w: 0, h: 0 }, viewport, inset));
   }
 }
 
