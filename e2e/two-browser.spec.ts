@@ -52,16 +52,26 @@ test('two browsers: lobby → four-seat board → opening prompts answered', asy
   await askOnEveryTurn(pageA);
   await askOnEveryTurn(pageB);
 
-  // XMage asks mulligans sequentially and the ask order is toss-dependent, so
-  // drive both seats concurrently and stop each once it has answered its share.
+  // XMage asks mulligans sequentially and the ask order is toss-dependent, so drive both
+  // seats concurrently. Both keep answering until both have answered their share: the
+  // game waits for a seat that stops, and with it the other seat's next ask.
   const deadlineAt = Date.now() + 4 * 60_000;
-  const stopWhen = (_s: unknown, p: { answered: number }) => p.answered >= OPENING_PROMPTS;
-  const [a, b] = await Promise.all([
-    driveGame(pageA, { label: '2B/A', deadlineAt, goalCombat: 0, stopWhen }),
-    driveGame(pageB, { label: '2B/B', deadlineAt, goalCombat: 0, stopWhen }),
-  ]);
-  expect(a.answered, 'seat A answered its opening prompts').toBeGreaterThan(0);
-  expect(b.answered, 'seat B answered its opening prompts').toBeGreaterThan(0);
+  const answered = { A: 0, B: 0 };
+  const drive = (page: Page, seat: 'A' | 'B') => driveGame(page, {
+    label: `2B/${seat}`, deadlineAt, goalCombat: 0,
+    stopWhen: (_s, p) => {
+      answered[seat] = p.answered;
+      return answered.A >= OPENING_PROMPTS && answered.B >= OPENING_PROMPTS;
+    },
+  });
+  const startedAt = Date.now();
+  const [a, b] = await Promise.all([drive(pageA, 'A'), drive(pageB, 'B')]);
+  console.log(`[2B] answered ${a.answered} and ${b.answered} prompts in ${Math.round((Date.now() - startedAt) / 1000)} s`);
+  // not by the deadline, nor by the game ending
+  expect({ A: a.stopped, B: b.stopped, answered }, 'both seats stopped because both had answered their share')
+    .toMatchObject({ A: true, B: true });
+  expect(a.answered, 'seat A answered its opening prompts').toBeGreaterThanOrEqual(OPENING_PROMPTS);
+  expect(b.answered, 'seat B answered its opening prompts').toBeGreaterThanOrEqual(OPENING_PROMPTS);
 
   // the hand is really rendered (image or text frame — both are the real card UI)
   await expect.poll(() => handActors(pageA), { timeout: 30_000 }).toBeGreaterThan(0);
