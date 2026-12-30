@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        spec: [arrangement.spec, autoplayer, resilience, social.spec, touch, two-browser]
+        spec: [arrangement.spec, autoplayer, resilience, social.spec, two-browser]
     steps:
       - uses: actions/checkout@v7
 

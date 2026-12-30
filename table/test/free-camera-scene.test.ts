@@ -319,9 +319,9 @@ describe('the right button', () => {
     expect(t.scene.lookKey('KeyW', true)).toBe(false);
   });
 
-  it('is nothing to a finger, to another button or to the 2D table', () => {
+  it('is nothing to a pen, to another button or to the 2D table', () => {
     const t = fly();
-    expect(t.glue.lookDown({ button: 2, pointerType: 'touch' }, { x: 5, y: 5 })).toBe(false);
+    expect(t.glue.lookDown({ button: 2, pointerType: 'pen' }, { x: 5, y: 5 })).toBe(false);
     expect(t.glue.lookDown({ button: 0, pointerType: 'mouse' }, { x: 5, y: 5 })).toBe(false);
     const flat = fly('2d');
     const p = flat.middle('p1-bear');

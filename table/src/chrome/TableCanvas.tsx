@@ -80,8 +80,7 @@ function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Elemen
       // §4.4 browse fan on that pile.
       scene.onPileOpen = (playerId, zone) => toggleBrowse({ playerId, zone });
 
-      // Touch tap / long-press / right-click opens the inspect sheet (mobile plan
-      // §3) — the phone's way to read a card and its deliberate Cast step.
+      // A right-click opens the inspect sheet.
       scene.onInspect = (id, card) => inspectCard(id, card);
 
       // Hover previews any face-up card, anchored beside the live actor (§9/§10).

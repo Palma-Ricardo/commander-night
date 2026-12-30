@@ -61,9 +61,9 @@ const SAFE_MARGIN = 16;          // inset from the window edges
 // those views (see camera()); the whole-table view and the left seats keep the
 // full felt width, where the compass merely clips an empty far corner.
 export const HUD_RIGHT_OVERHANG = 180;  // compass width + its margin + a small gap
-// On a phone the compass folds to one small button (mobile §M2), so a right seat
-// only has to clear that — reserving the desktop 180px on an 844px screen threw
-// away a fifth of the felt, and on a 390px portrait screen all of it.
+// In a small window the compass folds to one small button, so a right seat only has
+// to clear that — reserving the full 180px of an 844px window threw away a fifth of
+// the felt.
 export const HUD_RIGHT_OVERHANG_COMPACT = 56;
 const SAFE_MARGIN_COMPACT = 6;
 const TABLE_FILL = 0.98;         // whole-table zoom leaves a thin rail

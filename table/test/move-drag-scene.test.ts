@@ -110,6 +110,16 @@ describe('dragging my permanent', () => {
       expect(t.onObjectClick).not.toHaveBeenCalled();
     });
 
+  it('is moved by a pen as by a mouse', () => {
+    const t = setup();
+    t.press('land', 'pen');
+    expect(t.inScene.drag?.mode).toBe('move');
+    t.by(80, 0);
+    t.release('land');
+    expect(t.sent(true).map(([id]) => id)).toEqual(['land']);
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+  });
+
   it('keeps the point it was grabbed by under the pointer', () => {
     const t = setup(PRIORITY, cardFace());
     t.press('bear');
@@ -193,15 +203,6 @@ describe('a press that moves nothing', () => {
     t.release('bear');
     expect(t.onMoveCard).not.toHaveBeenCalled();
     t.expectAt('bear', HOME['bear']!);
-  });
-
-  it('leaves a wandering finger its tap', () => {
-    const t = setup();
-    t.press('land', 'touch');
-    t.by(20, 0);
-    t.release('land');
-    expect(t.onMoveCard).not.toHaveBeenCalled();
-    expect(t.inScene.drag).toBeUndefined();
   });
 
   it('does not pick up an attacker, a card in flight, or anything while Quick Tap collects', () => {

@@ -54,7 +54,6 @@ import { EYE_BOUNDS } from '../render/world3d/room-bounds';
 import { Director, type DirectorSink } from './Director';
 import { buildFurniture, CommanderMemo, isOut } from './furniture';
 import { measureLabel } from './FurnitureLabels';
-import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
 import { LookGesture } from './look';
 import { listenForLook } from './look-input';
@@ -166,7 +165,7 @@ export class TableScene implements DirectorSink {
   private feltOrder: readonly string[] = [];
   /** The card on the table the pointer was last reported over. */
   private worldOver: string | undefined;
-  /** What each button (or finger) pressed on the table went down on. */
+  /** What each button pressed on the table went down on. */
   private readonly worldPresses = new Map<string, string>();
   private readonly commanders = new CommanderMemo();
   /** What each placard shows, as of the last furniture refresh. */
@@ -297,7 +296,7 @@ export class TableScene implements DirectorSink {
   /** A look has ended, and the row has not yet been asked for a card under the pointer. */
   private lookEnded = false;
   private altHeld = false;
-  /** Any mouse button is down, or a finger. */
+  /** Any mouse button is down. */
   private buttonHeld = false;
   private pointer: Point | undefined;
   private detachPointer?: () => void;
@@ -336,14 +335,9 @@ export class TableScene implements DirectorSink {
   private quickTapPicked: Set<Id> | undefined;
   /** Queued mana taps, shown as tapped before the state confirms them. */
   private pendingTaps: ReadonlySet<Id> = new Set();
-  /** The live press on a card, for the touch gestures (gesture.ts): long-press
-   *  to inspect, a sideways swipe to push the hand fan / carousel strip. Tracked
-   *  for every press; only a touch press ever leaves `pending` without dragging. */
-  private press?: {
-    key: string; objectId: Id; carousel: boolean; touch: boolean; scrollable: boolean;
-    startX: number; startY: number; t0: number; lastX: number; rowStart: number;
-    verdict: PressVerdict;
-  };
+  /** The key of the card a live press went down on, whether or not it armed a drag.
+   *  Quick Tap swallows the tap of a press that began before it. */
+  private press?: string;
   /** True while the pending prompt targets a stack item (counter/copy/redirect):
    *  the pile un-fans into a clickable row so buried candidates are reachable (§7 T4). */
   private spreadStack = false;
@@ -378,9 +372,7 @@ export class TableScene implements DirectorSink {
   /** I dragged a hand card to another slot; `order` is the whole hand as it now lies. */
   onReorderHand?: (order: Id[]) => void;
   onObjectHover?: (objectId: Id | undefined, anchor?: ScreenAnchor) => void;
-  /** Open the inspect sheet on a card (mobile plan §3): a touch tap on a card
-   *  whose tap would otherwise do nothing (or deliberately does nothing — a
-   *  playable hand card), a long-press on any card, or a desktop right-click. */
+  /** Open the inspect sheet on a right-clicked card. */
   onInspect?: (objectId: Id, card?: Card) => void;
   /** A click on a graveyard/exile pile (its top card or its footprint) that no
    *  prompt affordance consumed — the chrome wires this to the §4.4 browse fan. */
@@ -481,17 +473,17 @@ export class TableScene implements DirectorSink {
     const onLeave = (): void => { this.pointer = undefined; };
     // The drag release listens on window, not the canvas — a card dragged past
     // the viewport edge must still cast or come home, never strand mid-air.
-    // A lifted finger has no position: forget it, so the per-frame hover authority
+    // A lifted pen or finger has no position: forget it, so the per-frame hover authority
     // can never hold a lift or preview over the spot it left.
     const onUp = (e: PointerEvent): void => {
       this.buttonHeld = false;
       this.endDrag(e);
       this.press = undefined;
-      if (isTouchPointer(e.pointerType)) this.pointer = undefined;
+      if (e.pointerType !== 'mouse') this.pointer = undefined;
     };
     const onCancel = (): void => { this.buttonHeld = false; this.interrupt(); };
     // The canvas never shows the browser's context menu: right-click inspects a
-    // card (rightclick on the actor), and a touch long-press is ours too.
+    // card (rightclick on the actor).
     const onContextMenu = (e: Event): void => e.preventDefault();
     // Wheel scrolls the open carousel, else the hand fan (§4.4, #8); Alt+wheel
     // zooms. Carousel closed and a hand that fits ⇒ the wheel does nothing.
@@ -935,7 +927,6 @@ export class TableScene implements DirectorSink {
     for (const a of this.stackMirrors.values()) a.update(dtMs);
     for (const a of this.handMirrors.values()) a.update(dtMs);
     for (const a of this.carouselActors.values()) a.update(dtMs);
-    this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
     this.turnPile(shot);
     this.tiltFan(shot);
     this.fadeHands(dtMs);
@@ -1851,7 +1842,7 @@ export class TableScene implements DirectorSink {
   /** `onMirror`: it was tapped on the screen, though it lies on the table. */
   private handleActorTap(actor: CardActor, e: FederatedPointerEvent, onMirror = false): void {
     if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
-    if (actor.space === 'world' && isHandCard(actor)) return;   // held: its release answers, also a finger's
+    if (actor.space === 'world' && isHandCard(actor)) return;   // held: its release answers
     if (this.quickTapPicked !== undefined) return;
     if (e.button === 2) return;   // Pixi taps for the right button too; `rightclick` inspects
     // A placard lies over the cards on the felt, so its player is what was clicked. The
@@ -1868,7 +1859,6 @@ export class TableScene implements DirectorSink {
       return;
     }
     if (actor.objectId === undefined) return;
-    const touch = isTouchPointer(e.pointerType);
     const zone = actor.placement.zone;
     const aff = this.currentPrompt !== undefined
       ? affordanceFor(this.currentPrompt, actor.objectId) : undefined;
@@ -1894,18 +1884,9 @@ export class TableScene implements DirectorSink {
     // onto the board past CAST_THRESHOLD, §9 — the same drag now lifts the
     // commander out of the command zone). A tap still answers everything else the
     // card can be — a discard pick's target, a payMana source.
-    //
-    // On touch there is no drag-free way to read a card first, so that same tap
-    // opens the inspect sheet instead: the card, big, with an explicit Cast button
-    // — still two deliberate steps, so #10's stray-cast guarantee holds (mobile
-    // plan §3). A touch tap on a card with no click meaning inspects it too.
     if (aff?.kind === 'action'
       && ((zone === 'hand' && actor.space === 'screen')
-        || (zone === 'command' && actor.space === 'world'))) {
-      if (touch) this.inspectActor(actor);
-      return;
-    }
-    if (touch && !isClickable(aff)) { this.inspectActor(actor); return; }
+        || (zone === 'command' && actor.space === 'world'))) return;
     this.onObjectClick?.(actor.objectId);
   }
 
@@ -2004,8 +1985,7 @@ export class TableScene implements DirectorSink {
     actor.card = card;
     actor.space = 'screen';
     // A carousel card can never arm a drag (it answers by click; §4.2 point drags
-    // belong to the felt) — its press is tracked only for the touch gestures
-    // (long-press to inspect, swipe to push the strip).
+    // belong to the felt).
     this.listenTo(actor, true, () => actor);
     return actor;
   }
@@ -2067,13 +2047,11 @@ export class TableScene implements DirectorSink {
     if (this.scrollHandBy(delta)) e.preventDefault();
   }
 
-  // ── touch gestures (mobile plan §1–§2) ───────────────────────────────────────
+  // ── presses on a card ────────────────────────────────────────────────────────
 
-  /** A press on any card. Records the pointer from the press itself — a finger
-   *  delivers no pointermove before pointerdown, so the canvas-move tracker alone
-   *  left `pointer` unset and no drag could ever arm on touch — then tracks the
-   *  press for the touch gestures and arms the board drags (felt actors only). A press in
-   *  my hand's fan on the 3D table never scrolls the hand. */
+  /** A press on any card. Records the pointer from the press itself: a pen or finger may
+   *  deliver no pointermove before it, and a drag starts from `pointer`. Then arms the
+   *  drags; a card in the carousel has none. */
   private handleActorDown(actor: CardActor, e: FederatedPointerEvent, carousel: boolean, inFan = false): void {
     // A press while something is still being dragged means its release got lost. That
     // press only ends the drag.
@@ -2088,58 +2066,8 @@ export class TableScene implements DirectorSink {
       return;
     }
     if (e.button !== 0 || actor.objectId === undefined) return;   // right button: rightclick inspects
-    const touch = isTouchPointer(e.pointerType);
-    const inHand = actor.space === 'screen' && actor.placement.zone === 'hand' && !inFan;
-    this.press = {
-      key: actor.key, objectId: actor.objectId, carousel, touch,
-      scrollable: carousel || inHand,
-      startX: e.global.x, startY: e.global.y, t0: performance.now(), lastX: e.global.x,
-      rowStart: this.handOffsetNow(), verdict: 'pending',
-    };
+    this.press = actor.key;
     if (!carousel) this.maybeBeginDrag(actor, inFan);
-  }
-
-  /** Per-frame press verdict (gesture.ts), run before updateDrag so a sideways
-   *  swipe on the hand is claimed as a scroll before the cast lift can take it. */
-  private updatePress(): void {
-    const pr = this.press;
-    const p = this.pointer;
-    if (pr === undefined || p === undefined) return;
-    if (pr.verdict === 'hScroll') { this.scrollRow(pr, p.x); return; }
-    if (pr.verdict !== 'pending') return;
-    pr.verdict = classifyPress({
-      dx: p.x - pr.startX, dy: p.y - pr.startY, elapsedMs: performance.now() - pr.t0,
-      touch: pr.touch, scrollable: pr.scrollable, slop: DRAG_SLOP_PX,
-    });
-    if (pr.verdict === 'longPress' || pr.verdict === 'hScroll') {
-      // Either way the press is no longer a tap and no longer a drag candidate.
-      if (this.drag !== undefined && !this.drag.moved) this.drag = undefined;
-      this.dragSwallowsTap = true;
-    }
-    if (pr.verdict === 'longPress') {
-      const actor = this.actors.get(pr.key) ?? this.carouselActors.get(pr.key);
-      if (actor !== undefined) this.inspectActor(actor);
-    } else if (pr.verdict === 'hScroll') {
-      this.scrollRow(pr, p.x);
-    }
-  }
-
-  /** Push the hand fan / carousel strip with the finger: the row follows the
-   *  pointer's x travel, clamped exactly as the wheel's scroll is. */
-  private scrollRow(pr: NonNullable<TableScene['press']>, x: number): void {
-    if (pr.carousel) {
-      const content = this.carouselContentNow();
-      if (content !== undefined) {
-        const strip = layoutCarouselStrip(
-          content.entries.length, offsetFor(content.key), this.size, this.rightInset);
-        scrollCarousel(content.key, pr.lastX - x, strip.maxOffset);
-      }
-    } else {
-      const n = this.director?.presented?.me.hand.length ?? 0;
-      const fan = layoutHandFan(n, this.handOffsetNow(), this.size, this.rightInset);
-      setHandOffset(Math.min(Math.max(0, pr.rowStart + (pr.startX - x)), fan.maxOffset));
-    }
-    pr.lastX = x;
   }
 
   /** Pixi reports one wherever the button went down and up on the same card, however far
@@ -2148,7 +2076,7 @@ export class TableScene implements DirectorSink {
     if (!this.look.moved) this.inspectActor(actor);
   }
 
-  /** Open the inspect sheet on a face-up card (long-press, touch tap, right-click). */
+  /** Open the inspect sheet on a face-up card (right-click). */
   private inspectActor(actor: CardActor): void {
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
     this.hidePreview();
@@ -2164,10 +2092,8 @@ export class TableScene implements DirectorSink {
    *
    *  Five subjects, in precedence order:
    *   • one of my permanents while nothing is asked of me but plain priority
-   *     (canMove) — a drag moves it. Mouse only: a finger's tap wanders past the
-   *     slop, and must stay a tap.
-   *   • a hand card the ask gives no meaning to (canSort) — a drag reorders the
-   *     hand. Mouse only too: a finger's sideways drag scrolls it.
+   *     (canMove) — a drag moves it.
+   *   • a hand card the ask gives no meaning to (canSort) — a drag reorders the hand.
    *   • a combat candidate (§5.1) — the toggle-in `{object}` sends on the press
    *     itself (the wire is one toggle per round trip); the same hold becomes
    *     the attack/block pointer, and the release records the §4.3 intent for
@@ -2179,8 +2105,7 @@ export class TableScene implements DirectorSink {
    *     cards keep their click-select meaning. In the fan on the 3D table (`inFan`)
    *     a cast is the only drag of a hand card, and it never reorders. */
   private maybeBeginDrag(actor: CardActor, inFan: boolean): void {
-    if (actor.placement.zone === 'battlefield' && !actor.travelling
-      && this.press?.touch === false && this.canMove(actor.objectId!)) {
+    if (actor.placement.zone === 'battlefield' && !actor.travelling && this.canMove(actor.objectId!)) {
       this.armDrag('move', 0, actor);
       return;
     }
@@ -2254,9 +2179,8 @@ export class TableScene implements DirectorSink {
       if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
       this.hidePreview();
-      // Pixi's tap comes before our own pointerup. A finger's still counts: it wanders
-      // past the slop, and its tap on a castable card inspects it.
-      if (d.mode !== 'point' && this.press?.touch === false) this.dragSwallowsTap = true;
+      // Pixi's tap comes before our own pointerup.
+      if (d.mode !== 'point') this.dragSwallowsTap = true;
       if (d.mode === 'cast' || d.mode === 'sort') {
         if (actor.space === 'screen') {
           this.lowerHand();
@@ -2273,7 +2197,7 @@ export class TableScene implements DirectorSink {
     // subject where it stands and speaks through the chalk line (§4.2). A hand card
     // lives in screen space and pins at the pointer directly; a command-zone
     // commander lives on the felt, so the pointer is unprojected into world space
-    // first — it stays glued under the finger while keystoning with the felt. On the 3D
+    // first — it stays glued under the pointer while keystoning with the felt. On the 3D
     // table the commander, and a hand card above the hand's band, are held in the air.
     if (d.mode === 'cast' || d.mode === 'sort') {
       const order = this.reorderedHand(d, actor, p);
@@ -2416,10 +2340,10 @@ export class TableScene implements DirectorSink {
     return prompt !== undefined && !prompt.inflight && affordanceFor(prompt, actor.objectId!)?.kind === 'action';
   }
 
-  /** Whether this mouse press on a hand card may reorder the hand: always, unless the
-   *  ask gives a press on the card a meaning of its own (a discard, a payment). */
+  /** Whether a press on this hand card may reorder the hand: always, unless the
+   *  ask gives a press on it a meaning of its own (a discard, a payment). */
   private canSort(actor: CardActor): boolean {
-    if (!isHandCard(actor) || this.press?.touch !== false) return false;
+    if (!isHandCard(actor)) return false;
     const aff = this.currentPrompt !== undefined ? affordanceFor(this.currentPrompt, actor.objectId!) : undefined;
     return aff === undefined || aff.kind === 'manaOnly' || aff.kind === 'action';
   }
@@ -2742,10 +2666,9 @@ export class TableScene implements DirectorSink {
   private handleActorOver(
     actor: CardActor, e: Pick<FederatedPointerEvent, 'pointerType' | 'buttons'>, inFan = false,
   ): void {
-    // A finger "hovers" only by pressing (touch fires pointerover on contact), so
-    // the hover lift and the preview are mouse-only; touch reads through the
-    // inspect sheet (long-press / tap) instead.
-    if (isTouchPointer(e.pointerType)) return;
+    // The hover lift and the preview are the mouse's alone: a finger is only ever over
+    // what it presses, and a pen that leaves would let the hover stick.
+    if (e.pointerType !== 'mouse') return;
     if (this.quickTapPicked !== undefined) {
       if ((e.buttons & 1) !== 0) this.quickTapPick(actor);   // sweeping
       return;

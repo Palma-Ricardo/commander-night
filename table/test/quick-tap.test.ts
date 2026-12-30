@@ -110,6 +110,19 @@ describe('Quick Tap selection', () => {
     expect(t.onObjectClick).not.toHaveBeenCalled();
   });
 
+  it.each([['starts no drag', 'theirs', undefined], ['could be dragged', 'i1', 'move']])(
+    'swallows a press that began before Q, on a card that %s', (_, id, drag) => {
+      const t = setup();
+      t.fire('pointerdown', id);
+      expect((t.scene as unknown as { drag?: { mode: string } }).drag?.mode).toBe(drag);
+      t.scene.beginQuickTapSelect();
+      expect(t.scene.endQuickTapSelect()).toEqual([]);
+      t.fire('pointertap', id, 0);
+      expect(t.onObjectClick).not.toHaveBeenCalled();
+      t.click(id);                      // the next click counts again
+      expect(t.onObjectClick.mock.calls).toEqual([[id]]);
+    });
+
   it('keeps the camera still', () => {
     const t = setup();
     t.scene.beginQuickTapSelect();

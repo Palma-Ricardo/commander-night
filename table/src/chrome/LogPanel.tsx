@@ -21,8 +21,8 @@ const readCollapsed = (): boolean => {
 export function LogPanel({ state }: { state: GameState }) {
   const entries = useStore(appStores.log, s => s.entries);
   const compact = useCompact();
-  // A phone always opens the game with the log folded — it would cover a third of
-  // the felt — whatever the desktop preference says (mobile §M2).
+  // A small window always opens the game with the log folded — it would cover a third
+  // of the felt — whatever the saved preference says.
   const [collapsed, setCollapsed] = useState(() => isCompact() || readCollapsed());
   const listRef = useRef<HTMLOListElement>(null);
   const asideRef = useRef<HTMLElement>(null);
@@ -30,7 +30,7 @@ export function LogPanel({ state }: { state: GameState }) {
 
   const setCollapsedPersist = (v: boolean): void => {
     setCollapsed(v);
-    if (isCompact()) return;   // a phone's open/close is momentary, not a preference
+    if (isCompact()) return;   // in a small window open/close is momentary, not a preference
     try { localStorage.setItem(COLLAPSE_KEY, v ? '1' : '0'); } catch { /* private mode */ }
   };
 
@@ -42,9 +42,9 @@ export function LogPanel({ state }: { state: GameState }) {
   // tab; --log-inset is the same number for CSS. Re-measured on resize; retries for
   // the async scene mount.
   //
-  // Compact (phone): the open log is an *overlay drawer*, not a rail — it reserves
+  // Compact: the open log is an *overlay drawer*, not a rail — it reserves
   // nothing, so the felt and the chrome stay where they are underneath it and
-  // nothing re-frames when you peek at the log (mobile §M2).
+  // nothing re-frames when you peek at the log.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const root = document.documentElement;

@@ -113,7 +113,7 @@ export interface SceneActor {
   faceUp: boolean;
   /** The card face's on-screen rect, CSS px (table client only); absent when it has none,
    *  as behind the free camera's eye — `x`/`y` are
-   *  world coords for felt actors, so a touch test taps through this instead, and
+   *  world coords for felt actors, so a test clicks through this instead, and
    *  can aim at the visible strip of an overlapped hand card. For a card of the stack on
    *  the 3D table, that of the pile on the screen, also while it waits past the right edge. */
   screen?: { left: number; top: number; width: number; height: number };

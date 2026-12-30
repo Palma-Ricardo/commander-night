@@ -14,7 +14,7 @@ import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import { World3D } from '../src/render/world3d/World3D';
 import type { RendererKind } from '../src/render/world3d/load';
-import { carouselStore, setHandOffset } from '../src/scene/carousel-store';
+import { setHandOffset } from '../src/scene/carousel-store';
 import type { ScreenAnchor } from '../src/scene/interaction';
 import { FAN_FADE_MS, HOVER_DWELL_MS, ROW_FADE_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
@@ -329,22 +329,6 @@ describe('a press on the fan', () => {
       expect(t.onObjectClick).not.toHaveBeenCalled();
       expect(t.fan()).toEqual(ids(7));
     }
-  });
-
-  it('by a finger that slides sideways scrolls nothing, as it would on the row', () => {
-    const slide = (where: 'fan' | Id): number => {
-      const t = setup(15);
-      t.pose(CHAIR);
-      const p = t.middle(where === 'fan' ? t.seen('h5').world : t.seen('h5').screen);
-      t.on(where, 'pointerdown', p, { pointerType: 'touch' });
-      for (const dx of [20, 60, 120, 200]) t.to(p.x - dx, p.y);
-      const moved = carouselStore.getState().handOffset;
-      t.release();
-      setHandOffset(0);
-      return moved;
-    };
-    expect(slide('fan')).toBe(0);
-    expect(slide('h5')).toBeGreaterThan(50);
   });
 
   it.each(['touch', 'pen'].flatMap(pointerType => [[8, 0], [20, 0], [200, 1]].map(([up, times]) => ({ pointerType, up: up!, times: times! }))))(

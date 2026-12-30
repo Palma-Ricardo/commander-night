@@ -1,8 +1,8 @@
-// What the inspect sheet offers for a card (mobile plan §3) — pure over the
+// What the inspect sheet offers for a card — pure over the
 // shared affordance model, so the button set is unit-tested headlessly. Every
 // button answers through the same router a felt click does (interact.ts), so
-// the sheet adds no new meaning: it is the deliberate second step a touch tap
-// needs, and the mana-ability menu the canvas never had.
+// the sheet adds no new meaning: it is a way to cast without a
+// drag, and the mana-ability menu the canvas never had.
 
 import type { Affordance, PlayableAction } from '@night/core/state/selectors';
 

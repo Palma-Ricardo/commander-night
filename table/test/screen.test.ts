@@ -22,7 +22,7 @@ describe('handBandHeight', () => {
     }
   });
 
-  it('relaxes the floor on a short phone screen, continuously at the seam', () => {
+  it('relaxes the floor in a short window, continuously at the seam', () => {
     expect(handBandHeight({ w: 844, h: 390 })).toBe(98);           // a quarter, not 150 (40%)
     expect(handBandHeight({ w: 1000, h: 600 })).toBe(150);
     expect(handBandHeight({ w: 1000, h: 590 })).toBeGreaterThan(145);
@@ -240,7 +240,7 @@ describe('layoutHandFan + handFanAlphaAt (#8: the scrollable fan window)', () =>
 
   it('scrolls past ~12 cards even when the felt has room to spare', () => {
     // The window is capped at HAND_VISIBLE cards, so the fan scrolls at the same
-    // hand size on a phone-narrow felt and a 4K one — extra width does not defer it.
+    // hand size on a narrow felt and a 4K one — extra width does not defer it.
     for (const view of [{ w: 1280, h: 720 }, { w: 1600, h: 900 }, { w: 2560, h: 1440 }, { w: 3840, h: 2160 }]) {
       expect(layoutHandFan(12, 0, view).maxOffset, `12 fits @ ${view.w}`).toBe(0);
       expect(layoutHandFan(13, 0, view).maxOffset, `13 scrolls @ ${view.w}`).toBeGreaterThan(0);

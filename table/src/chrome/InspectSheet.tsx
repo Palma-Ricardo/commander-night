@@ -1,9 +1,7 @@
-// The inspect sheet (mobile plan §3): one card, big, with the buttons that act on
-// it. It is how a phone reads and casts — a touch tap on a playable hand card
-// opens it with an explicit **Cast**, so casting stays two deliberate steps
-// (Issues.txt #10) without needing the drag a finger does badly — and it is the
-// mana-ability menu the canvas never had (long-press on touch, right-click on
-// desktop). Every button answers through the same router a felt click uses.
+// The inspect sheet: one card, big, with the buttons that act on it. A right-click
+// on a card opens it. It has an explicit **Cast**, so casting without a drag stays two
+// deliberate steps (Issues.txt #10), and it is the mana-ability menu the canvas never
+// had. Every button answers through the same router a felt click uses.
 
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
@@ -23,12 +21,11 @@ export function InspectSheet() {
   const live = id !== undefined && state !== undefined ? findObject(state, id) : undefined;
   const card = live ?? snapshot;
   const image = useStore(appScryfall.store, s => (card !== undefined ? s.images[appScryfall.keyOf(card)] : undefined));
-  // The sheet opens under a finger that is often still down (a long-press), or
-  // whose tap has not finished dispatching — and lifting it fires a click on
-  // whatever is now beneath: the backdrop, or a button that happened to land
-  // there (a hand card's sheet puts Close right under the thumb). So nothing in
-  // the sheet acts on a click until the sheet has seen a press of its own, and the
-  // backdrop only dismisses a press that *began* on it.
+  // The sheet opens under the pointer, in the middle of a press on the canvas, and
+  // what is left of that press must not act on whatever is now beneath it: the
+  // backdrop, or a button that happened to land there. So nothing in the sheet acts
+  // on a click until the sheet has seen a press of its own, and the backdrop only
+  // dismisses a press that *began* on it.
   const armed = useRef(false);
   const downOnBackdrop = useRef(false);
   useEffect(() => { armed.current = false; }, [id]);

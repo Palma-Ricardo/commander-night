@@ -31,7 +31,7 @@ class Listeners {
     const i = this.live.findIndex(([t, f]) => t === type && f === fn);
     if (i >= 0) this.live.splice(i, 1);
   };
-  fire(type: string): void { for (const [t, fn] of [...this.live]) if (t === type) (fn as (e: object) => void)({}); }
+  fire(type: string, e: object = {}): void { for (const [t, fn] of [...this.live]) if (t === type) (fn as (e: object) => void)(e); }
   getBoundingClientRect = () => ({ left: 0, top: 0 });
   get types(): string[] { return this.live.map(([t]) => t); }
 }
@@ -116,6 +116,21 @@ it('losing the window ends the drag: its release may never come', async () => {
   Object.assign(inner, { drag: { mode: 'move', key: 'c1', objectId: 'c1', moved: false }, press: {} });
   t.win.fire('blur');
   expect([inner.drag, inner.press]).toEqual([undefined, undefined]);
+  t.scene.destroy();
+});
+
+it.each([['mouse', { x: 30, y: 40 }], ['pen', undefined]])('a lifted %s leaves the pointer at %o', async (pointerType, left) => {
+  const t = setup();
+  t.rendererReady();
+  await tick();
+  await t.settleImages();
+  await t.settleImages();
+  await t.mounted;
+  const inner = t.scene as unknown as { pointer?: object };
+  t.canvas.fire('pointermove', { clientX: 30, clientY: 40, buttons: 1 });
+  expect(inner.pointer).toEqual({ x: 30, y: 40 });
+  t.win.fire('pointerup', { pointerType, clientX: 30, clientY: 40 });
+  expect(inner.pointer).toEqual(left);
   t.scene.destroy();
 });
 

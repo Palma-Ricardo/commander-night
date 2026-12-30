@@ -63,7 +63,7 @@ function Panel({ p, busy }: { p: DistributePrompt; busy: boolean }) {
               <span className="chip-label">{row.label}</span>
               <b className="chip-count">{amounts[i]}</b>
             </button>
-            {/* Touch has no right button: a visible −1 (mobile §4). */}
+            {/* The right-click's −1, where it can be seen. */}
             <button className="distribute-minus" disabled={busy} aria-label={`${row.label} −1`}
               onClick={() => bump(i, -1)}>−</button>
           </span>

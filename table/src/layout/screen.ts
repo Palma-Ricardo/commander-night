@@ -37,7 +37,7 @@ const HAND_ARC = 0.10;          // downward arc at the run's edge, as a fraction
 // carousel strip's ends (stripAlphaAt), kept in step deliberately.
 const HAND_FADE_CARDS = 0.7;
 
-/** A phone-sized viewport (mobile plan §M2). Mirrors COMPACT_QUERY in
+/** A small window. Mirrors COMPACT_QUERY in
  *  chrome/compact.ts — the canvas fills the window, so the viewport the layout
  *  sees *is* the one the CSS media query tests, and the felt math and the DOM
  *  chrome flip to their compact forms together. */
@@ -52,10 +52,10 @@ export function isCompactViewport(viewport: Size): boolean {
  *  (design §13 exit criterion). Shared with the camera's safe area. `.stack-tab` in
  *  styles.css restates this formula: change both. */
 export function handBandHeight(viewport: Size): number {
-  // The 150px floor is a desktop floor: on a 390px-tall landscape phone it ate
-  // 40% of the screen. Below ~600px tall it relaxes to a quarter of the height
-  // (≈98px at 390) — cards stay readable through the inspect sheet (mobile §M2).
-  // Continuous at the seam (0.25 × 600 = 150), so desktop sizes are unchanged.
+  // The 150px floor is for a window of normal size: at 390px tall it ate 40% of
+  // the screen. Below ~600px tall it relaxes to a quarter of the height
+  // (≈98px at 390) — cards stay readable through the inspect sheet.
+  // Continuous at the seam (0.25 × 600 = 150), so larger sizes are unchanged.
   const floor = Math.min(150, viewport.h * 0.25);
   return Math.round(Math.max(floor, Math.min(300, viewport.h * 0.22)));
 }
@@ -264,7 +264,7 @@ export function stackEffectText(item: StackItem): { label: string; lines: string
 }
 
 const STACK_MARGIN = 30;             // right edge → front card
-const STACK_MARGIN_COMPACT = 12;     // a phone has no pixels to spare at the edge
+const STACK_MARGIN_COMPACT = 12;     // a small window has no pixels to spare at the edge
 const STACK_SLIVER = 0.15;           // fraction of a card width each buried item shows
 const STACK_SPAN_CARDS = 1;          // widest the fan ever spreads, in front-card widths
 const STACK_DEPTH_CAP = 8;           // buried-item falloff saturates here (deep stacks)
@@ -272,9 +272,8 @@ const STACK_DEPTH_CAP = 8;           // buried-item falloff saturates here (deep
 /** Height of the stack's front card: a constant third of the viewport height, so
  *  the top of the stack reads at the same commanding size on every display —
  *  bounded by a quarter of the *width* too, which only bites on a tall-narrow
- *  screen (w < 1.32·h, i.e. a portrait phone), where a third of the height was a
- *  card so wide its gutter left the felt ~70px (mobile §M2). `.stack-tab` in
- *  styles.css restates this formula: change both. */
+ *  window (w < 1.32·h), where a third of the height was a card so wide its gutter
+ *  left the felt ~70px. `.stack-tab` in styles.css restates this formula: change both. */
 function stackFrontHeight(viewport: Size): number {
   return Math.round(Math.min(viewport.h * 0.33, viewport.w * 0.25));
 }

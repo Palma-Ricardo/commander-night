@@ -36,7 +36,7 @@ import { LogPanel, useRematchCode } from './LogPanel';
 import { ChatPanel } from './ChatPanel';
 import { HoverPreview } from './HoverPreview';
 import { InspectSheet } from './InspectSheet';
-import { PORTRAIT_PHONE_QUERY, useCompact, useMedia } from './compact';
+import { useCompact } from './compact';
 import { ManaSymbols } from './ManaSymbols';
 import { useShortcuts } from './shortcuts';
 import { startNudge } from './nudge';
@@ -107,7 +107,6 @@ export function GameOverlay() {
 
       <HoverPreview />
       <InspectSheet />
-      <RotateHint />
     </div>
   );
 }
@@ -208,9 +207,9 @@ const COMPASS_CELLS = [1, 2, 0, 3] as const;
 function Compass() {
   const state = useStore(appStores.game, s => s.state);
   const view = useStore(cameraHudStore, s => s.view);
-  // On a phone the minimap folds to one small button (mobile §M2): at 162px it
-  // covered a right seat's whole pile column. Tapping it unfolds the grid; picking
-  // a view (or tapping anywhere else) folds it again.
+  // In a small window the minimap folds to one small button: at 162px it
+  // covered a right seat's whole pile column. Clicking it unfolds the grid; picking
+  // a view (or clicking anywhere else) folds it again.
   const compact = useCompact();
   const [open, setOpen] = useState(false);
   const navRef = useRef<HTMLElement>(null);
@@ -271,29 +270,6 @@ function Compass() {
   );
 }
 
-const ROTATE_KEY = 'night.table.rotateHintDismissed';
-
-/** Portrait phone: the four-seat table is a landscape object, so suggest turning
- *  the phone (mobile §M2). Only a hint — the game stays fully playable upright —
- *  and dismissed for the rest of the browser session. */
-function RotateHint() {
-  const portrait = useMedia(PORTRAIT_PHONE_QUERY);
-  const [dismissed, setDismissed] = useState(() => {
-    try { return sessionStorage.getItem(ROTATE_KEY) === '1'; } catch { return false; }
-  });
-  if (!portrait || dismissed) return null;
-  const dismiss = (): void => {
-    setDismissed(true);
-    try { sessionStorage.setItem(ROTATE_KEY, '1'); } catch { /* private mode */ }
-  };
-  return (
-    <div className="rotate-hint" role="status">
-      <span aria-hidden="true">⟲</span> Turn your phone sideways for the best view of the table
-      <button className="banner-dismiss" aria-label="dismiss" onClick={dismiss}>×</button>
-    </div>
-  );
-}
-
 /** The camera override badge (§7.3): shown only when the lens is manually pinned
  *  off its default follow, or flown freely over the 3D table. Reads the
  *  camera-store; in follow mode it renders nothing (the compass already lights the
@@ -306,8 +282,8 @@ function Camstate() {
     ? playerName(state, displaySeats(state)[view.seat]?.id)
     : 'the whole table';
   return (
-    // A button, not a badge: tapping it is the touch twin of Esc — release the pin
-    // and resume following the active player (mobile plan §4).
+    // A button, not a badge: clicking it does what Esc does — release the pin
+    // and resume following the active player.
     <button className="camstate" onClick={() => getActiveScene()?.releaseCamera()}
       title="Follow the active player again (Esc)">
       <span className="dot manual" />
