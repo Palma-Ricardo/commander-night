@@ -32,7 +32,10 @@ beforeEach(() => {
   vi.stubGlobal('window', { devicePixelRatio: 1 });
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
-afterEach(() => {
+afterEach(async () => {
+  // A chunk still loading belongs to this test: let it end here, lost or not, so that it
+  // can't land in the next test's fresh modules.
+  await Promise.allSettled(CHUNKS.map(chunk => import(/* @vite-ignore */ chunk)));
   for (const chunk of CHUNKS) vi.doUnmock(chunk);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -41,6 +44,7 @@ afterEach(() => {
 describe('a chunk that does not load', () => {
   it.each(CHUNKS)('%s is a failed download, found before there is an app', async chunk => {
     lose(chunk);
+    await expect(import(/* @vite-ignore */ chunk), 'the chunk is lost').rejects.toThrow();
     const t = await mount();
     await expect(t.start()).resolves.toEqual({ ok: false, cause: 'download' });
     expect(warnings()).toEqual([expect.stringMatching(/^\[3d\] /)]);
