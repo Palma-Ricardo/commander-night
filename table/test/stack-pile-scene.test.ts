@@ -583,7 +583,7 @@ describe('the pile and the camera', () => {
     expect(viewOf([spell('c0'), spell('no', { targets: ['c0'] })])).toEqual(bare);
   });
 
-  it('does not take a card from under the pointer that holds it', () => {
+  it('gets a card that was still held, which then turns with it like the others', () => {
     const hand = (s: GameState): void => { s.me.hand = [mkCard('h', ['INSTANT'], { id: 'h' })]; };
     const t = setup(table([], hand));
     t.scene.setPrompt({
@@ -593,18 +593,12 @@ describe('the pile and the camera', () => {
     t.on(held, 'pointerdown', t.middle(t.seen('h').screen!));
     t.glue.pointer = { x: 700, y: 300 };
     t.run(32);
-    t.scene.present(table([spell('h')]), cast('h'));       // on its way to the pile, still held
+    t.scene.present(table([spell('h')]), cast('h'));       // answered by other means
     t.run(500);
     expect(t.card('h')).toBe(held);
+    near(Object.values(held.pos), [1258, 818], 1e-9);      // no longer the pointer's
     t.scene.focusSeat(2);
-    t.run(CAMERA_SWING_MS / 2, () => {
-      const { toScreen } = t.scene.scene();
-      near(Object.values(toScreen!(held.pos)!), [700, 300], 1e-6);
-    });
-    t.glue.pointer = undefined;                            // off the canvas: it stays put
-    const at = held.pos;
     t.run(CAMERA_SWING_MS);
-    expect(held.pos).toEqual(at);
     t.glue.endDrag({ clientX: 700, clientY: 300 });
     t.run(1000);
     expect(held.stanceNow.yaw).toBe(Math.PI);

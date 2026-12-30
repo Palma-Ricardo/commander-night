@@ -400,6 +400,21 @@ export class CardActor {
     this.glowColor = from.glowColor;
   }
 
+  /** Give it to whoever holds it: `p` says what it is and where it belongs, but it goes
+   *  nowhere until it is sent. The holder says where it is, with `seedCurrent`. */
+  hold(p: ActorPlacement): void {
+    this.stale = true;
+    this.noteZone(p.zone);
+    this.placement = p;
+    this.leaving = 0;
+    Object.assign(this.target, spotOf(p));
+    this.turn = this.turnTo;
+    this.duration = 0;
+    this.arc = 0;
+    this.lastT = 1;
+    this.refreshChrome();
+  }
+
   private measureTurns(): void {
     this.span.rotation = angleDelta(this.from.rotation, this.target.rotation);
     this.span.yaw = turnBetween(this.from.yaw, this.target.yaw);
@@ -503,6 +518,22 @@ export class CardActor {
     this.stale = true;
   }
 
+  /** How far the hover-lift has raised a card of this scale, in its own-space units. */
+  hoverRise(scale: number): number { return handHoverLift(this.texH, scale, this.hoverAmt).lift; }
+
+  /** Make what is left of the hover-lift part of where and how large the card is, for a
+   *  trip off the screen that begins there. */
+  settleHover(): void {
+    const { scale, lift } = handHoverLift(this.texH, this.current.scale, this.hoverAmt);
+    const y = this.current.y - (this.pointerHeld ? 0 : lift);
+    this.seedCurrent({ ...this.current, y, scale });
+    this.hoverAmt = this.hoverTarget = 0;
+  }
+
+  /** Held over the 3D table. There whoever holds it has taken the hover's rise into
+   *  account: `lift` would slide the card along the table. */
+  private get pointerHeld(): boolean { return this.placement.layer === 3; }
+
   /** Place the actor's *current* position without touching its target — used to
    *  seed a freshly-created actor at its entry origin before animating it in. With
    *  `facing` it has that turn on the 3D table at once, and with `stance` that stance. */
@@ -593,7 +624,7 @@ export class CardActor {
       scale: hover.scale,
       restScale: this.current.scale,
       // `arc` bows the path up mid-tween
-      lift: Math.sin(Math.PI * this.lastT) * this.arc + hover.lift,
+      lift: Math.sin(Math.PI * this.lastT) * this.arc + (this.pointerHeld ? 0 : hover.lift),
       ...this.stanceNow,
       layer: this.placement.layer ?? 0,
       ...(this.leaving !== 0 && { leaving: this.leaving }),

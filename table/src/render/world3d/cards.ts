@@ -40,7 +40,7 @@ export function placed(pose: CardPose): Placed {
 }
 
 /** Whether a card is in the air rather than on the table. */
-export const floating = ({ layer }: CardPose): boolean => layer !== 0;
+export const floating = ({ layer, leaving }: CardPose): boolean => layer !== 0 || leaving === 3;
 
 /** A card's turn in space: as a camera with its yaw and pitch, then in its own plane.
  *  With `cardTransform3d` that is where its tiles go. */

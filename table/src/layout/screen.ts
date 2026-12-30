@@ -12,6 +12,7 @@ import type { GameState, Id, StackItem } from '@night/core';
 import { orderHand } from '@night/core/state/hand-order';
 import { stackObjectId } from '@night/core/state/selectors';
 import { chosenX, substituteX } from '../text';
+import { SWAP_HYSTERESIS_PX } from '../tuning';
 import type { ActorPlacement, PlacedActor, Point, Size } from './types';
 
 const CARD_TEX = { w: 200, h: 280 } as const;
@@ -57,6 +58,13 @@ export function handBandHeight(viewport: Size): number {
   // Continuous at the seam (0.25 × 600 = 150), so desktop sizes are unchanged.
   const floor = Math.min(150, viewport.h * 0.25);
   return Math.round(Math.max(floor, Math.min(300, viewport.h * 0.22)));
+}
+
+/** Whether a dragged hand card with the pointer at `y` is a card of the 3D table: above the
+ *  hand's band, where `was` is what it is now. */
+export function overSwapLine(y: number, viewport: Size, was: boolean): boolean {
+  const line = viewport.h - handBandHeight(viewport);
+  return y < line + (was ? SWAP_HYSTERESIS_PX : -SWAP_HYSTERESIS_PX);
 }
 
 /** The hand fan + the stack pile, in screen (CSS-pixel) coordinates. `rightInset`

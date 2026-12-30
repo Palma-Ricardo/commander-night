@@ -47,8 +47,8 @@ import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
 import { camera, sameShot, type CameraView } from '../camera/camera';
-import { turnBetween, type CameraShot } from '../camera/pose';
-import { LYING } from '../camera/stance';
+import { poseOf, turnBetween, type CameraPose, type CameraShot } from '../camera/pose';
+import { LYING, matchedPose, spriteOf } from '../camera/stance';
 import { EYE_BOUNDS } from '../render/world3d/room-bounds';
 import { Director, type DirectorSink } from './Director';
 import { buildFurniture, CommanderMemo, isOut } from './furniture';
@@ -60,7 +60,9 @@ import { listenForLook } from './look-input';
 import { splitStack } from './mirrors';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, HOVER_DWELL_MS, PAGE_TURN_MS } from '../tuning';
-import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
+import {
+  handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, type HandFan,
+} from '../layout/screen';
 import {
   carouselContent, layoutCarouselStrip, stripAlphaAt,
   type BrowseZone, type CarouselContent, type CarouselEntry, type CarouselStrip,
@@ -283,13 +285,17 @@ export class TableScene implements DirectorSink {
    *     goes. `lift` is set once it moves.
    *  A hand card held over another slot of the hand ('cast' or 'sort') has the
    *  order it would make in `handOrder`, and the hand shows it. `fanOffset` is how
-   *  far the hand was scrolled at the press. */
+   *  far the hand was scrolled at the press. On the 3D table a 'cast' or 'sort' card is
+   *  held as a card of the table above the hand's band (`takeUp`): `at` is the screen
+   *  point it was last held at, and `scale` a commander's as a sprite. */
   private drag?: {
     mode: 'cast' | 'point' | 'move' | 'sort'; color: number;
     key: string; objectId: Id; startX: number; startY: number; moved: boolean; fanOffset: number;
     lift?: CardLift;
     handOrder?: Id[];
     attacking?: boolean;   // a 'point' drag from a creature I am declaring as an attacker
+    at?: Point;
+    scale?: number;
   };
   /** Pixi still fires `pointertap` after a moved drag (the card follows the
    *  pointer, so down and up land on the same object) — the release handler
@@ -579,6 +585,7 @@ export class TableScene implements DirectorSink {
     const { primary: placed, mirrors } = this.world.deep
       ? splitStack(keyed, this.pileYaw) : { primary: keyed, mirrors: new Map<string, PlacedActor>() };
     this.pile = [...mirrors.keys()];
+    const held = this.world.deep ? this.heldThrough(placed, shot) : undefined;
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
     // An opponent's draw is hidden information: no object id exists on our side, so
@@ -615,6 +622,13 @@ export class TableScene implements DirectorSink {
       let entry: { from: Zone; to: Zone; verb: Verb } | undefined =
         mv !== undefined ? { from: mv.from, to: mv.to, verb: mv.verb } : undefined;
       let actor = this.actors.get(key);
+      if (actor !== undefined && key === held) {
+        this.refreshTexture(actor, p);
+        actor.hold({ ...p.placement, layer: 3 });
+        this.pinHeld(actor, shot);
+        if (p.space === 'world') onFelt.push(key);
+        continue;
+      }
       if (actor === undefined) {
         // A new actor with no move of its own is an anonymous arrival — the one
         // that exists is an opponent's hand back, whose motion the `hidden` event
@@ -638,6 +652,7 @@ export class TableScene implements DirectorSink {
           if (inPile(p.placement)) refoldTurn(actor, p.placement, 0);
         }
       } else {
+        if (this.world.deep && actor.space !== p.space) actor.settleHover();
         this.refreshTexture(actor, p);
         if (duration > 0 && actor.space === 'world' && p.space === 'world' && inPile(actor.placement) !== inPile(p.placement)) {
           refoldTurn(actor, p.placement, facingOf(p, to, seats));
@@ -653,6 +668,7 @@ export class TableScene implements DirectorSink {
       if (p.placement.tapped === true && actor.confirmPendingTap() && p.objectId !== undefined) {
         shownTaps.add(p.objectId);
       }
+      const inTheAir = isHeld(actor);   // it may turn over on the way down
       if (duration > 0) {
         actor.animateTo(p.placement, duration, arcForMove(entry?.verb, p.space, entry?.to));
       } else {
@@ -660,7 +676,7 @@ export class TableScene implements DirectorSink {
       }
       actor.alpha = this.dimAlpha(p.space, p.placement, focusedId);
       actor.facing = facingOf(p, to, seats);
-      actor.back = inPile(p.placement) ? this.textures.faceDown() : undefined;
+      actor.back = inPile(p.placement) || inTheAir ? this.textures.faceDown() : undefined;
       const mirrored = mirrors.get(key);
       if (mirrored !== undefined) this.placeMirror(actor, mirrored, duration);
     }
@@ -686,7 +702,7 @@ export class TableScene implements DirectorSink {
     }
     if (this.drag?.lift !== undefined) this.raiseOnFelt(this.drag.key);   // likewise the card being moved
     const heldCard = this.drag?.moved === true ? this.actors.get(this.drag.key) : undefined;
-    if (heldCard !== undefined && isHandCard(heldCard)) this.screenActors.addChild(heldCard.view);
+    if (heldCard?.space === 'screen' && isHandCard(heldCard)) this.screenActors.addChild(heldCard.view);
 
     this.slidePlacards(0);
     this.drawFurniture(to);
@@ -722,18 +738,19 @@ export class TableScene implements DirectorSink {
 
   /** Where a card belongs now: its placement, but the pile's for the camera at `pileYaw`. */
   private homeOf(actor: CardActor): ActorPlacement {
+    if (isHeld(actor)) return { ...actor.placement, layer: 0 };
     const i = this.pile.indexOf(actor.key);
     return i === -1 ? actor.placement : { ...actor.placement, ...pilePlace(this.pile.length, i, this.pileYaw) };
   }
 
-  /** Turn the pile with the camera. Not a card in the pointer's hold. */
+  /** Turn the pile with the camera. */
   private turnPile(shot: CameraShot): void {
     const yaw = yawOf(shot);
     if (yaw === this.pileYaw) return;
     this.pileYaw = yaw;
     for (const key of this.pile) {
       const actor = this.actors.get(key);
-      if (actor !== undefined && !(this.drag?.moved === true && this.drag.key === key)) actor.follow(this.homeOf(actor));
+      if (actor !== undefined) actor.follow(this.homeOf(actor));
     }
   }
 
@@ -773,7 +790,7 @@ export class TableScene implements DirectorSink {
       this.drawFurniture(this.shownState!);
       this.repaint = true;   // the arrows
     }
-    this.updateDrag();   // the drag pin wins over any tween this frame (§9 drag-to-cast)
+    this.updateDrag(shot);   // the drag pin wins over any tween this frame (§9 drag-to-cast)
     this.advanceTimers(dtMs);
     this.world.setCamera(shot, this.size);
     this.world.frame(dtMs);
@@ -1141,12 +1158,12 @@ export class TableScene implements DirectorSink {
     return fallback;
   }
 
-  /** An object's world anchor (its target placement), or undefined for a card in screen
-   *  space (my hand, and in 2D the stack) / an unknown id — juice on those has no felt
-   *  point. */
+  /** An object's world anchor (its target placement), or undefined for a card of my hand
+   *  (even one held over the table), for one in screen space (in 2D the stack) and for an
+   *  unknown id — juice on those has no felt point. */
   private worldPointOf(id: Id | undefined): Point | undefined {
     const a = this.actorByObject(id);
-    if (a === undefined || a.space === 'screen') return undefined;
+    if (a === undefined || a.space === 'screen' || isHandCard(a)) return undefined;
     return { x: a.placement.x, y: a.placement.y };
   }
 
@@ -1449,19 +1466,29 @@ export class TableScene implements DirectorSink {
 
   /** Convert an actor's live transform into the space it is moving to, so a card
    *  crossing the world↔screen seam (a cast lifting off the hand, a draw sliding
-   *  into it) stays visually continuous through the reparent (design §6.2). In 3D it
-   *  keeps its turn too, all of it as rotation, since a card may lie facing another
-   *  seat, and one bound for the pile begins with the pile's yaw, upright to the viewer.
+   *  into it) stays visually continuous through the reparent (design §6.2). On the 3D
+   *  table a card off the screen starts square to the camera, exactly over its sprite, and
+   *  is in the air until it lands; the other way, the sprite is as the card was seen.
    *  Behind the free camera's eye there is nothing to continue from, so the card starts
    *  where it is going. */
   private reproject(actor: CardActor, to: PlacedActor): void {
+    if (this.world.deep) {
+      const shot = this.director.cameraShot();
+      if (to.space === 'screen') {
+        actor.seedCurrent(this.spriteNow(actor, shot) ?? this.transformOf(to), 0, LYING);
+      } else {
+        const at = { ...actor.pos, rotation: actor.yawNow, scale: actor.scaleNow };
+        actor.hold({ ...actor.placement, layer: 3 });
+        this.pinAt(actor, at, shot);
+      }
+      return;
+    }
     const p = actor.pos;
     const rotation = this.renderer === '3d' ? actor.yawNow : 0;
     if (to.space === 'world') {
       const w = this.world.toWorld(p) ?? to.placement;
       const f = this.world.scaleAt(w);   // screen px per world unit here
-      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: f > 0 ? actor.scaleNow / f : to.placement.scale },
-        0, { ...LYING, yaw: to.placement.stance?.yaw ?? 0 });
+      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: f > 0 ? actor.scaleNow / f : to.placement.scale }, 0);
     } else {
       const s = this.onScreen(p) ?? to.placement;
       const f = this.world.scaleAt(p);
@@ -1509,13 +1536,14 @@ export class TableScene implements DirectorSink {
     return seatLayouts(state)[view.seat]?.player.id;
   }
 
-  /** Unfocused seats dim (design §7.3); the contested stack and your hand never do. */
+  /** Unfocused seats dim (design §7.3); the contested stack, your hand and a card you hold
+   *  over the table never do. */
   private dimAlpha(space: ActorSpace, p: ActorPlacement, focusedId: Id | undefined): number {
     // The layout's own fade (an elided hand's ends, #11) multiplies with the §7.3
     // focus dimming — a faded card in an unfocused quadrant is both.
     const own = p.alpha ?? 1;
     if (focusedId === undefined || space === 'screen') return own;
-    if (p.zone === 'stack') return own;
+    if (p.zone === 'stack' || p.layer === 3) return own;
     return own * (p.ownerId === focusedId ? 1 : DIM_ALPHA);
   }
 
@@ -2021,7 +2049,7 @@ export class TableScene implements DirectorSink {
    *  sits under the pointer whatever the layout is doing. A mid-drag transition
    *  can retarget the actor's tween freely — the pin wins each frame, and the
    *  release hands a clean current-position back to the tween system. */
-  private updateDrag(): void {
+  private updateDrag(shot: CameraShot): void {
     const d = this.drag;
     if (d === undefined) return;
     const actor = this.actors.get(d.key);
@@ -2029,7 +2057,10 @@ export class TableScene implements DirectorSink {
     if (actor === undefined) { this.drag = undefined; this.dragLine.clear(); return; }   // re-keyed away mid-drag
     if (d.mode === 'sort' && !isHandCard(actor)) { this.cancelDrag(); return; }          // discarded mid-drag
     const p = this.pointer;
-    if (p === undefined) return;                                  // off-canvas: hold the last pin
+    if (p === undefined) {                                        // off-canvas: hold the last pin
+      if (isHeld(actor)) this.pinHeld(actor, shot);
+      return;
+    }
     if (!d.moved) {
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
       if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
@@ -2054,12 +2085,22 @@ export class TableScene implements DirectorSink {
     // subject where it stands and speaks through the chalk line (§4.2). A hand card
     // lives in screen space and pins at the pointer directly; a command-zone
     // commander lives on the felt, so the pointer is unprojected into world space
-    // first — it stays glued under the finger while keystoning with the felt.
+    // first — it stays glued under the finger while keystoning with the felt. On the 3D
+    // table the commander, and a hand card above the hand's band, are held in the air.
     if (d.mode === 'cast' || d.mode === 'sort') {
       const order = this.reorderedHand(d, actor, p);
       if (order?.join() !== d.handOrder?.join()) {
         d.handOrder = order;
         this.relayHand(PAGE_TURN_MS);
+      }
+      d.at = p;
+      if (this.world.deep) {
+        if (actor.placement.zone === 'command' || overSwapLine(p.y, this.size, isHeld(actor))) {
+          if (!isHeld(actor)) this.takeUp(d, actor, shot);
+          this.pinHeld(actor, shot);
+          return;
+        }
+        if (isHeld(actor)) this.putInRow(actor, shot);
       }
       const at = actor.space === 'screen' ? p : this.tableAt(p);
       if (at !== undefined) actor.seedCurrent({ x: at.x, y: at.y, rotation: 0, scale: actor.placement.scale });
@@ -2072,6 +2113,70 @@ export class TableScene implements DirectorSink {
       }
       d.lift.relay.update(spot.u, spot.v);
     }
+  }
+
+  // ── a card held over the 3D table ────────────────────────────────────────────
+  // Square to the camera, exactly where its sprite would be, so that a hand card can be
+  // either without a jump. Its placement stays the one it goes home to.
+
+  /** The dragged card becomes one of the 3D table's, over all the others. */
+  private takeUp(d: NonNullable<TableScene['drag']>, actor: CardActor, shot: CameraShot): void {
+    if (!isHandCard(actor)) d.scale = this.spriteNow(actor, shot)?.scale ?? actor.placement.scale;
+    actor.hold({ ...actor.placement, layer: 3 });
+    this.moveToSpace(actor, 'world');
+    actor.alpha = 1;
+  }
+
+  /** Keep it under the pointer, for the camera about to be drawn. */
+  private pinHeld(actor: CardActor, shot: CameraShot): void {
+    const { at, scale = actor.placement.scale } = this.drag!;
+    this.pinAt(actor, { x: at!.x, y: at!.y - actor.hoverRise(scale), rotation: 0, scale }, shot);
+  }
+
+  /** Put it exactly over a sprite. */
+  private pinAt(actor: CardActor, sprite: Transform, shot: CameraShot): void {
+    const { width: w, height: h } = actor.faceTexture;
+    const { stance, ...card } = matchedPose(this.poseNow(shot), this.size, sprite, { w, h });
+    actor.seedCurrent(card, 0, stance);
+  }
+
+  /** A held hand card becomes the sprite again, where it is. */
+  private putInRow(actor: CardActor, shot: CameraShot): void {
+    const home = this.homeOf(actor);
+    const { x, y, rotation, scale } = this.spriteNow(actor, shot) ?? home;
+    actor.hold(home);
+    actor.seedCurrent({ x, y, rotation, scale }, 0, LYING);
+    this.moveToSpace(actor, 'screen');
+    this.screenActors.addChild(actor.view);
+  }
+
+  /** The sprite a card on the 3D table looks like, or the closest. A sprite is drawn higher
+   *  by its hover's rise, which a held card has in its place already. */
+  private spriteNow(actor: CardActor, shot: CameraShot): Transform | undefined {
+    const seen = spriteOf(this.poseNow(shot), this.size,
+      { ...actor.pos, rotation: actor.yawNow, scale: actor.scaleNow, stance: actor.stanceNow });
+    return seen && { ...seen, y: seen.y + actor.hoverRise(seen.scale) };
+  }
+
+  private poseNow({ preset, pose }: CameraShot): CameraPose { return pose ?? poseOf(preset, this.size); }
+
+  /** The table changes while a hand card or the commander is pressed or dragged. Returns the
+   *  key of one held over the table that stays mine to drag. One that has gone elsewhere is
+   *  out of my hands: nothing is answered, and it flies from where I held it. */
+  private heldThrough(placed: ReadonlyMap<string, PlacedActor>, shot: CameraShot): string | undefined {
+    const d = this.drag;
+    if (d === undefined || (d.mode !== 'cast' && d.mode !== 'sort')) return undefined;
+    const actor = this.actors.get(d.key);
+    if (actor !== undefined && placed.get(d.key)?.placement.zone === actor.placement.zone) {
+      return isHeld(actor) ? d.key : undefined;
+    }
+    if (actor !== undefined && isHeld(actor)) {
+      this.pinHeld(actor, shot);
+      actor.settleHover();
+    }
+    this.drag = undefined;
+    this.dragSwallowsTap = true;
+    return undefined;
   }
 
   // ── reordering my hand ───────────────────────────────────────────────────────
@@ -2127,6 +2232,7 @@ export class TableScene implements DirectorSink {
     for (const { key, placement: p } of placed) {
       const actor = this.actors.get(key);
       if (p.zone !== 'hand' || actor === undefined || !isHandCard(actor) || actor.placement.x === p.x) continue;
+      if (isHeld(actor)) { actor.hold({ ...p, layer: 3 }); continue; }
       actor.animateTo(p, this.reducedMotion ? 0 : durationMs);
     }
   }
@@ -2310,10 +2416,13 @@ export class TableScene implements DirectorSink {
   /** A lifted card back to where it belongs, and the hand with it. */
   private sendHome(actor: CardActor): void {
     if (isHandCard(actor)) {
+      if (isHeld(actor)) this.putInRow(actor, this.painted!.shot);
       this.relayHand(DRAG_HOME_MS);
       this.restackHand();
     }
-    actor.animateTo(this.homeOf(actor), DRAG_HOME_MS);
+    const home = this.homeOf(actor);
+    if (isHeld(actor)) actor.alpha = this.dimAlpha(actor.space, home, this.focusedPlayerId(this.shownState!));
+    actor.animateTo(home, DRAG_HOME_MS);
   }
 
   /** What a point-drag release landed on, as an id the shared affordance/intent
@@ -2695,7 +2804,7 @@ export class TableScene implements DirectorSink {
     }
     for (const a of this.actors.values()) {
       // A hand card scrolled out of the fan's window is not there to point at.
-      if (isHandCard(a) && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), pointer)) return undefined;
+      if (a.space === 'screen' && isHandCard(a) && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), pointer)) return undefined;
     }
     const hit = this.world.pick(pointer);
     if (hit?.kind === 'card' && this.actors.get(hit.key)?.placement.zone === 'hand') return undefined;
@@ -2739,7 +2848,7 @@ export class TableScene implements DirectorSink {
     if (prompt?.pending !== undefined) {
       const ids = new Set(promptObjectIds(prompt));
       for (const a of this.actors.values()) {
-        if (a.objectId !== undefined && a.space === 'world' && !inPile(a.placement) && ids.has(a.objectId)) {
+        if (a.objectId !== undefined && a.space === 'world' && !isHandCard(a) && !inPile(a.placement) && ids.has(a.objectId)) {
           pts.push({ x: a.placement.x, y: a.placement.y });
         }
       }
@@ -3026,10 +3135,14 @@ export class TableScene implements DirectorSink {
   }
 }
 
-/** One of my own hand cards; an opponent's lie on the felt. */
+/** One of my own hand cards, in the row or held over the 3D table; an opponent's lie on
+ *  the felt. */
 function isHandCard(a: CardActor): boolean {
-  return a.space === 'screen' && a.placement.zone === 'hand';
+  return (a.space === 'screen' || isHeld(a)) && a.placement.zone === 'hand';
 }
+
+/** In the pointer's hold over the 3D table. Never in 2D. */
+const isHeld = (a: CardActor): boolean => a.placement.layer === 3;
 
 /** A card that reads by the preview panel: any face-up one outside my hand. */
 function readsByPanel(a: CardActor): boolean {

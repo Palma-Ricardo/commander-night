@@ -228,7 +228,7 @@ export class World3D implements WorldRenderer, UprightView {
         // The back of a hand card offers nothing, and what is behind it may.
         return hit !== undefined && (hit.front || pose.layer !== HAND);
       })
-      .map(([key, { pose }]) => ({ key, place: this.placeOf(key, pose.layer) }))
+      .map(([key, { pose }]) => ({ key, place: this.drawnAt(key, pose) }))
       .sort((a, b) => b.place - a.place)
       .map(({ key }) => key);
   }

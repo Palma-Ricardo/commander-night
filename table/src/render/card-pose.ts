@@ -63,7 +63,8 @@ export interface CardPose extends Stance {
   stretch: { x: number; y: number };
   layer: CardLayer;
   /** The layer it has just left for the table, until it lands: it is still drawn there, and
-   *  over all that stayed. Pointed at, it is on the table already. */
+   *  over all that stayed. Pointed at, one from the pile is on the table already; one that
+   *  was in the pointer's hold or the hand is still high in the air. */
   leaving?: CardLayer;
   texture: Texture;
   /** Drawn on the reverse on the 3D table. Without it nothing is seen from behind. */
