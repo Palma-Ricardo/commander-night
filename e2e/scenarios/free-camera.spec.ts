@@ -1,0 +1,171 @@
+// The free camera (docs/plans/2026-12-28-expanded-client-design.md §6.4, E4b) on a real
+// board: scenarios/parity.yaml. It is on the 3D table only, so the project configuration
+// leaves this file out of a 2D run; `npm run e2e:scenarios:3d` has it.
+//
+// What makes it deterministic: the hero holds priority on their own turn and never answers,
+// so no card moves and the camera has no reason to. Their seat is a near one, which the
+// followed view shows by a preset: no pose, and a yaw of 0. Who sits where differs from run
+// to run, so every card is found by name and every point is read from the scene. Nothing waits for a time: a moved camera is polled for, a
+// finished move is the scene's own rest signal, and "nothing happens" is given frames.
+
+import { expect, test, type Page } from '@playwright/test';
+import type { NightScene, ScenePose } from '@night/core/harness';
+import { card, openScenario } from '../scenario';
+import { boardAtRest, cardUnder } from '../driver';
+
+const STEP_MS = 20_000;
+const VIEW = { width: 1600, height: 900 };
+const START = { x: 700, y: 420 };
+/** scene/look.ts */
+const RAD_PER_PX = 0.004, WHEEL_STEP = 120;
+
+type Camera = NonNullable<NightScene['camera']>;
+
+test.use({ viewport: VIEW });
+
+test.beforeEach(async ({ page }) => {
+  // Card art is not under test and Scryfall rate-limits: the cards show text frames.
+  await page.route(url => url.hostname.endsWith('scryfall.com') || url.hostname.endsWith('scryfall.io'), route => route.abort());
+  await openScenario(page, 'parity');
+  await boardAtRest(page);
+});
+
+const cameraOf = (page: Page): Promise<Camera> => page.evaluate(() => window.__night!.scene().camera!);
+
+const frames = (page: Page, n: number): Promise<void> => page.evaluate(async count => {
+  for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+}, n);
+
+/** The followed view of the hero's seat, which every test starts from. */
+async function home(page: Page): Promise<Camera> {
+  const camera = await cameraOf(page);
+  expect(camera.view).toBe('seat:0');
+  expect([camera.pose, camera.free], 'a near seat is shown by a preset').toEqual([undefined, undefined]);
+  return camera;
+}
+
+/** Hold the right button on the table and move it `dx` px across; the pose once the camera
+ *  has turned that far. The button stays down. */
+async function lookAcross(page: Page, dx: number): Promise<ScenePose> {
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, START),
+    'the press reaches the table').toBe('CANVAS');
+  await page.mouse.move(START.x, START.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(START.x + dx, START.y);
+  await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBe(true);
+  const { pose } = await cameraOf(page);
+  expect(Math.abs(pose!.yaw - -dx * RAD_PER_PX), `yaw ${pose!.yaw} after ${dx} px`).toBeLessThan(1e-6);
+  return pose!;
+}
+
+/** The middle of a card on the table, as the live camera projects it. Fails unless that is
+ *  in the window, on the canvas, and picks the very card. */
+async function middleOf(page: Page, objectId: string): Promise<{ x: number; y: number }> {
+  const at = await page.evaluate(id => {
+    const box = document.querySelector('canvas')!.getBoundingClientRect();
+    const scene = window.__night!.scene();
+    const { x, y } = scene.toScreen!(scene.actors.find(a => a.objectId === id)!)!;
+    return { x: x + box.left, y: y + box.top };
+  }, objectId);
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at),
+    'the card is in the window, under no panel').toBe('CANVAS');
+  expect(await cardUnder(page, at), 'the card drawn there is the one picked').toBe(objectId);
+  return at;
+}
+
+const sheet = (page: Page) => page.getByTestId('inspect-sheet');
+
+/** Right-click without moving, with the real mouse: the sheet of that card opens. */
+async function inspectAt(page: Page, at: { x: number; y: number }, name: string): Promise<void> {
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(sheet(page).getByRole('dialog', { name })).toBeVisible();
+}
+
+test('the right button held turns the camera, cards are picked where they are drawn, and Esc glides home', async ({ page }) => {
+  const before = await home(page);
+  await lookAcross(page, 200);
+  await page.mouse.up({ button: 'right' });
+  await boardAtRest(page);
+  await expect(sheet(page), 'a look is no right-click').toHaveCount(0);
+
+  const looking = await cameraOf(page);
+  expect(looking.free, 'the camera stays where it was let go').toBe(true);
+  for (const name of ['Hill Giant', 'Clockwork Beetle', 'Icy Manipulator', 'Prodigal Pyromancer']) {
+    await middleOf(page, (await card(page, name, { zone: 'battlefield', seat: 'Hero' })).id);
+  }
+
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBeUndefined();
+  await boardAtRest(page);
+  expect(await cameraOf(page), 'the followed view again, and no pose').toEqual(before);
+});
+
+test('a right-click that does not move inspects the card, at home and from a free pose', async ({ page }) => {
+  const before = await home(page);
+  const { id } = await card(page, 'Hill Giant', { zone: 'battlefield', seat: 'Hero' });
+  await inspectAt(page, await middleOf(page, id), 'Hill Giant');
+  await page.keyboard.press('Escape');   // the sheet's own
+  await expect(sheet(page)).toHaveCount(0);
+  expect(await cameraOf(page), 'the camera was left alone').toEqual(before);
+
+  await lookAcross(page, 200);
+  await page.mouse.up({ button: 'right' });
+  await boardAtRest(page);
+  await inspectAt(page, await middleOf(page, id), 'Hill Giant');
+});
+
+test('Esc with the button still down ends the free camera, whatever the pointer does next', async ({ page }) => {
+  const before = await home(page);
+  await lookAcross(page, 200);
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBeUndefined();
+  // Each move gets frames of its own, as the camera takes the pointer's travel once a frame.
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(START.x + 200 + 15 * i, START.y + 10 * i);
+    await frames(page, 2);
+    expect((await cameraOf(page)).free, `after move ${i}`).toBeUndefined();
+  }
+  await boardAtRest(page);
+  expect(await cameraOf(page), 'home, with the button still down').toEqual(before);
+  await page.mouse.up({ button: 'right' });
+  await frames(page, 5);
+  await boardAtRest(page);
+  expect(await cameraOf(page), 'and after it is up').toEqual(before);
+  await expect(sheet(page), 'its release is no right-click').toHaveCount(0);
+});
+
+test('a notch of the wheel while looking moves the eye a step along the view', async ({ page }) => {
+  await home(page);
+  const from = await lookAcross(page, 100);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await cameraOf(page)).pose!.eye.y, { timeout: STEP_MS }).not.toBe(from.eye.y);
+  const { pose: to } = await cameraOf(page);
+  const { yaw, pitch } = from;
+  const ahead = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) };
+  for (const axis of ['x', 'y', 'z'] as const) {
+    expect(to!.eye[axis] - from.eye[axis], `eye ${axis}`).toBeCloseTo(WHEEL_STEP * ahead[axis], 6);
+  }
+  expect([to!.yaw, to!.pitch], 'it does not turn').toEqual([yaw, pitch]);
+  await page.mouse.up({ button: 'right' });
+});
+
+test('a far seat is viewed from its own side, and its cards are picked where they are drawn', async ({ page }) => {
+  await home(page);
+  // Seats go around the table against the order of the list, so the last before the hero is
+  // the one across from them, which key 2 views.
+  const far = await page.evaluate(() => {
+    const names = window.__night!.seats().map(s => s.name);
+    return names[(names.indexOf('Hero') + names.length - 1) % names.length]!;
+  });
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await cameraOf(page)).view, { timeout: STEP_MS }).toBe('seat:1');
+  await boardAtRest(page);
+  const { pose, free } = await cameraOf(page);
+  expect(pose!.yaw).toBeCloseTo(Math.PI, 9);
+  expect(free, 'a view, not the free camera').toBeUndefined();
+  for (const name of ['Hill Giant', 'Sol Ring', 'Grizzly Bears', 'Clockwork Beetle', 'Forest']) {
+    await middleOf(page, (await card(page, name, { zone: 'battlefield', seat: far })).id);
+  }
+  const giant = await card(page, 'Hill Giant', { zone: 'battlefield', seat: far });
+  await inspectAt(page, await middleOf(page, giant.id), 'Hill Giant');
+});
