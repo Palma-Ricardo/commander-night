@@ -7,8 +7,6 @@ import {
   CanvasSource, DOMAdapter, Graphics, type GraphicsContext, type Renderer, Texture, TextureSource,
 } from 'pixi.js';
 import type { Card, GameState, Id, PromptStoreState, ScryfallResolver } from '@night/core';
-import { camera, TABLE_VIEW } from '../src/camera/camera';
-import { poseOf } from '../src/camera/pose';
 import { CardActor } from '../src/render/CardActor';
 import { Effects } from '../src/render/Effects';
 import { CardTextures } from '../src/render/textures';
@@ -270,11 +268,7 @@ describe('the faces of a scene', () => {
     pointer: { x: number; y: number }; tick(ms: number): void; endDrag(e: object): void;
   }
 
-  const VP = { w: 1920, h: 1080 };
-  /** The free camera, where the whole table's view has it. My hand's fan is there with it only. */
-  const FREE = poseOf(camera(TABLE_VIEW, VP), VP);
-
-  function mount({ free = false } = {}) {
+  function mount({ settled = true } = {}) {
     const t = mountScene(mkTexture());
     const { renderer, resolver } = mkTextures();
     const glue = t.scene as unknown as Glue;
@@ -283,9 +277,8 @@ describe('the faces of a scene', () => {
     t.scene.present(table());
     t.scene.setPrompt(PRIORITY);
     t.scene.showTable();
-    if (free) t.inner.director.setFreePose(FREE);
     const run = (ms: number): void => { for (let i = 0; i < ms; i += 16) glue.tick(16); };
-    run(1000);
+    if (settled) run(1000);
     const actor = (id: Id): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
     return { ...t, glue, run, actor };
   }
@@ -297,7 +290,7 @@ describe('the faces of a scene', () => {
   afterEach(() => { closeBrowse(); });
 
   it('are plain on the screen and smooth on the 3D table, before and after the art is in', () => {
-    const t = mount({ free: true });
+    const t = mount();
     toggleBrowse({ playerId: 'p1', zone: 'graveyard' });
     t.scene.present(table());
     t.run(400);
@@ -322,6 +315,7 @@ describe('the faces of a scene', () => {
     settleArt();
     const h1 = t.actor('h1');
     const plain = h1.faceTexture;
+    const own = t.glue.handMirrors.get('h1')!.faceTexture;
     const set = vi.spyOn(h1, 'setTexture');
     const { left, top, width, height } = t.boundsOf(h1);
     const at = { x: left + width / 2, y: top + height / 2 };
@@ -330,8 +324,7 @@ describe('the faces of a scene', () => {
     t.glue.pointer = { x: at.x, y: 500 };
     t.glue.tick(16);
     expect(h1.space).toBe('world');
-    expect(h1.faceTexture).toBe(plain);                // lent, as the table had not asked for it yet
-    settleArt();
+    expect(h1.faceTexture).toBe(own);                  // the one it had in the fan
     expect([smooth(h1), isArt(h1)]).toEqual([true, true]);
     t.scene.present(table(['h1', 'h2', 'h3']));        // the table changes under the hold
     expect(smooth(h1)).toBe(true);
@@ -344,7 +337,7 @@ describe('the faces of a scene', () => {
   });
 
   it('are lent by the other cache until the art for each arrives', () => {
-    const t = mount({ free: true });
+    const t = mount();
     t.run(100);
     // The two caches ask for the same picture, the row's before the fan's.
     const [first, second] = images.filter(i => i.src.includes('/h1.jpg'));
@@ -379,7 +372,7 @@ describe('the faces of a scene', () => {
     expect([isArt(browsed), smooth(browsed)]).toEqual([true, false]);  });
 
   it('are spared by either cache while they are on the screen or the table', () => {
-    const t = mount({ free: true });
+    const t = mount();
     settleArt();
     const seen = [t.actor('h1'), t.glue.stackMirrors.get(t.actor('s1').key)!, t.glue.handMirrors.get('h1')!, t.actor('s1')];
     const used = t.glue.texturesInUse();
@@ -397,7 +390,7 @@ describe('the faces of a scene', () => {
   });
 
   it('are freed with the scene, in both caches', () => {
-    const t = mount({ free: true });
+    const t = mount();
     settleArt();
     const faces = [t.actor('h1'), t.glue.handMirrors.get('h1')!].map(a => a.faceTexture);
     (t.inner.app as { destroy: unknown }).destroy = () => {};
@@ -410,29 +403,12 @@ describe('the faces of a scene', () => {
     const asksOf = (id: Id): number => images.filter(i => i.src.includes(`/${id}.jpg`)).length;
     const fan = (t: ReturnType<typeof mount>): CardActor[] => [...t.glue.handMirrors.values()];
 
-    it('are not asked for at a preset view, where there is no fan', () => {
-      const t = mount();
-      const asked = vi.spyOn(t.glue.textures, 'face');
-      t.scene.present(table(HAND), [{ k: 'move', objectId: 'h3', from: { zone: 'library', playerId: 'p1' }, to: { zone: 'hand', playerId: 'p1' }, verb: 'draw' } as never]);
-      t.scene.setHandOrder(['h3', 'h1', 'h2']);
-      t.run(1000);
-      expect(HAND.map(asksOf)).toEqual([1, 1, 1]);     // the row's
-      settleArt();                                     // which has every card seen to again
-      t.run(100);
-      expect(asked.mock.calls.map(([c]) => c.id).filter(id => HAND.includes(id))).toEqual([]);
-      expect(fan(t)).toHaveLength(3);
-      for (const id of HAND) expect(t.glue.handMirrors.get(id)!.faceTexture).toBe(t.actor(id).faceTexture);
-      const used = t.glue.texturesInUse();
-      t.glue.handMirrors.clear();
-      expect(t.glue.texturesInUse()).toEqual(used);    // the fan holds nothing of its own
-    });
-
-    it('are the row’s from the first frame of the free camera, then its own, and never a text frame', () => {
-      const t = mount();
-      settleArt();
+    it('are the row’s from the first frame, then its own, and never a text frame', () => {
+      const t = mount({ settled: false });
+      const rows = new Set(['h1', 'h2'].map(id => images.find(i => i.src.includes(`/${id}.jpg`))));
+      settleArt(i => rows.has(i as never));            // the row's art is in, and the fan's still to come
       const set = fan(t).map(card => vi.spyOn(card, 'setTexture'));
       const put = vi.spyOn(t.inner.world, 'putCard');
-      t.inner.director.setFreePose(FREE);
       t.glue.tick(16);
       expect(['h1', 'h2'].map(asksOf)).toEqual([1, 1]);
       for (const id of ['h1', 'h2']) {
@@ -450,30 +426,8 @@ describe('the faces of a scene', () => {
       expect(drawn.every(face => face.source instanceof CanvasSource)).toBe(true);
     });
 
-    it('are free to go once it has faded out, and not before', () => {
-      const t = mount({ free: true });
-      settleArt();
-      t.run(50);
-      const own = fan(t).map(card => card.faceTexture);
-      expect(own.map(face => face.source.autoGenerateMipmaps)).toEqual([true, true]);
-      const held = (): boolean[] => own.map(face => t.glue.texturesInUse().has(face.source));
-      t.scene.showTable();
-      t.glue.tick(FAN_FADE_MS / 2);
-      expect(held()).toEqual([true, true]);
-      t.run(FAN_FADE_MS);
-      expect(held()).toEqual([false, false]);
-      for (let n = 0; n < 300; n++) { t.glue.textures.face(nth(n)); settleArt(); }
-      expect(own.map(face => face.destroyed)).toEqual([true, true]);
-      // Back again, it borrows and asks as it did at first.
-      t.inner.director.setFreePose(FREE);
-      t.glue.tick(16);
-      expect(fan(t).map(card => card.faceTexture.destroyed)).toEqual([false, false]);
-      expect(fan(t).map(isArt)).toEqual([true, true]);
-      expect(['h1', 'h2'].map(asksOf)).toEqual([1, 1]);
-    });
-
     it('come with a card that joins it while it is there', () => {
-      const t = mount({ free: true });
+      const t = mount();
       settleArt();
       t.scene.present(table(HAND));
       expect(asksOf('h3')).toBe(2);

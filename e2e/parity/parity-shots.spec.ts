@@ -4,8 +4,8 @@
 //
 // `e4-review-*`: a board as the whole table and as its far seat, viewed from that seat's own
 // side. `e4b-*`: what only the free camera can see, and a far seat's view. `e4c-*`: the pile
-// from three views, my hand on the table, which shows only with the free camera, and a card
-// held over the table on its way from the row.
+// from three views, my hand on the table from two free poses, and a card held over the table on
+// its way from the row.
 //
 // The name of the folder and the script is from when each board was shot on the 2D table too.
 

@@ -76,18 +76,23 @@ const cast = (id: string, from = 'hand'): GameEvent[] =>
 function setup(start = table()) {
   const { world, drawn } = recordingWorld();
   const t = mountScene(cardFace(), { world });
-  const { stackMirrors } = t.scene as unknown as { stackMirrors: Map<string, CardActor> };
+  const { stackMirrors, handMirrors, fanShown } = t.scene as unknown as {
+    stackMirrors: Map<string, CardActor>; handMirrors: Map<string, CardActor>; fanShown: Set<string>;
+  };
   const actorOf = (id: string): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
   const onScreen = (a: CardActor): boolean => {
     const { view2d } = a as unknown as { view2d?: CardActor };   // `view` would make one
     return view2d !== undefined && view2d.view.parent !== null;
   };
   /** Every card is drawn on the table or on the screen, and no other is; those of the
-   *  stack, on the table, also have their mirror on the screen. */
+   *  stack, on the table, also have their mirror on the screen, and those of my row theirs
+   *  in the fan on the table. */
   const check = (): void => {
     for (const a of t.inner.actors.values()) {
-      expect([drawn.has(a.key), onScreen(a)], a.key).toEqual(a.space === 'world' ? [true, false] : [false, true]);
-      expect(world.cardQuad(a.key) !== undefined, a.key).toBe(a.space === 'world');
+      const onTable = a.space === 'world' || fanShown.has(a.key);
+      expect([drawn.has(a.key), onScreen(a)], a.key).toEqual([onTable, a.space === 'screen']);
+      expect(world.cardQuad(a.key) !== undefined, a.key).toBe(onTable);
+      expect(handMirrors.has(a.key), `${a.key} in the fan`).toBe(a.space === 'screen');
       const mirror = stackMirrors.get(a.key);
       expect(mirror !== undefined && onScreen(mirror), `${a.key} mirrored`).toBe(a.placement.zone === 'stack');
     }
@@ -96,8 +101,8 @@ function setup(start = table()) {
   /** The center, size and turn the card is seen at, on the screen. */
   const seen = (id: string) => {
     const a = actorOf(id);
-    const pose = drawn.get(a.key);
-    if (pose === undefined) { const { x, y, scale, rotation } = a.pose(); return { x, y, scale, yaw: rotation }; }
+    if (a.space === 'screen') { const { x, y, scale, rotation } = a.pose(); return { x, y, scale, yaw: rotation }; }
+    const pose = drawn.get(a.key)!;
     const { standing, viewport } = world;
     const at = project(standing, viewport, { x: pose.x, y: pose.height, z: pose.y - pose.lift })!;
     return {
@@ -116,6 +121,7 @@ function setup(start = table()) {
   const present = (s: GameState, events: GameEvent[] = []): void => { t.scene.present(s, events); check(); };
   present(start);
   run();
+  expect(fanShown.size).toBe(start.me.hand.length);
   return { ...t, actorOf, seen, cornersOf, run, present, check };
 }
 

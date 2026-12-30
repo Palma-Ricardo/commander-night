@@ -9,7 +9,6 @@ import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { CAMERA_SWING_MS, poseOf } from '../src/camera/pose';
 import { layoutScreen } from '../src/layout/screen';
 import { handTilt } from '../src/layout/world-hand';
-import { PLACARD_SLIDE_FREE, PLACARD_SLIDE_MS } from '../src/layout/stack-pile';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import { setHandOffset } from '../src/scene/carousel-store';
@@ -47,7 +46,7 @@ const NOTHING = { selected: [], inflight: false, cantPay: [] } as unknown as Pro
 interface Glue {
   handMirrors: Map<string, CardActor>;
   pointer: Point | undefined; hoveredKey?: string; previewActorKey?: string; drag?: object;
-  screenActors: Container; heldWindow: Graphics; slide: object;
+  screenActors: Container; heldWindow: Graphics;
   tick(dtMs: number): void; endDrag(e: object): void;
   lookDown(e: object, p: Point): boolean; lookMove(e: object, p: Point): boolean; endLook(): void;
 }
@@ -130,10 +129,10 @@ describe('the fan', () => {
     expect(t.glue.handMirrors.get('h1')!.back).toBeDefined();
   });
 
-  it.each([['hidden', false], ['shown', true]])('is not painted again once it is at rest, %s', (_, shown) => {
+  it.each([['a preset view', false], ['the free camera', true]])('is not painted again once it is at rest, at %s', (_, free) => {
     const t = setup(15);
-    if (shown) t.pose(CHAIR);
-    expect(t.onTable('h5')).toBe(shown);
+    if (free) t.pose(CHAIR);
+    expect(t.onTable('h5')).toBe(true);
     const paint = vi.spyOn(t.scene as unknown as { paint(): void }, 'paint');
     t.run(300);
     expect(paint).not.toHaveBeenCalled();
@@ -404,15 +403,15 @@ describe('a press on the fan', () => {
     }
   });
 
-  it('gives a target dragged onto it, before what is behind it', () => {
-    const t = setup(7, { prompt: { selected: [], inflight: false, cantPay: [], pending:
-      { kind: 'chooseTargets', promptId: 1, message: '', min: 1, max: 1, required: true, candidates: ['h3'] } } as unknown as PromptStoreState });
-    t.pose(CHAIR);
+  it.each([['my chair', true], ['a preset view', false]])('gives a target dragged onto it, before what is behind it, seen from %s', (_, free) => {
+    const t = setup(3, { prompt: { selected: [], inflight: false, cantPay: [], pending:
+      { kind: 'chooseTargets', promptId: 1, message: '', min: 1, max: 1, required: true, candidates: ['h1'] } } as unknown as PromptStoreState });
+    if (free) t.pose(CHAIR);
     t.on('fan', 'pointerdown', t.middle(t.boundsOf(t.card('p1-bear'))));
-    const p = t.middle(t.seen('h3').world);
+    const p = t.middle(t.seen('h1').world);
     t.to(p.x, p.y);
     t.release();
-    expect(t.onPointTarget.mock.calls).toEqual([['h3']]);
+    expect(t.onPointTarget.mock.calls).toEqual([['h1']]);
   });
 
   it('offers nothing from behind', () => {
@@ -571,108 +570,68 @@ describe('the row while the free camera is held', () => {
   });
 });
 
-describe('the fan is there with the free camera only', () => {
-  const world = (t: ReturnType<typeof setup>): (ScreenAnchor | undefined)[] => ids(7).map(id => t.seen(id).world);
-  const alpha = (t: ReturnType<typeof setup>): number => t.glue.handMirrors.get('h3')!.alpha;
-  /** A free pose, as it begins: nothing has been drawn from it. */
-  const begin = (t: ReturnType<typeof setup>): void => { t.inner.director.setFreePose(ABOVE); };
-  /** Where h1 of three is in the fan from there, clear of the row. */
-  const spot = (): Point => {
-    const t = setup(3, { prompt: priority(...ids(3)) });
-    t.above();
-    const p = t.middle(t.seen('h1').world);
-    expect(t.scene.scene().pickAt!(p)).toBe('h1');
-    return p;
-  };
+describe('the fan is out at every view', () => {
+  const alphas = (t: ReturnType<typeof setup>): number[] => [...t.glue.handMirrors.values()].map(a => a.alpha);
 
-  it('and at no preset view, nor between two', () => {
+  it('preset or free, and on the way between two', () => {
     const t = setup(7, { prompt: priority(...ids(7)) });
-    const none = (): void => {
-      expect(world(t).every(rect => rect === undefined)).toBe(true);
-      expect(ids(7).some(id => t.onTable(id))).toBe(false);
+    const all = (): void => {
+      expect(ids(7).every(id => t.onTable(id))).toBe(true);
+      expect(alphas(t)).toEqual(ids(7).map(() => 1));
     };
-    none();
-    for (const go of [() => t.scene.focusSeat(0), () => t.scene.focusSeat(2), () => t.scene.showTable(), () => t.scene.releaseCamera()]) {
+    all();
+    for (const go of [
+      () => t.scene.focusSeat(0), () => t.scene.focusSeat(2), () => t.scene.showTable(),
+      () => t.scene.scene().setPose!(CHAIR), () => t.scene.releaseCamera(),
+    ]) {
       go();
-      t.run(CAMERA_SWING_MS + 300, none);
+      t.run(CAMERA_SWING_MS + 300, all);
       expect(t.scene.scene().animating).toBe(false);
     }
   });
 
-  it('so there its place gives what is behind it', () => {
-    const p = spot();
-    const t = setup(3, { prompt: priority(...ids(3)) }), bare = setup(0);
-    expect(t.inner.world.pick(p)).toEqual(bare.inner.world.pick(p));
-    expect(t.scene.scene().pickAt!(p)).toBeUndefined();
+  it('and takes the pointer at a preset view as with the free camera', () => {
+    const t = setup(3, { prompt: priority(...ids(3)) });
+    const p = t.middle(t.seen('h1').world);
+    expect(t.scene.scene().pickAt!(p)).toBe('h1');
     t.on('fan', 'pointermove', p);
-    t.run(HOVER_DWELL_MS + 100);
+    t.run(HOVER_DWELL_MS + 50);
+    expect(t.onObjectHover.mock.calls).toEqual([['h1', t.seen('h1').world]]);
     t.on('fan', 'pointerdown', p);
-    expect(t.glue.drag).toBeUndefined();
     t.to(p.x, 400);
     t.release();
-    expect(t.onObjectHover).not.toHaveBeenCalled();
-    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expect(t.onObjectClick.mock.calls).toEqual([['h1']]);
   });
 
-  it('fades in, takes the pointer when it is all there, and rests', () => {
-    const p = spot();
-    const t = setup(3, { prompt: priority(...ids(3)) });
-    const at = (): number => t.glue.handMirrors.get('h1')!.alpha;
-    begin(t);
+  it('fades in when I first have a hand, and rests', () => {
+    const t = setup(0);
     const text = vi.spyOn(t.inner.world, 'sharpening', 'get').mockReturnValue(false);
-    expect(t.scene.scene().animating).toBe(true);
+    t.scene.present(table(ids(3)));
     for (const part of [1 / 3, 2 / 3]) {
       t.glue.tick(FAN_FADE_MS / 3);
-      Object.assign(t.glue.slide, { to: PLACARD_SLIDE_FREE, now: PLACARD_SLIDE_FREE, elapsed: PLACARD_SLIDE_MS });   // the fan alone moves
-      expect(at()).toBeCloseTo(part, 9);
+      for (const alpha of alphas(t)) expect(alpha).toBeCloseTo(part, 9);
       expect(t.seen('h1').world).toBeDefined();
-      expect(t.scene.scene().pickAt!(p)).toBeUndefined();
-      t.on('fan', 'pointerdown', p);
-      expect(t.glue.drag).toBeUndefined();
+      expect(t.seen('h1').animating).toBe(false);      // the fade alone goes on
       expect(t.scene.scene().animating).toBe(true);
     }
     t.glue.tick(FAN_FADE_MS / 3 + 0.001);
-    expect(at()).toBe(1);
-    expect(t.scene.scene().pickAt!(p)).toBe('h1');
+    expect(alphas(t)).toEqual([1, 1, 1]);
+    expect(t.scene.scene().animating).toBe(false);
     text.mockRestore();
-    t.run(300);                                        // the placards too
-    expect(t.scene.scene().animating).toBe(false);
   });
 
-  it.each([['Esc', 'releaseCamera'], ['a view', 'showTable']] as const)('fades out by %s, and offers nothing from the first frame', (_, leave) => {
-    const p = spot();
-    const t = setup(3, { prompt: priority(...ids(3)) });
-    t.above();
-    const at = (): number => t.glue.handMirrors.get('h1')!.alpha;
-    t.scene[leave]();
-    t.glue.tick(FAN_FADE_MS / 3);
-    expect(at()).toBeCloseTo(2 / 3, 9);
-    expect(t.onTable('h1')).toBe(true);
-    expect(t.scene.scene().animating).toBe(true);
-    expect(t.scene.scene().pickAt!(p)).toBeUndefined();
-    t.on('fan', 'pointerdown', p);
-    expect(t.glue.drag).toBeUndefined();
-    t.glue.tick(2 * FAN_FADE_MS / 3 + 0.001);
-    expect(at()).toBe(0);
-    expect(t.onTable('h1')).toBe(false);
-    expect(t.seen('h1')).not.toHaveProperty('world');
-    t.run(CAMERA_SWING_MS + 300);
-    expect(t.scene.scene().animating).toBe(false);
+  it('and does not fade in again for my only card, put back', () => {
+    const t = setup(1, { prompt: priority('h0') });
+    t.on('h0', 'pointerdown', t.middle(t.seen('h0').screen));
+    t.to(900, 650);
+    expect(t.onTable('h0')).toBe(true);                // held
+    t.run(FAN_FADE_MS + 50);
+    t.release();
+    t.glue.tick(0);
+    expect(alphas(t)).toEqual([1]);
   });
 
-  it('closes the panel of a card in it as it goes', () => {
-    const t = setup(7);
-    t.pose(CHAIR);
-    t.on('fan', 'pointermove', t.middle(t.seen('h3').world));
-    t.run(HOVER_DWELL_MS + 50);
-    expect(t.glue.previewActorKey).toBe('h3');
-    t.scene.releaseCamera();
-    t.glue.tick(16);
-    expect(t.glue.previewActorKey).toBeUndefined();
-    expect(alpha(t)).toBeGreaterThan(0);
-  });
-
-  it('a card held out of it stays in the hold, and still casts', () => {
+  it('a card held out of it stays in the hold as the free camera is left, and still casts', () => {
     const t = setup(7, { prompt: priority('h3') });
     t.pose(CHAIR);
     const p = t.middle(t.seen('h3').world);
@@ -687,24 +646,11 @@ describe('the fan is there with the free camera only', () => {
       const { x, y } = t.middle(t.boundsOf(t.card('h3')));
       expect(Math.hypot(x - t.glue.pointer!.x, y - t.glue.pointer!.y)).toBeLessThan(1e-6);
     });
-    expect(ids(7).filter(id => t.onTable(id))).toEqual(['h3']);
+    expect(t.fan()).toEqual(ids(7).filter(id => id !== 'h3'));
     t.release();
     expect(t.onObjectClick.mock.calls).toEqual([['h3']]);
     t.run(400);
-    expect(ids(7).some(id => t.onTable(id))).toBe(false);   // home, in the row alone
+    expect(t.fan()).toEqual(ids(7));
     expect(t.card('h3').space).toBe('screen');
-  });
-
-  it('a card only pressed in it is let go of', () => {
-    const t = setup(7, { prompt: priority('h3') });
-    t.pose(CHAIR);
-    const p = t.middle(t.seen('h3').world);
-    t.on('fan', 'pointerdown', p);
-    t.scene.releaseCamera();
-    t.to(p.x, p.y - 150);
-    expect(t.glue.drag).toBeUndefined();
-    expect(t.card('h3').space).toBe('screen');
-    t.release();
-    expect(t.onObjectClick).not.toHaveBeenCalled();
   });
 });

@@ -43,8 +43,7 @@ export const PAN_OVERSHOOT = 0.04;
  *  back after (ms). */
 export const ROW_FADE_MS = 150;
 
-/** How long the hand's fan on the 3D table takes to appear with the free camera, and to go
- *  with it (ms). */
+/** How long the hand's fan on the 3D table takes to appear when I first have a hand (ms). */
 export const FAN_FADE_MS = 150;
 
 /** How long a carousel scroll, a hand-fan scroll, or the hand making room for a

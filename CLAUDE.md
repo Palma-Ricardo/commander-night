@@ -83,7 +83,7 @@ npm run e2e:parity                # review shots of the 3D table, to look at: a 
 # Free camera: hold the right mouse button to look around; WASD moves and the wheel dollies only
 # while it is held. Letting go leaves the camera there; Esc returns.
 # The stack is a pile at the table's center, and the screen pile is its mirror. Your hand also floats at
-# your edge of the table, but only with the free camera; the row on the screen is always the hand.
+# your edge of the table, at every view; the row on the screen shows the same cards.
 ```
 
 ## Hard constraints

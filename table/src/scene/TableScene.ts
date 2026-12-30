@@ -191,16 +191,11 @@ export class TableScene implements DirectorSink {
    *  one while it is in the row, so the table draws no key twice. A press on it is one on its
    *  card (`listenToWorld`). */
   private readonly handMirrors = new Map<string, CardActor>();
-  /** Those on the table now: not the ones scrolled out of the row, and none at a preset
-   *  view, where the row alone is my hand. */
+  /** Those on the table now: not the ones scrolled out of the row. */
   private readonly fanShown = new Set<string>();
   private fanTilt = 0;
-  /** How much of the fan is seen: it is there with the free camera only, and takes the
-   *  pointer only when it is all there. */
+  /** How much of the fan is seen: it fades in when I first have a hand. */
   private fanFade = 0;
-  /** Whether its cards have the table's own faces, which are asked for only when the fan is to
-   *  be seen. Until then each has the row's, and keeps nothing else in memory. */
-  private fanDressed = false;
   private mySeat: SeatLayout | undefined;
   /** How much of the row is seen: it makes way for the fan while the free camera is held. */
   private rowFade = 1;
@@ -817,7 +812,7 @@ export class TableScene implements DirectorSink {
   /** Send its card in the fan to its place. A new one comes from `from`, or is there at once. */
   private placeInFan(actor: CardActor, durationMs: number, from?: Transform & { stance: Stance }): void {
     const place = this.fanPlace(actor);
-    const face = this.fanFace(actor);
+    const face = this.faceNow(actor, 'world');
     let mirror = this.handMirrors.get(actor.key);
     if (mirror === undefined) {
       mirror = new CardActor(actor.key, actor.objectId, face);
@@ -828,11 +823,6 @@ export class TableScene implements DirectorSink {
     mirror.setTexture(face);
     mirror.back = this.textures.faceDown();
     mirror.animateTo(place, durationMs);
-  }
-
-  /** What a card of the row wears in the fan. */
-  private fanFace(actor: CardActor): Texture {
-    return this.fanDressed ? this.faceNow(actor, 'world') : actor.faceTexture;
   }
 
   /** Bring the fan in step with the row, whose cards have been sent to new places. */
@@ -896,8 +886,10 @@ export class TableScene implements DirectorSink {
   /** How much of the row should be seen. */
   private rowFadeTarget(): number { return this.look.active ? 0 : 1; }
 
-  /** How much of the fan should be: none on the way between two preset views, or back to one. */
-  private fanFadeTarget(): number { return this.director?.isFree() === true ? 1 : 0; }
+  /** How much of the fan should be: all of it at every view, once I have a seat and a hand. */
+  private fanFadeTarget(): number {
+    return this.mySeat !== undefined && (this.shownState?.me.hand.length ?? 0) > 0 ? 1 : 0;
+  }
 
   private fadeHands(dtMs: number): void {
     const toward = (now: number, target: number, ms: number): number => {
@@ -907,13 +899,7 @@ export class TableScene implements DirectorSink {
       return target === 0 ? Math.max(0, now - step) : Math.min(1, now + step);
     };
     this.rowFade = toward(this.rowFade, this.rowFadeTarget(), ROW_FADE_MS);
-    const fan = this.fanFadeTarget();
-    this.fanFade = toward(this.fanFade, fan, FAN_FADE_MS);
-    this.world.offersHand = fan === 1 && this.fanFade === 1;
-    const dressed = fan === 1 || this.fanFade > 0;
-    if (dressed === this.fanDressed) return;
-    this.fanDressed = dressed;
-    for (const [key, mirror] of this.handMirrors) mirror.setTexture(this.fanFace(this.actors.get(key)!));
+    this.fanFade = toward(this.fanFade, this.fanFadeTarget(), FAN_FADE_MS);
   }
 
   /** How far the placards should be from their places. The free camera can turn the pile
@@ -1592,7 +1578,7 @@ export class TableScene implements DirectorSink {
       if (a.card === undefined || !a.placement.faceUp) continue;
       a.setTexture(this.faceNow(a));
       this.stackMirrors.get(a.key)?.setTexture(this.faceNow(a, 'screen'));
-      this.handMirrors.get(a.key)?.setTexture(this.fanFace(a));
+      this.handMirrors.get(a.key)?.setTexture(this.faceNow(a, 'world'));
     }
   }
 
@@ -2173,7 +2159,6 @@ export class TableScene implements DirectorSink {
       return;
     }
     if (!d.moved) {
-      if (d.fan === true && !this.world.offersHand) { this.drag = undefined; return; }   // it has gone since
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
       if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
@@ -2622,21 +2607,20 @@ export class TableScene implements DirectorSink {
   /** The cards a drop at a screen point may be for, the likeliest first. A turned card's
    *  box reaches far over its neighbors, and that of one which runs past the eye over most
    *  of the screen, so under the free camera a card on the table goes by its own outline.
-   *  So does the pile at the table's center, whose cards hide most of each other: only the
-   *  one seen there counts, never one buried under it. It comes after what is on the screen,
-   *  the mirrors too, and before the rest. My hand's fan is over the pile, and its top card
-   *  counts there like one of the row. */
+   *  So do the pile at the table's center and my hand's fan, whose cards hide most of each
+   *  other: only the one seen there counts, never one buried under it. The pile comes after
+   *  what is on the screen, the mirrors too, and before the rest. The fan is over the pile, and
+   *  its top card counts there like one of the row. */
   private cardsForDrop(p: Point): CardActor[] {
     const { pose } = this.director.cameraShot();
     this.world.setCamera(this.director.cameraShot(), this.size);
-    const outlined = pose === undefined && this.pile.length === 0 ? []
-      : this.world.cardsAt(p).flatMap(key => this.actors.get(key) ?? []);
+    const outlined = this.world.cardsAt(p).flatMap(key => this.actors.get(key) ?? []);
     const boxed = [...this.actors.values()].map(a => this.stackMirrors.get(a.key) ?? a)
       .filter(a => (a.space === 'screen' || pose === undefined) && anchorContains(this.screenBounds(a), p));
     const onTable = pose === undefined ? boxed.filter(a => a.space === 'world') : outlined;
     const pile = outlined.filter(a => inPile(a.placement)).slice(0, 1);
     const fan = outlined.filter(a => this.inRow(a)).slice(0, 1);
-    if (pose === undefined && pile.length === 0) return boxed;
+    if (pose === undefined && pile.length === 0 && fan.length === 0) return boxed;
     return [...boxed.filter(a => a.space === 'screen'), ...fan, ...pile,
       ...onTable.filter(a => !inPile(a.placement) && !this.inRow(a))];
   }
@@ -2880,10 +2864,9 @@ export class TableScene implements DirectorSink {
   }
 
   /** A card that reads by the preview panel: any face-up one outside my hand, and there one
-   *  with a drawing in the fan while that is shown, for a pointer on it (`isOn`). In the row it lifts instead. */
+   *  with a drawing in the fan, for a pointer on it (`isOn`). In the row it lifts instead. */
   private readsByPanel(a: CardActor): boolean {
-    return a.objectId !== undefined && a.placement.faceUp && (!isHandCard(a)
-      || (this.world.offersHand && this.handMirrors.has(a.key)));
+    return a.objectId !== undefined && a.placement.faceUp && (!isHandCard(a) || this.handMirrors.has(a.key));
   }
 
   /** Whether the pointer is still on a card that reads by the panel, in either drawing of

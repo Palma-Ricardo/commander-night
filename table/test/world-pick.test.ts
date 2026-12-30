@@ -263,7 +263,7 @@ describe('the pointer on the table', () => {
   });
 });
 
-it('a card is drawn by the table while it lies there, and by itself in my hand, and answers in both', () => {
+it('a card is drawn by the table while it lies there, and by itself too in my hand, and answers in both', () => {
   const t = mountScene(cardFace());
   const onInspect = vi.fn();
   t.scene.onInspect = onInspect;
@@ -282,9 +282,8 @@ it('a card is drawn by the table while it lies there, and by itself in my hand, 
     t.scene.present(at(zone));
     t.settle();
     const actor = t.inner.actors.get('rover')!;
-    const onTable = zone === 'battlefield';
-    expect(t.inner.world.cardQuad('rover') !== undefined).toBe(onTable);
-    expect(actor.view.parent !== null).toBe(!onTable);
+    expect(t.inner.world.cardQuad('rover')).toBeDefined();
+    expect(actor.view.parent !== null).toBe(zone === 'hand');   // the row, besides the fan
     const { left, top, width, height } = t.boundsOf(actor);
     const global = { x: left + width / 2, y: top + height / 2 };
     expect(t.scene.scene().pickAt!(global)).toBe('rover');

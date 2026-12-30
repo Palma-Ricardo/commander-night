@@ -35,9 +35,6 @@ export interface WorldRenderer extends Projector {
   /** Where a card's face is on the screen, as last put. Undefined when it is not drawn or
    *  is behind the eye; for one that reaches past the eye, the box of what is in front. */
   cardQuad(key: string): Quad | undefined;
-  /** Whether `pick` and `cardsAt` find the cards of my hand's fan (`CardPose.layer` 2). Off
-   *  while they fade, when what is behind them counts. */
-  offersHand: boolean;
   /** The topmost card at a screen point, else the table there. Undefined off the table. */
   pick(screen: Point): WorldHit | undefined;
   /** Every card at a screen point, the top one first. */

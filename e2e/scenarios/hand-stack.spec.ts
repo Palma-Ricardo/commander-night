@@ -3,8 +3,8 @@
 // and a Counterspell, with four Islands to pay for all three.
 //
 // The presses, drags and clicks are the real mouse. A card of the stack is drawn twice, in the
-// pile at the table's center (`world`) and on the screen (`screen`); so is one of my hand while
-// the camera is free, in the fan at my edge and in the row. `pickAt` gives the one key of
+// pile at the table's center (`world`) and on the screen (`screen`); so is one of my hand, in
+// the fan at my edge and in the row. `pickAt` gives the one key of
 // either, so every point on the table is taken where no card is drawn on the screen. Cards are
 // found by name and zone, and nothing waits for a time.
 
@@ -173,17 +173,14 @@ test('a buried spell is targeted by a click on its strip in the pile', async ({ 
   expect((await cards(page, 'Opt', STACK)).map(c => c.id)).toEqual([upper]);
 });
 
-test('with the camera free the hand is on the table too, and a card is cast from there', async ({ page }) => {
+test('the hand is on the table too, and a card is cast from there with the camera free', async ({ page }) => {
   const opt = (await card(page, 'Opt', HAND)).id;
   const { promptId } = (await waitForPrompt(page, 'priority')).pending;
-  expect((await actorOf(page, opt)).world, 'at a preset view the row is the only drawing').toBeUndefined();
-  await stand(page, { x: 658, y: 420, z: 2100 }, -35);
-  await expect.poll(async () => (await actorOf(page, opt)).world, { timeout: STEP_MS }).toBeDefined();
-
-  const from = await pointOn(page, opt, 'world');
+  const from = await pointOn(page, opt, 'world');   // at a preset view, beside the row
   await dragTo(page, from, from.y - 20);
   await releaseForNothing(page, opt, promptId);
 
+  await stand(page, { x: 658, y: 420, z: 2100 }, -35);
   const again = await pointOn(page, opt, 'world');
   await dragTo(page, again, again.y - 150);
   await releaseToCast(page, opt);
