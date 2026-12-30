@@ -1,5 +1,13 @@
 # E4d — The Flip to 3D Only Implementation Plan
 
+## As built
+
+All eight tasks are done (2026-12-30). The tasks below are kept as they were planned. What was built differs
+in places: the framing was frozen at a fourth size, because 1560×720 does not get the compact layout; the
+cards of the hidden fan borrow the row's pictures; and the review shots do not load the page again. The
+design doc has the list, the known gaps and what was carried on:
+`docs/plans/2026-12-28-expanded-client-design.md` §6.4, "E4d — the flip".
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The 3D table is the only table. The 2D world, the renderer switch, the hand-made 2D projection and the touch and portrait-phone code are deleted, and a table that cannot start says so instead of falling back.
