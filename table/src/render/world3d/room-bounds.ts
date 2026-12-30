@@ -8,6 +8,10 @@ export interface RoomBounds { minX: number; maxX: number; minY: number; maxY: nu
 /** The walls, the floor and the ceiling. */
 export const ROOM = { floorY: -1000, ceilingY: 2612, minX: -2942, maxX: 5458, minZ: -3382, maxZ: 5018 } as const;
 
+/** The wood under the felt: how high its top and its underside are, and how far it reaches
+ *  past the felt all round. The top is just below the felt, so the two never share a depth. */
+export const TABLE_BODY = { top: -2, bottom: -62, rim: 14 } as const;
+
 /** Clear of the walls, always above the felt, and below the ceiling and its lamp. */
 export const EYE_BOUNDS: RoomBounds = { minX: -2742, maxX: 5258, minY: 80, maxY: 1850, minZ: -3182, maxZ: 4818 };
 

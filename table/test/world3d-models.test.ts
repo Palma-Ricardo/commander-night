@@ -9,8 +9,8 @@ import { Assets, Texture, TextureSource } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, seatPose } from '../src/camera/pose';
 import { WORLD } from '../src/layout/world';
-import { LAMP, lightAt, Room, TABLE_BODY } from '../src/render/world3d/room';
-import { EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
+import { LAMP, lightAt, Room } from '../src/render/world3d/room';
+import { EYE_BOUNDS, ROOM, TABLE_BODY } from '../src/render/world3d/room-bounds';
 import {
   boxOf, FURNITURE, MODELS, MODELS_WAIT_MS, partsOf, SCALE, shaded, sharedFiles, urlOf, type ModelFiles, type ModelName, type Part,
 } from '../src/render/world3d/room-models';
@@ -102,9 +102,9 @@ describe('where the furniture stands', () => {
     }
   });
 
-  it('puts nothing in the table, and only the lamp over it', () => {
+  it('puts nothing but the table model in the table, and only the lamp over it', () => {
     const { rim, bottom } = TABLE_BODY;
-    for (const piece of FURNITURE.filter(p => p.model !== 'lampSquareCeiling')) {
+    for (const piece of FURNITURE.filter(p => p.model !== 'lampSquareCeiling' && p.model !== 'tableCloth')) {
       const { min, max } = boxOf(piece);
       const over = max.x > -rim && min.x < WORLD.w + rim && max.z > -rim && min.z < WORLD.h + rim;
       // Only a chair is both under the table and higher than it, and then behind the edge:
@@ -115,7 +115,23 @@ describe('where the furniture stands', () => {
     expect(boxOf(placed('lampSquareCeiling')[0]!).min.y).toBeGreaterThan(LAMP.y);
   });
 
-  it('has no chair higher than the underside of the table within its edge', async () => {
+  it('has the table model exactly where the room\'s own table stands', async () => {
+    const [table, ...more] = placed('tableCloth');
+    expect(more).toEqual([]);
+    const { rim, top } = TABLE_BODY;
+    const want = [-rim, ROOM.floorY, -rim, WORLD.w + rim, top, WORLD.h + rim];
+    const { min, max } = boxOf(table!);
+    [min.x, min.y, min.z, max.x, max.y, max.z].forEach((n, i) => expect(n).toBeCloseTo(want[i]!, 6));
+    const { positions } = shaded(partsOf(await read(urlOf('tableCloth')), 'tableCloth'), [table!], () => [1, 1, 1]);
+    [0, 1, 2].forEach(k => {
+      const along = [...positions].filter((_, i) => i % 3 === k);
+      expect(Math.min(...along)).toBeCloseTo(want[k]!, 0);
+      expect(Math.max(...along)).toBeCloseTo(want[k + 3]!, 0);
+    });
+    expect(Math.max(...[...positions].filter((_, i) => i % 3 === 1))).toBeLessThan(-1);   // always under the felt
+  });
+
+  it('has no chair higher than the cloth hangs within the table\'s edge', async () => {
     const source = await read(urlOf('chair'));
     const { positions } = shaded(partsOf(source, 'chair'), placed('chair'), () => [1, 1, 1]);
     let highest = -Infinity, back = -Infinity;
@@ -124,7 +140,8 @@ describe('where the furniture stands', () => {
       back = Math.max(back, y);
       if (z > -TABLE_BODY.rim && z < WORLD.h + TABLE_BODY.rim && x > 0 && x < WORLD.w) highest = Math.max(highest, y);
     }
-    expect(highest).toBeLessThan(TABLE_BODY.bottom);
+    const cloth = ROOM.floorY + (TABLE_BODY.top - ROOM.floorY) * 0.2297 / MODELS.tableCloth.h;
+    expect(highest).toBeLessThan(cloth);
     expect(back).toBeCloseTo(316, 0);
   });
 
@@ -355,6 +372,29 @@ describe('Room.ready', () => {
     await t.room.ready;
     expect(t.pieces().map(m => m.label).sort()).toEqual([...NAMES].sort());
     expect(t.room.loading).toBe(false);
+  });
+
+  it('has its own table until the model of it arrives, and frees it then', async () => {
+    const t = furnish();
+    const own = () => meshesUnder(t.room.root).filter(m => m.label === 'table' || m.label === 'leg');
+    await Promise.all(NAMES.filter(n => n !== 'tableCloth').map(t.arrive));
+    await turnOfTheLoop();
+    expect(own()).toHaveLength(5);
+    const spies = own().flatMap(m => [m, m.geometry!]).map(thing => vi.spyOn(thing, 'destroy'));
+    await t.arrive('tableCloth');
+    await t.room.ready;
+    expect([own(), t.pieces().map(m => m.label).includes('tableCloth')]).toEqual([[], true]);
+    t.room.destroy();
+    for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps its own table when the model of it does not load', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const t = furnish();
+    t.fail('tableCloth');
+    await Promise.all(NAMES.filter(n => n !== 'tableCloth').map(t.arrive));
+    await t.room.ready;
+    expect(meshesUnder(t.room.root).filter(m => m.label === 'table' || m.label === 'leg')).toHaveLength(5);
   });
 
   it('waits only so long for a model that never comes, and still takes one that comes late', async () => {

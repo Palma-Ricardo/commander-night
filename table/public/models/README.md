@@ -6,6 +6,7 @@ room's light are put on them as they load (`src/render/world3d/room-models.ts`).
 
 | File | Original (`Models/GLTF format/`) | Used for |
 |---|---|---|
+| `tableCloth.glb` | `tableCloth.glb` | the table under the felt, stretched to its size |
 | `chair.glb` | `chair.glb` | the four seats |
 | `lampSquareCeiling.glb` | `lampSquareCeiling.glb` | the lamp over the table |
 | `rugRectangle.glb` | `rugRectangle.glb` | the rug under it |

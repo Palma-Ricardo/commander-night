@@ -1,7 +1,7 @@
-// The furniture of the room around the 3D table: chairs, the lamp, a rug and bookcases, from
-// Kenney's Furniture Kit (public/models/). The kit's materials take no light, and the room
-// has none (see room.ts): so each model is made over into one mesh of our own, for all the
-// places it stands in, with our colors and the room's light in its corners.
+// The furniture of the room around the 3D table: the table itself, chairs, the lamp, a rug and
+// bookcases, from Kenney's Furniture Kit (public/models/). The kit's materials take no light,
+// and the room has none (see room.ts): so each model is made over into one mesh of our own, for
+// all the places it stands in, with our colors and the room's light in its corners.
 //
 // It arrives after the room, and the table never waits for it.
 
@@ -12,12 +12,18 @@ import {
 import { Assets, Color } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
 import { WORLD } from '../../layout/world';
-import { ROOM } from './room-bounds';
+import { ROOM, TABLE_BODY } from './room-bounds';
 
 /** Table units to a unit of the kit's, for a piece that does not say. */
 export const SCALE = 2800;
 
-export type ModelName = 'chair' | 'lampSquareCeiling' | 'rugRectangle' | 'bookcaseClosedWide' | 'books';
+/** Of the table's top and legs. The lamp shines on its rim, right beside the felt's dark
+ *  frame: a wood as light as the legs of the room's own table have would outshine that. */
+const TABLE_WOOD = 0x3f2d1d;
+/** A dark neutral, so that it stays out of the way of the seats' colors. */
+const CLOTH = 0x2b2622;
+
+export type ModelName = 'tableCloth' | 'chair' | 'lampSquareCeiling' | 'rugRectangle' | 'bookcaseClosedWide' | 'books';
 
 /** The box around the part of a file that we want, in the kit's units. What reaches out of
  *  it is left out. */
@@ -29,6 +35,8 @@ interface Model {
    *  to fall on: short where the table's shadow ends. */
   edge: number;
   wood?: number;
+  /** What `carpet` is. The rug's red, unless said. */
+  cloth?: number;
   /** How much of the light reaches its back, when only its front is open. All, unless said. */
   back?: number;
   /** Light from the walls on the sides turned away from the table, at the top of the piece.
@@ -39,6 +47,7 @@ interface Model {
 /** The chairs stand right under the lamp, beside the felt: wood as light as the bookcases'
  *  would outshine it. */
 export const MODELS: Readonly<Record<ModelName, Model>> = {
+  tableCloth: { w: 0.8415, h: 0.3267, d: 0.4474, edge: 200, wood: TABLE_WOOD, cloth: CLOTH, bounce: 0.4 },
   chair: { w: 0.2, h: 0.47, d: 0.2, edge: 200, wood: 0x422d1d, bounce: 0.4 },
   lampSquareCeiling: { w: 0.12, h: 0.23, d: 0.12, edge: 600 },
   rugRectangle: { w: 1.57, h: 0.01, d: 0.92, edge: 200 },
@@ -70,7 +79,19 @@ const BOOKS: readonly [0 | 1, 0 | 1 | 2 | 3, number][] = [
   [1, 0, -650], [1, 0, -180], [1, 1, 500], [1, 2, -720], [1, 2, -250], [1, 2, 620],
 ];
 
+/** As large as the room's own table, in whose place it comes: its top under the felt and the
+ *  rim around it, its feet on the floor. */
+const TABLE: Placement = {
+  model: 'tableCloth', ...MIDDLE, y: floorY, turn: 0,
+  scale: {
+    x: (WORLD.w + 2 * TABLE_BODY.rim) / MODELS.tableCloth.w,
+    y: (TABLE_BODY.top - floorY) / MODELS.tableCloth.h,
+    z: (WORLD.h + 2 * TABLE_BODY.rim) / MODELS.tableCloth.d,
+  },
+};
+
 export const FURNITURE: readonly Placement[] = [
+  TABLE,
   ...[1896, -260].flatMap(z => [629, 1887].map((x): Placement =>
     ({ model: 'chair', x, y: floorY, z, turn: z > MIDDLE.z ? Math.PI : 0 }))),
   { model: 'lampSquareCeiling', ...MIDDLE, y: ceilingY - MODELS.lampSquareCeiling.h * SCALE, turn: 0 },
@@ -152,7 +173,9 @@ export function partsOf(source: Scene3DSource, name: ModelName): Part[] {
       return moved;
     };
     const positions = each(getAttributeData(geometry, 'aPosition', 3), v => v.applyMatrix4(place));
-    const [r, g, b] = new Color(COLORS[label ?? ''] ?? MODELS[name].wood ?? WOOD).toRgbArray() as [number, number, number];
+    const { wood = WOOD, cloth } = MODELS[name];
+    const ours = (label === 'carpet' ? cloth : undefined) ?? COLORS[label ?? ''] ?? wood;
+    const [r, g, b] = new Color(ours).toRgbArray() as [number, number, number];
     parts.push({
       positions, normals: each(getAttributeData(geometry, 'aNormal', 3), v => v.applyMatrix3(turn).normalize()),
       indices: within(name, positions, geometry.indices ?? [...Array(positions.length / 3).keys()]),
@@ -280,10 +303,11 @@ export class RoomModels {
   private readonly loaded: string[] = [];
   private gone = false;
 
-  /** `parent` destroys the meshes. `now` is the time in ms, from any start. */
+  /** `parent` destroys the meshes. `now` is the time in ms, from any start. `arrived` is told
+   *  of each model as soon as it stands in the room. */
   constructor(
     private readonly parent: Container3D, private readonly files: ModelFiles, private readonly light: Light,
-    private readonly now: () => number,
+    private readonly now: () => number, private readonly arrived: (name: ModelName) => void,
   ) {
     this.asked = now();
     const names = Object.keys(MODELS) as ModelName[];
@@ -302,6 +326,7 @@ export class RoomModels {
       const geometry = new Geometry3D(shaded(partsOf(source, name), FURNITURE.filter(p => p.model === name), this.light));
       this.shapes.push(geometry);
       new Mesh3D({ label: name, geometry, material: this.material, parent: this.parent });
+      this.arrived(name);
     } catch (err) {
       if (!this.gone) console.warn(`[3d] could not load the room's ${name}, leaving it out`, err);
     }

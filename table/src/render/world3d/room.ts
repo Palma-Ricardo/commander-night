@@ -1,6 +1,7 @@
-// The room the 3D table stands in: a floor, four walls and a ceiling, and the table's own
-// body and legs. All of it is solid, so it is drawn first and writes depth; the felt and what
-// lies on it are drawn after, over the table's top (see ORDER).
+// The room the 3D table stands in: a floor, four walls and a ceiling, and a plain table that
+// stands there until the model of one has loaded, or for good if it does not. All of it is
+// solid, so it is drawn first and writes depth; the felt and what lies on it are drawn after,
+// over the table's top (see ORDER).
 //
 // The one lamp over the table is worked out here, once, into the colors of the corners. None
 // of the room ever moves, and to light each pixel in each frame costs a small GPU more than
@@ -11,12 +12,9 @@ import { CanvasSource, Color, Texture } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
 import { WORLD } from '../../layout/world';
 import { CPU_CANVAS } from '../canvas2d';
-import { ROOM } from './room-bounds';
+import { ROOM, TABLE_BODY } from './room-bounds';
 import { RoomModels, type ModelFiles } from './room-models';
 
-/** The wood under the felt: how high its top and its underside are, and how far it reaches
- *  past the felt all round. The top is just below the felt, so the two never share a depth. */
-export const TABLE_BODY = { top: -2, bottom: -62, rim: 14 } as const;
 const LEG = { width: 110, inset: 70 } as const;
 const HEIGHT = ROOM.ceilingY - ROOM.floorY;
 
@@ -159,6 +157,8 @@ export class Room {
   private readonly images: RoomImages;
   private readonly materials: FlatMaterial[] = [];
   private readonly shapes: Geometry3D[] = [];
+  /** Our own table, until the model of one is in. */
+  private ownTable: Mesh3D[] = [];
 
   constructor({ parent, images, files, now }: RoomDeps) {
     this.images = images;
@@ -184,13 +184,26 @@ export class Room {
       [{ corner: vec(minX, ceilingY, maxZ), right: vec(w, 0, 0), down: vec(0, 0, -d), steps: [48, 48] }],
       ceilingLight);
     const { top, bottom, rim } = TABLE_BODY;
-    this.add('table', plain, WOOD,
-      boxFaces(vec(-rim, bottom, -rim), vec(WORLD.w + rim, top, WORLD.h + rim), [8, 8]));
+    this.ownTable.push(this.add('table', plain, WOOD,
+      boxFaces(vec(-rim, bottom, -rim), vec(WORLD.w + rim, top, WORLD.h + rim), [8, 8])));
     const { inset, width } = LEG;
     for (const x of [inset, WORLD.w - inset - width]) for (const z of [inset, WORLD.h - inset - width]) {
-      this.add('leg', plain, LEG_WOOD, boxFaces(vec(x, floorY, z), vec(x + width, bottom, z + width), [1, 8]));
+      this.ownTable.push(
+        this.add('leg', plain, LEG_WOOD, boxFaces(vec(x, floorY, z), vec(x + width, bottom, z + width), [1, 8])));
     }
-    if (files !== undefined) this.models = new RoomModels(this.root, files, lightAt, now);
+    if (files !== undefined) {
+      this.models = new RoomModels(this.root, files, lightAt, now, name => { if (name === 'tableCloth') this.clearOwnTable(); });
+    }
+  }
+
+  private clearOwnTable(): void {
+    for (const mesh of this.ownTable) {
+      const { geometry } = mesh;
+      mesh.destroy();
+      this.shapes.splice(this.shapes.indexOf(geometry), 1);
+      geometry.destroy(true);
+    }
+    this.ownTable = [];
   }
 
   /** Settles when the furniture is in, or what could not be loaded is left out. */
@@ -206,10 +219,10 @@ export class Room {
 
   private add(
     label: string, material: FlatMaterial, color: number, faces: readonly Face[], lightOn = lightAt,
-  ): void {
+  ): Mesh3D {
     const geometry = shapeOf(faces, color, lightOn);
     this.shapes.push(geometry);
-    new Mesh3D({ label, geometry, material, parent: this.root });
+    return new Mesh3D({ label, geometry, material, parent: this.root });
   }
 
   /** Before the scene it is in. */
