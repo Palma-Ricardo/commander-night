@@ -178,6 +178,31 @@ describe('the right button', () => {
     expect(t.glue.hoveredKey).toBe('h2');
   });
 
+  it('raises it though the mouse drifts a pixel as the button comes up', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    t.press(by(p, -40));
+    t.move(p);
+    t.glue.endLook();
+    t.glue.pointer = by(p, 1);              // before the next frame
+    t.glue.tick(16);
+    expect(t.glue.hoveredKey).toBe('h2');
+  });
+
+  it('raises it though the mouse drifts a pixel while the row comes back, and then rests', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    t.press(by(p, -40));
+    t.move(p);
+    t.run(ROW_FADE_MS + 50);
+    t.release();
+    t.move(by(p, 1), 0);
+    expect(t.actor('h2').view.eventMode).toBe('none');
+    expect(t.glue.hoveredKey).toBeUndefined();
+    t.run(ROW_FADE_MS);
+    expect(t.glue.hoveredKey).toBe('h2');
+  });
+
   it('raises no card that comes under a still pointer later', () => {
     const t = fly();
     const p = t.middle('h2');

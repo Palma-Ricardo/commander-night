@@ -376,6 +376,19 @@ describe('a press on the fan', () => {
     expect(t.onPointTarget).not.toHaveBeenCalled();
   });
 
+  it.each(['touch', 'pen'])('by a %s that wobbles 20 px on a card the ask names answers once', pointerType => {
+    const t = setup(7, { prompt: { selected: [], inflight: false, cantPay: [], pending:
+      { kind: 'chooseTargets', promptId: 1, message: '', min: 1, max: 1, required: true, candidates: ['h3'] } } as unknown as PromptStoreState });
+    t.pose(CHAIR);
+    const p = t.middle(t.seen('h3').world);
+    t.on('fan', 'pointerdown', p, { pointerType });
+    t.to(p.x, p.y - 20);
+    t.on('fan', 'pointertap', t.glue.pointer!, { pointerType });
+    t.release();
+    t.run(400);
+    expect([...t.onObjectClick.mock.calls, ...t.onPointTarget.mock.calls]).toEqual([['h3']]);
+  });
+
   it('starts as the sprite below the hand’s line, and crosses there', () => {
     const t = setup(3, { prompt: priority('h1') });
     t.above();

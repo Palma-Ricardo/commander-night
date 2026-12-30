@@ -294,8 +294,8 @@ export class TableScene implements DirectorSink {
   /** Where the pointer was when its card slid away from under it. Pixi reports
    *  nothing until the pointer moves, so till then the scene looks for the next. */
   private lostCardAt: Point | undefined;
-  /** Where the pointer was when a look ended, till the row has been asked for a card there. */
-  private lookEndedAt: Point | undefined;
+  /** A look has ended, and the row has not yet been asked for a card under the pointer. */
+  private lookEnded = false;
   private altHeld = false;
   /** Any mouse button is down, or a finger. */
   private buttonHeld = false;
@@ -2952,14 +2952,14 @@ export class TableScene implements DirectorSink {
     }
   }
 
-  /** Raise the card of the row that a look ended over, once the row can be seen again. A
-   *  card that comes under a still pointer in any other way stays down. */
+  /** Raise the card of the row under the pointer after a look, once the row can be seen again;
+   *  a mouse drifts as its button comes up, so wherever it is by then. A card that comes
+   *  under a still pointer in any other way stays down. */
   private raiseAfterLook(): void {
-    const p = this.lookEndedAt;
-    if (p === undefined) return;
-    const card = p === this.pointer ? this.screenCardAt(p) : undefined;
+    if (!this.lookEnded) return;
+    const card = this.pointer !== undefined ? this.screenCardAt(this.pointer) : undefined;
     if (card !== undefined && this.inRow(card)) this.handleActorOver(card, { pointerType: 'mouse', buttons: 0 });
-    if (card !== undefined || p !== this.pointer || this.rowFade === 1) this.lookEndedAt = undefined;
+    if (card !== undefined || this.rowFade === 1) this.lookEnded = false;
   }
 
   /** A card that reads by the preview panel: any face-up one outside my hand, and there one
@@ -3155,7 +3155,7 @@ export class TableScene implements DirectorSink {
   /** A button went down on the canvas; whether a look may come of it. */
   private lookDown(e: { button: number; pointerType: string }, p: Point): boolean {
     this.look.clear();
-    this.lookEndedAt = undefined;
+    this.lookEnded = false;
     if (this.renderer !== '3d' || e.button !== 2 || e.pointerType !== 'mouse') return false;
     this.look.press(p);
     return true;
@@ -3176,7 +3176,7 @@ export class TableScene implements DirectorSink {
 
   /** The pointer may be on another card now. Pixi has told of it already, or will tell only
    *  when the pointer moves: so `verifyHover` looks. */
-  private findCardAfterLook(): void { this.lostCardAt = this.lookEndedAt = this.pointer; }
+  private findCardAfterLook(): void { this.lostCardAt = this.pointer; this.lookEnded = true; }
 
   /** A key went down or up, by its place on the keyboard; whether the look takes it. */
   lookKey(code: string, down: boolean): boolean { return this.look.key(code, down); }
