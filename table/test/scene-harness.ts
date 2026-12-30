@@ -42,6 +42,7 @@ export const cardFace = (): Texture => new Texture({ source: new TextureSource({
 interface Internals {
   app: unknown;
   textures: unknown;
+  screenTextures: unknown;
   world: WorldRenderer;
   director: Director;
   listenToWorld(): void;
@@ -63,7 +64,7 @@ export function mountScene(
     screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
   };
-  inner.textures = { face: () => face, faceDown: () => face };
+  inner.textures = inner.screenTextures = { face: () => face, faceDown: () => face };
   inner.world = world;
   inner.listenToWorld();
   inner.director = new Director(scene, { facing: seat => inner.facingOfSeat(seat), placardsSlide: world.deep });

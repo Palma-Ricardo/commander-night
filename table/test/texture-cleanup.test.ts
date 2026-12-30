@@ -3,15 +3,19 @@
 // behind. Real Pixi objects over a stub canvas; nothing here needs a GPU.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { View3D } from '@pixi/3d';
 import {
-  DOMAdapter, Graphics, type GraphicsContext, type Renderer, Texture, TextureSource,
+  CanvasSource, DOMAdapter, Graphics, type GraphicsContext, type Renderer, Texture, TextureSource,
 } from 'pixi.js';
-import type { Card, ScryfallResolver } from '@night/core';
+import type { Card, GameState, Id, PromptStoreState, ScryfallResolver } from '@night/core';
 import { CardActor } from '../src/render/CardActor';
 import { Effects } from '../src/render/Effects';
 import { CardTextures } from '../src/render/textures';
+import { World3D } from '../src/render/world3d/World3D';
+import { closeBrowse, toggleBrowse } from '../src/scene/carousel-store';
 import type { Projector } from '../src/scene/interaction';
-import { mkCard } from './helpers';
+import { mkCard, mkPlayer, mkState } from './helpers';
+import { mountScene } from './scene-harness';
 
 const DETAIL_CAP = 24;
 const ABILITY_CAP = 64;
@@ -61,7 +65,8 @@ afterEach(() => { DOMAdapter.set(adapter); vi.unstubAllGlobals(); });
 
 const urlOf = (c: { number: string }): string => `https://cards.scryfall.io/normal/front/${c.number}.jpg`;
 
-const mkTexture = (): Texture => new Texture({ source: new TextureSource({ width: 200, height: 280 }) });
+const mkTexture = (options: object = {}): Texture =>
+  new Texture({ source: new TextureSource({ width: 200, height: 280, ...options }) });
 
 /** CardTextures over a renderer that hands back blank textures, with every card's
  *  art resolved (or none, for the text-frame path). */
@@ -69,10 +74,10 @@ function mkTextures(art = true) {
   const targets: { destroyed: boolean }[] = [];
   const sourceOptions: unknown[] = [];
   const renderer = {
-    generateTexture: (o: { target?: unknown; textureSourceOptions?: unknown }) => {
+    generateTexture: (o: { target?: unknown; textureSourceOptions?: object }) => {
       sourceOptions.push(o.textureSourceOptions);
       targets.push((o.target ?? o) as { destroyed: boolean });
-      return mkTexture();
+      return mkTexture(o.textureSourceOptions);
     },
   };
   const resolver = {
@@ -82,7 +87,7 @@ function mkTextures(art = true) {
   };
   return {
     textures: new CardTextures(renderer as unknown as Renderer, resolver as unknown as ScryfallResolver),
-    targets, sourceOptions,
+    targets, sourceOptions, renderer, resolver,
   };
 }
 
@@ -239,5 +244,148 @@ describe('effects that borrow a card texture', () => {
     expect([...fx.sources()]).toEqual([a.source, b.source, c.source]);
     fx.update(10_000);
     expect([...fx.sources()]).toEqual([]);
+  });
+});
+
+describe('the faces of a scene', () => {
+  const card = (id: Id): Card => mkCard(id, ['SORCERY'], { id, number: id });
+  /** My hand, one spell on the stack and one card in my graveyard. */
+  const table = (hand = ['h1', 'h2'], stacked: Id[] = ['s1']): GameState => {
+    const s = mkState(['p1', 'p2'].map(id => mkPlayer(id, id, {
+      human: id === 'p1', handSize: 0, commandZone: [], graveyard: id === 'p1' ? [card('g1')] : [],
+    })), 'p1', { stack: stacked.map(id => ({ id: `s-${id}`, kind: 'spell', controllerId: 'p1', text: [], card: card(id) })) });
+    s.me.hand = hand.map(card);
+    return s;
+  };
+  const PRIORITY = {
+    selected: [], inflight: false, cantPay: [],
+    pending: { kind: 'priority', promptId: 1, message: '', canPass: true, playable: { h1: [{ kind: 'cast', text: '' }] } },
+  } as unknown as PromptStoreState;
+
+  interface Glue {
+    textures: CardTextures; screenTextures: CardTextures;
+    makeTextures(resolver: ScryfallResolver): void; texturesInUse(): Set<TextureSource>;
+    stackMirrors: Map<string, CardActor>; handMirrors: Map<string, CardActor>; carouselActors: Map<string, CardActor>;
+    pointer: { x: number; y: number }; tick(ms: number): void; endDrag(e: object): void;
+  }
+
+  function mount(deep: boolean) {
+    const image = (): Texture => mkTexture();
+    const t = mountScene(mkTexture(), deep ? {
+      renderer: '3d', world: new World3D({
+        bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image,
+        bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
+      }, () => new View3D({ width: 1920, height: 1080 })),
+    } : {});
+    const { renderer, resolver } = mkTextures();
+    const glue = t.scene as unknown as Glue;
+    (t.inner.app as { renderer: unknown }).renderer = renderer;
+    glue.makeTextures(resolver as unknown as ScryfallResolver);
+    t.scene.present(table());
+    t.scene.setPrompt(PRIORITY);
+    t.scene.showTable();
+    const run = (ms: number): void => { for (let i = 0; i < ms; i += 16) glue.tick(16); };
+    run(1000);
+    const actor = (id: Id): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
+    return { ...t, glue, run, actor };
+  }
+  const settleArt = (which: (i: { src: string }) => boolean = () => true): void => {
+    for (const i of images.splice(0)) if (which(i)) i.onload!(); else images.push(i);
+  };
+  const smooth = (a: CardActor | undefined): boolean => a!.faceTexture.source.autoGenerateMipmaps;
+  const isArt = (a: CardActor | undefined): boolean => a!.faceTexture.source instanceof CanvasSource;
+  afterEach(() => { closeBrowse(); });
+
+  it('are plain on the screen and smooth on the 3D table, before and after the art is in', () => {
+    const t = mount(true);
+    toggleBrowse({ playerId: 'p1', zone: 'graveyard' });
+    t.scene.present(table());
+    t.run(400);
+    for (const art of [false, true]) {
+      if (art) settleArt();
+      const onScreen = [t.actor('h1'), t.glue.stackMirrors.get(t.actor('s1').key), [...t.glue.carouselActors.values()][0]];
+      const onTable = [t.actor('s1'), t.glue.handMirrors.get('h1'), t.actor('g1')];
+      expect(onScreen.map(isArt)).toEqual([art, art, art]);
+      expect(onTable.map(isArt)).toEqual([art, art, art]);
+      expect(onScreen.map(smooth)).toEqual([false, false, false]);
+      expect(onTable.map(smooth)).toEqual([true, true, true]);
+      t.run(100);                                      // painted, each still has its own
+      expect(onScreen.map(smooth)).toEqual([false, false, false]);
+      expect(onTable.map(smooth)).toEqual([true, true, true]);
+    }
+    // A card of the pile is small, and leaves the few places for the big faces alone.
+    expect(t.actor('s1').faceTexture).toBe(t.glue.textures.face(card('s1'), 'table'));
+  });
+
+  it('come from one cache on a flat table', () => {
+    const t = mount(false);
+    settleArt();
+    expect(t.glue.screenTextures).toBe(t.glue.textures);
+    expect(['h1', 's1', 'g1'].map(id => smooth(t.actor(id)))).toEqual([false, false, false]);
+  });
+
+  it('change as a card crosses the hand’s line, never to its text frame', () => {
+    const t = mount(true);
+    settleArt();
+    const h1 = t.actor('h1');
+    const plain = h1.faceTexture;
+    const set = vi.spyOn(h1, 'setTexture');
+    const { left, top, width, height } = t.boundsOf(h1);
+    const at = { x: left + width / 2, y: top + height / 2 };
+    t.glue.pointer = at;
+    t.emit(h1, 'pointerdown', { button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', global: at });
+    t.glue.pointer = { x: at.x, y: 500 };
+    t.glue.tick(16);
+    expect(h1.space).toBe('world');
+    expect([smooth(h1), isArt(h1)]).toEqual([true, true]);
+    t.scene.present(table(['h1', 'h2', 'h3']));        // the table changes under the hold
+    expect(smooth(h1)).toBe(true);
+    t.glue.pointer = at;
+    t.glue.tick(16);
+    expect(h1.space).toBe('screen');
+    expect(h1.faceTexture).toBe(plain);
+    expect(set.mock.calls.every(([face]) => face.source instanceof CanvasSource)).toBe(true);
+    t.glue.endDrag({ clientX: at.x, clientY: at.y });
+  });
+
+  it('are swapped in one drawing at a time as the art for each arrives', () => {
+    const t = mount(true);
+    t.run(100);
+    // The two caches ask for the same picture, the row's before the fan's.
+    const [first, second] = images.filter(i => i.src.includes('/h1.jpg'));
+    const fan = t.glue.handMirrors.get('h1');
+    second!.onload!();
+    expect([isArt(t.actor('h1')), isArt(fan)]).toEqual([false, true]);
+    t.glue.tick(16);                                   // painting does not undo it
+    expect(isArt(fan)).toBe(true);
+    first!.onload!();
+    expect([isArt(t.actor('h1')), isArt(fan)]).toEqual([true, true]);
+  });
+
+  it('are spared by either cache while they are on the screen or the table', () => {
+    const t = mount(true);
+    settleArt();
+    const seen = [t.actor('h1'), t.glue.stackMirrors.get(t.actor('s1').key)!, t.glue.handMirrors.get('h1')!, t.actor('s1')];
+    const used = t.glue.texturesInUse();
+    for (const a of seen) expect(used.has(a.faceTexture.source)).toBe(true);
+    for (const cache of [t.glue.textures, t.glue.screenTextures]) {
+      expect(cache.inUse!()).toEqual(used);
+      const faces = Array.from({ length: 300 }, (_, n) => {
+        cache.face(nth(n));
+        settleArt();
+        return cache.face(nth(n));
+      });
+      expect(faces[0]!.destroyed).toBe(true);          // it did evict
+    }
+    expect(seen.map(a => a.faceTexture.destroyed)).toEqual([false, false, false, false]);
+  });
+
+  it('are freed with the scene, in both caches', () => {
+    const t = mount(true);
+    settleArt();
+    const faces = [t.actor('h1'), t.glue.handMirrors.get('h1')!].map(a => a.faceTexture);
+    (t.inner.app as { destroy: unknown }).destroy = () => {};
+    t.scene.destroy();
+    expect(faces.map(f => f.destroyed)).toEqual([true, true]);
   });
 });

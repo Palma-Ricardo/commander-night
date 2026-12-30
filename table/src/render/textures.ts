@@ -205,7 +205,7 @@ export class CardTextures {
   inUse?: () => ReadonlySet<TextureSource>;
 
   /** Smooth faces for the 3D table, which draws them small and at a slant. Set before any
-   *  face is made; the 2D table samples them plainly. */
+   *  face is made; whatever is drawn on the screen itself samples them plainly. */
   mipmaps = false;
 
   constructor(private readonly renderer: Renderer, private readonly resolver: ScryfallResolver) {}

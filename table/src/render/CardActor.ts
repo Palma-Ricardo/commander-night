@@ -385,13 +385,14 @@ export class CardActor {
 
   /** Take another actor's look and identity, as its second drawing: the face, the
    *  affordance, the glow and the stack effect are worked out once, on `from`. Where the
-   *  card is, its opacity and its other juice stay its own. */
-  wear(from: CardActor): void {
+   *  card is, its opacity and its other juice stay its own. `face` is its own picture of
+   *  the same face, if it needs one. */
+  wear(from: CardActor, face = from.texture): void {
     this.card = from.card;
     this.objectId = from.objectId;
     const { faceUp, stackEffect } = from.placement;
     this.placement = { ...this.placement, faceUp, stackEffect };
-    this.setTexture(from.texture);   // and the chrome, from all of the above
+    this.setTexture(face);   // and the chrome, from all of the above
     this.setHighlight(from.highlightSpec);
     this.clickable = from.clickable;
     if (this.glowAmt !== from.glowAmt || this.glowColor !== from.glowColor) this.stale = true;

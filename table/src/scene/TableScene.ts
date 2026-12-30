@@ -154,6 +154,8 @@ export class TableScene implements DirectorSink {
   private app!: Application;   // assigned only once init() resolves: Pixi cannot destroy an app before that
   private destroyed = false;
   private textures!: CardTextures;
+  /** The faces of the cards drawn on the screen (`makeTextures`): in 2D the same object. */
+  private screenTextures!: CardTextures;
   private director!: Director;
   private unsubResolver?: () => void;
   /** Draws the table and what lies on it, the cards among them. */
@@ -179,8 +181,8 @@ export class TableScene implements DirectorSink {
   private readonly actors = new Map<string, CardActor>();
   /** On the 3D table the stack is a pile at its center, and those cards are in `actors`.
    *  These are their second drawings, by the same keys: the pile on the screen, laid out as
-   *  2D has it. A mirror has no look of its own (`wear`) and stands in for its card under
-   *  the pointer. Always empty in 2D. */
+   *  2D has it. A mirror has no look of its own (`wear`), only its own picture of the face,
+   *  and stands in for its card under the pointer. Always empty in 2D. */
   private readonly stackMirrors = new Map<string, CardActor>();
   /** The cards of the pile on the 3D table, bottom first, and the yaw they were last laid
    *  out for. */
@@ -409,21 +411,18 @@ export class TableScene implements DirectorSink {
     if (this.destroyed) { app.destroy(true, { children: true }); return; }
     this.app = app;
     parent.appendChild(this.app.canvas);
-    this.textures = new CardTextures(this.app.renderer, resolver);
     if (renderer === '3d') {
       const world = await startWorld3D(app.renderer, () => this.destroyed, undefined, () => this.look.held);
       if (this.destroyed) { world?.destroy(); return; }
       if (world !== undefined) {
         this.world = world;
         this.renderer = '3d';
-        this.textures.mipmaps = true;
       }
     }
     this.world ??= new World2D(() => bakeFelt(this.app.renderer));
+    this.makeTextures(resolver);
     // A card's art resolves (store) then decodes (onArtReady), both after first
     // paint — swap it onto the live actors when either fires (§10 image fallback).
-    this.textures.onArtReady = () => this.refreshAllTextures();
-    this.textures.inUse = () => this.texturesInUse();
     this.unsubResolver = resolver.store.subscribe(() => this.refreshAllTextures());
     // Face-down cards (the library stack, opponents' hand fans, morphs) show the
     // real card back (§7.2): preload it so `faceDown()` returns the art from first
@@ -653,7 +652,7 @@ export class TableScene implements DirectorSink {
         mv !== undefined ? { from: mv.from, to: mv.to, verb: mv.verb } : undefined;
       let actor = this.actors.get(key);
       if (actor !== undefined && key === held) {
-        this.refreshTexture(actor, p);
+        this.refreshTexture(actor, p, actor.space);
         actor.hold({ ...p.placement, layer: 3 });
         this.pinHeld(actor, shot);
         if (p.space === 'world') onFelt.push(key);
@@ -760,9 +759,10 @@ export class TableScene implements DirectorSink {
   /** Send a stack card's mirror to its place on the screen. A new one slides in from where
    *  the hidden pile waits. */
   private placeMirror(actor: CardActor, { objectId, placement }: PlacedActor, duration: number): void {
+    const face = this.faceNow(actor, 'screen');
     let mirror = this.stackMirrors.get(actor.key);
     if (mirror === undefined) {
-      mirror = new CardActor(actor.key, objectId, actor.faceTexture);
+      mirror = new CardActor(actor.key, objectId, face);
       mirror.space = 'screen';
       this.listenTo(mirror, false, () => this.actors.get(actor.key));
       mirror.seedCurrent({
@@ -770,6 +770,7 @@ export class TableScene implements DirectorSink {
       });
       this.stackMirrors.set(actor.key, mirror);
     }
+    mirror.setTexture(face);
     this.screenActors.addChild(mirror.view);   // z in layout order
     mirror.animateTo(placement, duration);
   }
@@ -811,13 +812,15 @@ export class TableScene implements DirectorSink {
   /** Send its card in the fan to its place. A new one comes from `from`, or is there at once. */
   private placeInFan(actor: CardActor, durationMs: number, from?: Transform & { stance: Stance }): void {
     const place = this.fanPlace(actor);
+    const face = this.faceNow(actor, 'world');
     let mirror = this.handMirrors.get(actor.key);
     if (mirror === undefined) {
-      mirror = new CardActor(actor.key, actor.objectId, actor.faceTexture);
+      mirror = new CardActor(actor.key, actor.objectId, face);
       this.handMirrors.set(actor.key, mirror);
       if (from === undefined) durationMs = 0;
       else mirror.seedCurrent(from, 0, from.stance);
     }
+    mirror.setTexture(face);
     mirror.back = this.textures.faceDown();
     mirror.animateTo(place, durationMs);
   }
@@ -865,7 +868,7 @@ export class TableScene implements DirectorSink {
     let added = false;
     for (const [key, mirror] of this.handMirrors) {
       const actor = this.actors.get(key)!;
-      mirror.wear(actor);
+      mirror.wear(actor, mirror.faceTexture);
       const inReach = handFanAlphaAt(this.handFan!, rowXOf(mirror.pos.x, actor.placement.scale, this.handFan!, this.mySeat!));
       mirror.alpha = inReach * this.fanFade;
       const pose = mirror.takePose();
@@ -987,7 +990,7 @@ export class TableScene implements DirectorSink {
       else this.world.putCard(a.key, a.takePose());
     }
     for (const [key, mirror] of this.stackMirrors) {
-      mirror.wear(this.actors.get(key)!);
+      mirror.wear(this.actors.get(key)!, mirror.faceTexture);
       mirror.render(SCREEN);
     }
     this.paintFan();
@@ -1445,8 +1448,22 @@ export class TableScene implements DirectorSink {
 
   // ── actor helpers ────────────────────────────────────────────────────────────
 
+  /** The 3D table draws its cards small and at a slant, which takes mipmaps. They blur a
+   *  card drawn square on the screen, so there the screen has plain faces of its own. */
+  private makeTextures(resolver: ScryfallResolver): void {
+    const make = (mipmaps: boolean): CardTextures => {
+      const textures = new CardTextures(this.app.renderer, resolver);
+      textures.mipmaps = mipmaps;
+      textures.onArtReady = () => this.refreshAllTextures();
+      textures.inUse = () => this.texturesInUse();
+      return textures;
+    };
+    this.textures = make(this.world.deep);
+    this.screenTextures = this.world.deep ? make(false) : this.textures;
+  }
+
   private createActor(key: string, p: PlacedActor): CardActor {
-    const actor = new CardActor(key, p.objectId, this.textureFor(p));
+    const actor = new CardActor(key, p.objectId, this.textureFor(p.space, p.card, p.placement));
     actor.card = p.card;
     return actor;
   }
@@ -1534,21 +1551,25 @@ export class TableScene implements DirectorSink {
    *  card and face. All three travel together — a key that changes hands changes
    *  all of them at once — so nothing here may be split off as an optimisation
    *  (the id used to be the one field left behind; see CardActor.objectId). */
-  private refreshTexture(actor: CardActor, p: PlacedActor): void {
+  private refreshTexture(actor: CardActor, p: PlacedActor, space = p.space): void {
     actor.objectId = p.objectId;
     actor.card = p.card;
-    actor.setTexture(this.textureFor(p));
+    actor.setTexture(this.textureFor(space, p.card, p.placement));
   }
 
-  /** The texture for a placement: resolved art (or its text-frame placeholder) for
-   *  a visible card, else the shared back. Honours `faceUp` so a face-down card
-   *  never leaks its front, and requests art at the zone's priority (§9). */
-  private textureFor(p: PlacedActor): Texture {
-    if (p.card !== undefined && p.placement.faceUp) {
-      const zone = p.placement.zone;
-      return this.textures.face(p.card, imgTier(zone), imgPriority(zone));
-    }
-    return this.textures.faceDown();
+  /** The texture for a card drawn in this space: resolved art (or its text-frame
+   *  placeholder) for a visible card, else the back, one for both spaces. Honours `faceUp` so a face-down
+   *  card never leaks its front, and requests art at the zone's priority (§9). */
+  private textureFor(space: ActorSpace, card: Card | undefined, { zone, faceUp }: ActorPlacement): Texture {
+    if (card === undefined || !faceUp) return this.textures.faceDown();
+    if (space === 'screen') return this.screenTextures.face(card, imgTier(zone), imgPriority(zone));
+    // The pile's cards are as small as the hand's; the detail tier is for the big mirror.
+    return this.textures.face(card, zone === 'stack' ? 'table' : imgTier(zone), imgPriority(zone));
+  }
+
+  /** The face for where the card is drawn now. */
+  private faceNow(actor: CardActor, space = actor.space): Texture {
+    return this.textureFor(space, actor.card, actor.placement);
   }
 
   /** Re-texture every live actor — the swap path for art that resolves/decodes
@@ -1556,10 +1577,10 @@ export class TableScene implements DirectorSink {
    *  returns the same cached texture until the art is ready. */
   private refreshAllTextures(): void {
     for (const a of [...this.actors.values(), ...this.carouselActors.values()]) {
-      if (a.card !== undefined && a.placement.faceUp) {
-        const zone = a.placement.zone;
-        a.setTexture(this.textures.face(a.card, imgTier(zone), imgPriority(zone)));
-      }
+      if (a.card === undefined || !a.placement.faceUp) continue;
+      a.setTexture(this.faceNow(a));
+      this.stackMirrors.get(a.key)?.setTexture(this.faceNow(a, 'screen'));
+      this.handMirrors.get(a.key)?.setTexture(this.faceNow(a, 'world'));
     }
   }
 
@@ -1568,7 +1589,8 @@ export class TableScene implements DirectorSink {
   private texturesInUse(): Set<TextureSource> {
     const used = new Set<TextureSource>(this.world.texturesInUse());
     for (const a of this.actors.values()) used.add(a.faceTexture.source);
-    for (const a of this.stackMirrors.values()) used.add(a.faceTexture.source);   // until it wears a new one
+    for (const a of this.stackMirrors.values()) used.add(a.faceTexture.source);
+    for (const a of this.handMirrors.values()) used.add(a.faceTexture.source);    // also while the fan is hidden
     for (const a of this.carouselActors.values()) used.add(a.faceTexture.source);
     return used;
   }
@@ -1971,7 +1993,7 @@ export class TableScene implements DirectorSink {
 
   private createCarouselActor(key: string, e: CarouselEntry): CardActor {
     const card = carouselCard(e);
-    const actor = new CardActor(key, e.id, this.textures.face(card, 'table', 0));
+    const actor = new CardActor(key, e.id, this.screenTextures.face(card, 'table', 0));
     actor.card = card;
     actor.space = 'screen';
     // A carousel card can never arm a drag (it answers by click; §4.2 point drags
@@ -2283,6 +2305,7 @@ export class TableScene implements DirectorSink {
     if (!isHandCard(actor)) d.scale = this.spriteNow(actor, shot)?.scale ?? actor.placement.scale;
     actor.hold({ ...actor.placement, layer: 3 });
     this.moveToSpace(actor, 'world');
+    actor.setTexture(this.faceNow(actor));
     this.tidyFan();
     actor.alpha = 1;
   }
@@ -2345,6 +2368,7 @@ export class TableScene implements DirectorSink {
     actor.hold(home);
     actor.seedCurrent({ x, y, rotation, scale }, 0, LYING);
     this.moveToSpace(actor, 'screen');
+    actor.setTexture(this.faceNow(actor));
     this.screenActors.addChild(actor.view);
     this.relayFan(0);
   }
@@ -3365,6 +3389,7 @@ export class TableScene implements DirectorSink {
     this.carouselActors.clear();
     this.world?.destroy();
     this.textures?.destroy();
+    if (this.screenTextures !== this.textures) this.screenTextures.destroy();
     this.app?.destroy(true, { children: true });
   }
 }
