@@ -2,6 +2,8 @@
 // which entries of the pings store still need drawing.
 
 import { createPingsStore, seatColor, type Ping, type PingTarget } from '@night/core';
+import { View3D } from '@pixi/3d';
+import { Texture, TextureSource } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { worldToScreen } from '../src/camera/camera';
 import { followPings } from '../src/chrome/pings';
@@ -10,8 +12,9 @@ import { seatLayouts, WORLD } from '../src/layout/world';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { Effects } from '../src/render/Effects';
+import { World3D } from '../src/render/world3d/World3D';
 import { fourSeats, mkCard } from './helpers';
-import { mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
 
@@ -42,6 +45,26 @@ function table() {
   return { state, scene, inner, toScreen, hover, actor };
 }
 
+/** My hand floats in sight of a camera in my chair. */
+function table3d() {
+  const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
+  const world = new World3D({
+    bakeFelt: image, roomImages: () => ({ floor: image(), wall: image() }), labelTexture: image,
+    bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
+  }, () => new View3D({ width: 1920, height: 1080 }));
+  const m = mountScene(cardFace(), { renderer: '3d', world });
+  const state = fourSeats();
+  state.me.hand = [mkCard('Shock', ['INSTANT'], { id: 'mine' })];
+  m.scene.present(state, []);
+  m.settle();
+  m.scene.scene().setPose!({ eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -0.61, fovY: 0.87 });
+  m.settle();
+  const glue = m.scene as unknown as {
+    pointer?: Point; pointerOverKey?: string; handleActorOver(a: CardActor, e: unknown, inFan: boolean): void;
+  };
+  return { ...m, glue, id: 'mine' };
+}
+
 describe('pingTargetAtPointer', () => {
   it.each(['battlefield', 'graveyard', 'exile', 'command', 'stack'])('names a card in the %s zone', zone => {
     const t = table();
@@ -54,6 +77,17 @@ describe('pingTargetAtPointer', () => {
     const t = table();
     t.hover(t.actor(a => a.placement.zone === 'hand'
       && (owner === 'p1' ? a.space === 'screen' : a.placement.ownerId === owner)));
+    expect(t.scene.pingTargetAtPointer()).toBeUndefined();
+  });
+
+  it('is nothing over my hand on the 3D table, also once it is being read', () => {
+    const t = table3d();
+    const { left, top, width, height } = t.scene.scene().actors.find(a => a.objectId === t.id)!.world!;
+    t.glue.pointer = { x: left + width / 2, y: top + height / 2 };
+    expect(t.inner.world.pick(t.glue.pointer)).toMatchObject({ kind: 'card' });
+    expect(t.scene.pingTargetAtPointer()).toBeUndefined();
+    t.glue.handleActorOver([...t.inner.actors.values()].find(a => a.objectId === t.id)!, { pointerType: 'mouse', buttons: 0 }, true);
+    expect(t.glue.pointerOverKey).toBeDefined();
     expect(t.scene.pingTargetAtPointer()).toBeUndefined();
   });
 

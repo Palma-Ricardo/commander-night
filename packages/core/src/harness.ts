@@ -117,8 +117,9 @@ export interface SceneActor {
    *  can aim at the visible strip of an overlapped hand card. For a card of the stack on
    *  the 3D table, that of the pile on the screen, also while it waits past the right edge. */
   screen?: { left: number; top: number; width: number; height: number };
-  /** The same for that card as it lies on the 3D table, in the pile at its center; absent
-   *  for a card that is drawn once. */
+  /** The same for its second drawing, on the 3D table: a card of the stack as it lies in the
+   *  pile at the center, one of my hand as it floats in the fan at my edge, whose `screen` is
+   *  that of the row. Absent for a card that is drawn once, as one scrolled out of the row. */
   world?: { left: number; top: number; width: number; height: number };
   /** the director is mid-animation on this actor (table client only). */
   animating: boolean;

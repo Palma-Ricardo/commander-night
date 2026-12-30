@@ -23,6 +23,10 @@ export const HOVER_DWELL_MS = 350;
 /** How long a not-cast card takes to slide back into the fan (ms). */
 export const DRAG_HOME_MS = 180;
 
+/** How long the hand's row takes to fade out while the free camera is held, and to come
+ *  back after (ms). */
+export const ROW_FADE_MS = 150;
+
 /** How long a carousel scroll, a hand-fan scroll, or the hand making room for a
  *  dragged card settles (ms). */
 export const PAGE_TURN_MS = 160;

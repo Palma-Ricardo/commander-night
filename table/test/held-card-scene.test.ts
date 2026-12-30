@@ -55,7 +55,7 @@ const PRIORITY = {
 
 interface Glue {
   pointer: Point | undefined; drag?: { moved: boolean }; painted?: unknown;
-  screenActors: { children: unknown[] };
+  screenActors: { children: unknown[] }; handMirrors: Map<string, unknown>;
   tick(dtMs: number): void; endDrag(e: object): void; cancelDrag(): void; interrupt(): void;
   lookDown(e: object, p: Point): boolean; lookMove(e: object, p: Point): boolean;
 }
@@ -82,12 +82,15 @@ function setup({ renderer = '3d' as RendererKind, prompt = PRIORITY } = {}) {
     const { left, top, width, height } = t.boundsOf(actor(id));
     return { x: left + width / 2, y: top + height / 2, w: width, h: height };
   };
-  /** Which of the two draws it now; exactly one does. */
+  /** Which of the two draws it now; exactly one does. In the row it has a second drawing in
+   *  the hand's fan on the table, and nowhere else. */
   const where = (id: Id): 'screen' | 'table' => {
     const a = actor(id);
     const screen = a.space === 'screen' && glue.screenActors.children.includes(a.view);
     const stray = a.space === 'world' && glue.screenActors.children.includes(a.view);
-    const onTable = cards3d()?.has(a.key) === true;
+    const inFan = glue.handMirrors.has(a.key);
+    expect(inFan, `${id} is in the fan while it is in the row`).toBe(renderer === '3d' && screen && a.placement.zone === 'hand');
+    const onTable = !inFan && cards3d()?.has(a.key) === true;
     expect(stray, `${id} left its sprite behind`).toBe(false);
     expect(screen, `${id} is drawn once`).toBe(!onTable);
     expect(t.scene.scene().actors.filter(s => s.objectId === id)).toHaveLength(1);
