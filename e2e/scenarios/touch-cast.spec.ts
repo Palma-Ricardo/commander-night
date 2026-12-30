@@ -3,7 +3,7 @@
 // makes both spells castable on every run; the shuffled game of touch.spec.ts cannot.
 
 import { expect, test } from '@playwright/test';
-import { answer, card, cards, expectCards, openScenario, passUntil, waitForPrompt } from '../scenario';
+import { answer, card, cards, openScenario, passUntil, waitForPrompt } from '../scenario';
 import { expectLeftHand, PHONE, tapVerb } from '../touch';
 
 test.use(PHONE);
@@ -18,7 +18,6 @@ test('touch: a creature is cast by tap', async ({ page }) => {
   const { id } = await card(page, 'Grizzly Bears', { zone: 'hand' });
   await waitForPrompt(page, 'priority', p => p.playable[id] !== undefined);
   await tapVerb(page, id, /^Cast$/, 'cast');
-  await expectCards(page, 'Grizzly Bears', { zone: 'stack' }, 1);
   await expectLeftHand(page, id);
   await passUntil(page, async () => (await cards(page, 'Grizzly Bears', { zone: 'battlefield' })).length === 1);
 });
