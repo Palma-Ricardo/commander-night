@@ -262,9 +262,13 @@ public final class PromptTranslator {
 
     /**
      * The id to answer an ability picker with when its only choice is to cast the spell, or
-     * null for a prompt to show. XMage skips the picker for a single choice only when the
-     * cost has a mana value above 0, so an {X} or {0} spell gets one. Any other single choice
-     * is shown: for an ability with no mana cost, the picker is the only confirmation.
+     * null for a prompt to show. XMage skips the picker for a single choice when it is a land
+     * play, a mana ability, or has a mana value above 0, so an {X} or {0} spell gets one. It
+     * also forces one for a split, modal double-faced or adventure-type card outside the
+     * battlefield (the last only while it does not rule out one of the two halves itself).
+     * With one castable face, that face is then cast without showing which.
+     * Any other single choice is shown: for an ability with no mana cost, the picker is the
+     * only confirmation.
      */
     public static String onlyCastChoice(GamePrompt prompt) {
         if (prompt.kind() != GamePrompt.Kind.CHOOSE_ABILITY || prompt.options().size() != 1

@@ -140,6 +140,14 @@ class SeatPumpAbilityPickerTest {
         assertShownUnanswered(1);
     }
 
+    /** While the seat reconnects no answer goes to XMage, the player's or the pump's own. */
+    @Test
+    void castAsTheOnlyChoiceIsShownWhileTheSeatRecovers() throws Exception {
+        pump.onXmageDisconnected();
+        picker(PLAY, "1. Cast Stonecoil Serpent");
+        assertShownUnanswered(1);
+    }
+
     private void assertShownUnanswered(int options) throws Exception {
         settle();
         assertEquals(List.of(), sent);

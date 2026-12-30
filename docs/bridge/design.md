@@ -155,7 +155,8 @@ on this seat re-fire it on the new session right away. Live incident 2026-07-18:
 exactly as an ask fired sat with no prompt for ~50 s. It can't be skipped when no prompt is
 pending, because the lost ask is exactly that case. Residual risk: if XMage is waiting on another
 seat, the nudge parks and lands on this seat's next ask (see above). A browser can't answer
-before the re-fire supersedes its prompt; an AI seat could. 5 failures → `error UPSTREAM_ERROR fatal:true` to that
+before the re-fire supersedes its prompt. An AI seat could, and so could the pump itself, for a
+human seat too, as it answers a picker whose only choice is to cast (§8). 5 failures → `error UPSTREAM_ERROR fatal:true` to that
 seat, game continues for the others. Bridge process death still loses the game (protocol §14);
 process-level re-attach is v2. Live-verified 2026-07-18 (`SeatRecoveryLiveTest`, live tier):
 SIGSTOP the server mid-game with a prompt pending → the 10 s session ping trips detection in
@@ -287,10 +288,15 @@ at most one pending prompt; bridge-monotonic `promptId`; answers fenced by `prom
   `sendPlayerString("special")`. Never compound: these asks carry no `selected k of n` progress
   for the replay matcher to key on, so `{type:'objects'}` is rejected there.
 - **An ability picker whose only choice is to cast** ("Choose spell or ability to play", one
-  "1. Cast …" option) is answered by the pump and never sent to the client. XMage asks it for a
-  spell whose mana value counts as 0, such as an `{X}` spell. It passes through the FSM like any
-  prompt, so it takes exactly one answer. Any other single choice is shown, because for an ability
-  with no mana cost the picker is the only confirmation.
+  "1. Cast …" option) is answered by the pump and never sent to the client. XMage skips the picker
+  itself for a land play, a mana ability and anything with a mana value above 0, so it asks for a
+  spell whose mana value counts as 0, such as an `{X}` spell. It also forces the picker for split,
+  modal double-faced and adventure-type cards outside the battlefield (for the last, only while it
+  does not rule out one of the two halves itself). When only one face of such a
+  card can be cast, the pump casts that one without showing which. The answer passes through the FSM
+  like any prompt's, so the ask takes exactly one. Any other single choice is shown, because for an
+  ability with no mana cost the picker is the only confirmation. While the seat is recovering (§5)
+  the picker is shown too, as nothing may be sent then.
 - **Provisional kinds** (`distribute` from `GET_MULTI_AMOUNT`, `PLAY_XMANA` routing): mapped and
   implemented from source per protocol §15/§16 — 21 coverage games never fired them (structural:
   greedy bot always fills max targets, so distribution rides `chooseTargets`; X rides

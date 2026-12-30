@@ -582,9 +582,10 @@ public final class SeatPump implements AutoCloseable {
         // session. It can't be conditioned on a pending prompt: the lost ask is exactly
         // the case where none is pending. Residual risk: if XMage is waiting on another
         // seat, the nudge parks (≤30 s) and lands on this seat's next ask, which XMage
-        // re-fires. An AI seat that answers both the ask and its re-fire is then one
-        // answer ahead (the K32ZYQ failure). That takes a reconnect plus a sub-60 ms
-        // answer, and only the in-JVM brain answers that fast.
+        // re-fires. A seat that answers both the ask and its re-fire is then one answer
+        // ahead (the K32ZYQ failure). That takes a reconnect plus a sub-60 ms answer. The
+        // in-JVM brain answers that fast, and so does this pump itself, for any seat, when
+        // a picker's only choice is to cast (see present).
         if (answers != null) {
             answers.nudge();
         }
@@ -981,7 +982,9 @@ public final class SeatPump implements AutoCloseable {
             }
             promptDone(superseded.promptId(), PromptDone.Reason.SUPERSEDED);
         }
-        String cast = PromptTranslator.onlyCastChoice(prompt);
+        // While the seat reconnects nothing may be sent: the client is shown the picker, and
+        // the ask that XMage re-fires after the recovery nudge is answered here.
+        String cast = recovering ? null : PromptTranslator.onlyCastChoice(prompt);
         if (cast != null) {
             // Nothing to choose, so the client never sees it. It still goes through the FSM
             // like any prompt: one answer for this ask, and nothing left pending after it.
