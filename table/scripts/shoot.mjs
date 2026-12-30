@@ -16,7 +16,9 @@
 // If nothing is already serving the URL's port, a vite dev server is started for
 // the shot and torn down after; if a dev server is already up, it is reused. The
 // script waits until the harness scene has real actors before shooting, then a
-// short settle for textures/animation, and prints actor count + camera framing.
+// short settle for textures/animation and until the board is at rest (nothing moves and
+// the 3D table's text is sharp), and prints actor count + camera framing. It fails when
+// the board does not come to rest.
 
 import { chromium } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -64,6 +66,21 @@ if (args.pose !== null && (args.renderer !== '3d' || args.pose.length !== 5 || !
 if (args.help) {
   console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--renderer 2d|3d] [--pose x,y,z,yaw,pitch]');
   process.exit(0);
+}
+
+// As e2e/driver.ts's boardAtRest. Slow frames, without a GPU, make the text take longer.
+const REST_MS = 30_000;
+async function atRest(page) {
+  const rested = await page.waitForFunction(async () => {
+    const read = () => {
+      const { actors, camera } = globalThis.__night.scene();
+      return JSON.stringify([camera, actors.map(a => [a.key, a.x, a.y, a.screen])]);
+    };
+    const before = read();
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    return !globalThis.__night.scene().animating && read() === before;
+  }, null, { timeout: REST_MS, polling: 100 }).then(() => true, () => false);
+  if (!rested) { sawError = true; console.error(`[shoot]   the board did not come to rest in ${REST_MS / 1000} s: this shot is not to be trusted`); }
 }
 
 const originOf = u => { const x = new URL(u); return `${x.protocol}//${x.host}`; };
@@ -144,8 +161,6 @@ for (const size of args.sizes) {
     await page.evaluate((seat) => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: String(seat + 1), bubbles: true }));
     }, args.seat);
-    // let the camera settle (CAMERA_MANUAL_MS; in 3D it may swing around, slow without a GPU)
-    await page.waitForTimeout(args.renderer === '3d' ? 2500 : 700);
   }
 
   if (args.pose !== null) {
@@ -153,8 +168,9 @@ for (const size of args.sizes) {
       const rad = Math.PI / 180;
       globalThis.__night.scene().setPose({ eye: { x, y, z }, yaw: yaw * rad, pitch: pitch * rad, fovY: 50 * rad });
     }, args.pose);
-    await page.waitForTimeout(2500);   // some frames, slow without a GPU: the text is made sharp once it is still
   }
+
+  if (args.waitActors) await atRest(page);
 
   const info = await page.evaluate(() => {
     const s = globalThis.__night?.scene?.();

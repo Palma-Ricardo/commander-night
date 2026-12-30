@@ -31,9 +31,9 @@ import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type UprightV
  *  and a screen shake moves that with the stage. Whole px at the usual pixel ratios. */
 const OVERSCAN = 24;
 
-/** At a pose, how long the camera stands still before the text is made sharp, */
+/** At a pose, how long the camera stands still before the text is made sharp. */
 export const SETTLE_MS = 120;
-/** and how much of each frame that may then take. */
+/** How much of each frame making text sharp may take. */
 export const RASTER_BUDGET_MS = 3;
 
 const TABLE: Rect = { x: 0, y: 0, ...WORLD };
@@ -43,10 +43,9 @@ const ON_TABLE: Projector = { toScreen: p => p, scaleAt: () => 1 };
 export interface World3DTextures {
   /** Makes the felt texture, when the table is first laid; it is ours to free. */
   bakeFelt(): Texture;
-  /** Makes a label's image at so many device px per text px, ours to free too. */
+  /** Makes a label's image at so many device px per text px, on the GPU already. It is
+   *  ours to free too. */
   labelTexture(text: Text, resolution: number): Texture;
-  /** Sends an image to the GPU now, not when it is first drawn. */
-  upload(texture: Texture): void;
   /** Makes a picture of a badge or a halo. */
   bake: Bake;
   /** The canvas's device px per screen px now. */
@@ -83,12 +82,10 @@ export class World3D implements WorldRenderer, UprightView {
   private stale = true;
   /** The camera has moved since the last frame that took time. */
   private moved = true;
-  /** The labels are rastered for the camera as it is. Only ever true at a preset. */
-  private sharp = false;
   /** How long the camera has stood still. */
   private stillMs = 0;
-  /** At a pose, what is still to be rastered for the camera as it is, next first.
-   *  Undefined until the camera settles, and when something has changed since. */
+  /** What is still to be rastered for the camera as it is, next first. Undefined until
+   *  the camera settles, and when something has changed since. */
   private queue?: SoftImage[];
   private pixelRatio: number;
   /** Counts the changes of camera, viewport and pixel ratio, for `drawnIn`. */
@@ -105,13 +102,7 @@ export class World3D implements WorldRenderer, UprightView {
     camera.far = FAR;
     this.pixelRatio = textures.resolution();
     this.bakes = new SharedBakes((target, resolution) => textures.bake(target, resolution));
-    const raster = (text: Text, resolution: number): Texture => {
-      const texture = textures.labelTexture(text, resolution);
-      // At a pose, so that the time it takes counts in the budget. Many at once, as at a
-      // preset, are quicker sent when they are drawn.
-      if (this.pose !== undefined) textures.upload(texture);
-      return texture;
-    };
+    const raster = (text: Text, resolution: number): Texture => textures.labelTexture(text, resolution);
     this.furniture = new SurfaceLayer(root, this.tile, raster, ORDER.furniture, true);
     this.placards = new SurfaceLayer(root, this.tile, raster, ORDER.placards, false);
     this.view.addChild(this.view3d, this.effects.worldFx);
@@ -198,7 +189,6 @@ export class World3D implements WorldRenderer, UprightView {
     this.viewId += 1;
     this.stale = true;
     this.moved = true;
-    this.sharp = false;
     this.queue = undefined;
   }
 
@@ -274,43 +264,38 @@ export class World3D implements WorldRenderer, UprightView {
     if (this.stale) {
       this.stale = false;
       this.aimCamera();
-      this.furniture.draw(this, this.sharp);
-      this.placards.draw(this, this.sharp);
+      this.furniture.draw(this);
+      this.placards.draw(this);
     }
-    if (dtMs > 0 && this.pose !== undefined) this.sharpenSome();
+    if (dtMs > 0) this.sharpenSome();
     this.effects.render(this);
   }
 
-  /** Take note of a frame's rest. At a preset, raster the text again for the size it now
-   *  has, once a frame has passed in which the camera, or for a badge its card, stood
-   *  still. Not on every frame of a move. */
+  get sharpening(): boolean { return this.queue === undefined || this.queue.length > 0; }
+
+  /** Take note of how long the camera has stood still, and of a new pixel ratio. */
   private rest(dtMs: number): void {
     const ratio = this.textures.resolution();
     if (ratio !== this.pixelRatio) {
       this.pixelRatio = ratio;
       this.viewId += 1;
-      this.sharp = false;
       this.queue = undefined;
       for (const key of this.cards.keys()) this.unsharp.add(key);
     }
     this.stillMs = this.moved ? 0 : this.stillMs + dtMs;
     this.moved = false;
-    if (this.pose !== undefined) return;
-    if (this.stillMs > 0 && !this.sharp) this.sharp = this.stale = true;
-    for (const key of this.unsharp) {
-      if (this.justPut.has(key)) continue;
-      this.cards.get(key)?.sharpen(this);
-      this.drawnIn.set(key, this.viewId);
-      this.unsharp.delete(key);
-    }
-    this.justPut.clear();
   }
 
-  /** At a pose the camera stops and goes on all the time, and what it stops at is seldom a
-   *  size any text has been rastered for. So wait until it has settled, and then raster a
-   *  few images a frame. */
+  /** Whether the camera is here to stay. A glide to a preset is over with its first still
+   *  frame, but at a pose the player stops and goes on all the time. */
+  private get settled(): boolean {
+    return this.pose === undefined ? this.stillMs > 0 : this.stillMs >= SETTLE_MS && !this.textures.lookHeld();
+  }
+
+  /** Raster a few images again for the size they now have, once the camera, or for a badge
+   *  its card, stands still. All at once would hold up the frame. */
   private sharpenSome(): void {
-    if (this.stillMs >= SETTLE_MS && !this.textures.lookHeld()) {
+    if (this.settled) {
       const start = this.textures.now();
       this.queue ??= this.softImages();
       while (this.queue.length > 0) {

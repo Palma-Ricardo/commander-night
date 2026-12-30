@@ -158,7 +158,8 @@ export interface NightScene {
   /** Look at the 3D table from this pose until told `undefined`, for screenshots (table
    *  client only; the 2D table takes no notice). A function, like `pickAt`. */
   setPose?(pose: ScenePose | undefined): void;
-  /** any actor is mid-flight — the auto-player's "board caught up" signal. */
+  /** any actor is mid-flight — the auto-player's "board caught up" signal. On the 3D table
+   *  also while the text is still to be made sharp, which it is a while after any camera move. */
   animating: boolean;
 }
 

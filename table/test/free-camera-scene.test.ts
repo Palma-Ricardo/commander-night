@@ -9,7 +9,7 @@ import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { CAMERA_SWING_MS, poseOf, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
-import { World3D } from '../src/render/world3d/World3D';
+import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import type { RendererKind } from '../src/render/world3d/load';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import type { TableScene } from '../src/scene/TableScene';
@@ -20,7 +20,7 @@ standInCanvas();
 const VP = { w: 1920, h: 1080 };
 const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
 const world3d = (): World3D => new World3D({
-  bakeFelt: image, labelTexture: image, bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, upload: () => {}, now: () => 0, lookHeld: () => false,
+  bakeFelt: image, labelTexture: image, bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1, now: () => 0, lookHeld: () => false,
 }, () => new View3D({ width: VP.w, height: VP.h }));
 
 /** p1 is me. The hand is too long to show all of it. */
@@ -274,5 +274,30 @@ describe('the camera’s state', () => {
     t.run(200);
     expect(paint).not.toHaveBeenCalled();
     expect(JSON.stringify(t.scene.scene().camera)).toBe(rest);
+  });
+});
+
+describe('the harness’s `animating`', () => {
+  const pose = { ...TABLE, eye: { ...TABLE.eye, y: TABLE.eye.y * 0.6 } };
+
+  it('lasts until the 3D table’s text is sharp, from the moment it is posed', () => {
+    const t = fly();
+    const animating = (): boolean => t.scene.scene().animating;
+    expect(animating()).toBe(false);
+    t.scene.scene().setPose!(pose);
+    expect(animating()).toBe(true);       // before any frame has shown the pose
+    t.run(SETTLE_MS - 16);
+    expect(animating()).toBe(true);
+    t.run(SETTLE_MS);
+    expect(animating()).toBe(false);
+  });
+
+  it('is no longer than the cards’ on the 2D table, whose camera needs no such thing', () => {
+    const t = fly('2d');
+    t.scene.focusSeat(1);
+    for (let i = 0; i < 30; i++) {
+      t.glue.tick(16);
+      expect([t.scene.scene().animating, t.inner.world.sharpening]).toEqual([false, false]);
+    }
   });
 });

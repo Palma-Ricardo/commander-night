@@ -46,6 +46,9 @@ export interface WorldRenderer extends Projector {
   texturesInUse(): Iterable<TextureSource>;
   /** Advance the effects and redraw what has changed; 0 only redraws. */
   frame(dtMs: number): void;
+  /** Text is still to be drawn again for the size it now has, so the picture will change
+   *  though nothing moves. For the harness. */
+  readonly sharpening: boolean;
   destroy(): void;
 }
 

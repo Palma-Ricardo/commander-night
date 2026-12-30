@@ -71,8 +71,12 @@ export async function startWorld3D(
     if (gone()) return undefined;
     return new World3D({
       bakeFelt: () => bakeFelt(renderer),
-      labelTexture: rasterLabel,
-      upload: texture => { renderer.texture.initSource(texture.source); },
+      labelTexture: (text, resolution) => {
+        const texture = rasterLabel(text, resolution);
+        // To the GPU now, not when it is first drawn: the time that takes is in the budget.
+        renderer.texture.initSource(texture.source);
+        return texture;
+      },
       bake: (target, resolution) => bakePicture(renderer, target, resolution),
       resolution: () => renderer.resolution,
       now: () => performance.now(),

@@ -41,7 +41,7 @@ function mount() {
       return texture;
     },
     bake: () => ({ texture: image(8, 8), rect: { x: -4, y: -4, w: 8, h: 8 } }),
-    resolution: () => 1, upload: () => {}, now: () => 0, lookHeld: () => false,
+    resolution: () => 1, now: () => 0, lookHeld: () => false,
   }, () => view3d);
   world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
   /** What is drawn, bottom to top. */

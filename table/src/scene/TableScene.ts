@@ -2754,7 +2754,8 @@ export class TableScene implements DirectorSink {
 
   /** §12 scene accessor — real actor positions + the live camera for the harness.
    *  `animating` is the director's "board caught up" signal (§6.4), or a card
-   *  sliding to a new spot, which the director knows nothing about. */
+   *  sliding to a new spot, which the director knows nothing about, or text on the 3D
+   *  table that is still to be made sharp. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
     for (const a of this.actors.values()) {
@@ -2766,7 +2767,10 @@ export class TableScene implements DirectorSink {
       });
     }
     const view = this.director?.cameraView() ?? { kind: 'table' as const };
-    const { preset, pose } = this.director?.cameraShot() ?? { preset: camera({ kind: 'table' }, this.size) };
+    const shot = this.director?.cameraShot();
+    const { preset, pose } = shot ?? { preset: camera({ kind: 'table' }, this.size) };
+    // Aimed first, as in `tableAt`: a camera just moved makes the text unsharp at once.
+    if (shot !== undefined && this.renderer === '3d') this.world.setCamera(shot, this.size);
     return {
       actors,
       placards: this.placards,
@@ -2778,7 +2782,8 @@ export class TableScene implements DirectorSink {
         this.director.setFreePose(pose && { ...pose, viewOffset: { x: 0, y: 0 } });
       },
       animating: (this.director !== undefined && !this.director.settled)
-        || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
+        || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling)
+        || (this.renderer === '3d' && this.world.sharpening),
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
         x: preset.x, y: preset.y, scale: preset.scale,

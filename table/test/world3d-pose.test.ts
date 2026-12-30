@@ -60,7 +60,7 @@ function mount(pose?: CameraPose) {
       return texture;
     },
     bake: (_: Container) => ({ texture: image(8, 8), rect: BADGE }),
-    resolution: () => 1, upload: () => {}, now: () => 0, lookHeld: () => false,
+    resolution: () => 1, now: () => 0, lookHeld: () => false,
   }, () => view3d);
   const look = (to: CameraPose | undefined): void => {
     world.setCamera({ preset: PRESET, ...(to !== undefined && { pose: to }) }, VP);

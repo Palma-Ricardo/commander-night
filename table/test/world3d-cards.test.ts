@@ -40,7 +40,7 @@ function mount() {
       baked.push({ texture, resolution });
       return { texture, rect: { x: FACE.w / 2 - 40, y: FACE.h / 2 - 20, w: 40, h: 20 } };
     },
-    resolution: () => ratio.now, upload: () => {}, now: () => 0, lookHeld: () => false,
+    resolution: () => ratio.now, now: () => 0, lookHeld: () => false,
   }, () => view3d);
   world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
   /** What is drawn, bottom to top. */

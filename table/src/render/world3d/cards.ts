@@ -225,31 +225,26 @@ export class CardView3D {
     this.draw(world);
   }
 
-  /** Raster what was last drawn again for the size it is on the screen now. Worth it once
-   *  the card and the camera are at rest; until then the old pictures are stretched. */
-  sharpen(world: UprightView): void {
-    for (const piece of this.pieces()) piece.sharp = true;
-    this.draw(world);
-  }
-
-  /** The same for a pose: put right what needs no new picture, and name the pictures in the
-   *  window that have to be made again. */
+  /** The card and the camera are at rest: put right what needs no new picture, and name the
+   *  pictures that have to be made again for the size they are on the screen now. Until
+   *  then the old ones are stretched. At a pose, only those in the window. */
   soft(world: UprightView): SoftImage[] {
+    for (const piece of this.pieces()) piece.sharp = false;   // so that this makes none again
     this.draw(world);
     const { pose, viewport } = world;
-    const soft = [...this.pieces()].filter(piece => piece.tile.visible && !piece.sharp && !piece.fits(pose));
+    const soft = [...this.pieces()].filter(piece => piece.tile.visible && !piece.fits(pose));
     for (const piece of this.pieces()) if (!soft.includes(piece)) piece.sharp = true;
     this.draw(world);
 
     const { x, z } = cardTransform3d(this.pose);
     const reach = this.pose.texture.width + this.pose.texture.height;   // past any halo, and any turn
     const r = reach * this.pose.scale;
-    const around = (): boolean => pose === undefined || inWindow({ x: x - r, y: z - r, w: 2 * r, h: 2 * r }, pose, viewport);
+    const box = { x: x - r, y: z - r, w: 2 * r, h: 2 * r };
     return soft.flatMap(piece => {
       const { middle, size } = this.badges.find(b => b.piece === piece) ?? {};
-      const seen = middle === undefined || size === undefined ? around()
+      const seen = pose === undefined || (middle === undefined || size === undefined ? inWindow(box, pose, viewport)
         : Math.abs(middle.x - viewport.w / 2) < (viewport.w + size.w) / 2
-          && Math.abs(middle.y - viewport.h / 2) < (viewport.h + size.h) / 2;
+          && Math.abs(middle.y - viewport.h / 2) < (viewport.h + size.h) / 2);
       if (!seen) return [];
       const raster = (): void => { piece.sharp = true; this.draw(world); };
       return [{ at: middle ?? world.toScreen({ x, y: z }), raster }];

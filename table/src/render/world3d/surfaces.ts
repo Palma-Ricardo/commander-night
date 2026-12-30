@@ -242,15 +242,15 @@ export class SurfaceLayer {
     }
   }
 
-  /** Draw it all for the camera `view` stands for. At rest at a preset (`sharp`) every
-   *  label is rastered for the size it has on the screen; else the images it has are
-   *  stretched, and `soft` names those to raster. */
-  draw(view: UprightView, sharp: boolean): void {
+  /** Draw it all for the camera `view` stands for. A label is rastered when its text is
+   *  new; for a new size its image is stretched, until `soft` names it. */
+  draw(view: UprightView): void {
     this.drawShapes(view);
-    for (const { spec, node } of this.specs) this.drawLabel(spec, node, view, sharp);
+    for (const { spec, node } of this.specs) this.drawLabel(spec, node, view, false);
   }
 
-  /** The labels in the window, at a pose, whose image is no longer right for their size. */
+  /** The labels whose image is no longer right for their size. At a pose, only those in
+   *  the window; at a preset all, so that a view at rest is the same however it came about. */
   soft(view: UprightView): SoftImage[] {
     return this.specs.flatMap(({ spec, node }) => {
       const label = this.labels.get(node);

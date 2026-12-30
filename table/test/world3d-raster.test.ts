@@ -1,12 +1,11 @@
-// When the 3D table draws its text again for the size it has on the screen. At a preset
-// that is all at once, in the first frame the camera stands still; at a pose it waits for
-// the camera to settle and then goes on within a budget, frame by frame. The clock is the
-// test's: each image made moves it on by 2 ms, sending a label's to the GPU by half of one,
-// and nothing else does.
+// When the 3D table draws its text again for the size it has on the screen: within a budget,
+// frame by frame, from the first frame the camera stands still at a preset, or once it has
+// settled at a pose. The clock is the test's: each image made moves it on, by 2 ms unless
+// the test says otherwise, and nothing else does.
 
-import { View3D } from '@pixi/3d';
-import { Texture, TextureSource, type Text } from 'pixi.js';
-import { describe, expect, it } from 'vitest';
+import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
+import { Container, Text, Texture, TextureSource } from 'pixi.js';
+import { describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, type CameraPose } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
@@ -22,7 +21,6 @@ const FACE: Size = { w: 200, h: 184 };
 const PRESET = camera(TABLE_VIEW, VP);
 const HOME = poseOf(PRESET, VP);
 const FRAME = 20;                       // ms, so 6 of them settle the camera
-const RASTER_MS = 2, UPLOAD_MS = 0.5;
 const image = (w = 8, h = 8): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
 const face = image(FACE.w, FACE.h);
 
@@ -36,30 +34,39 @@ const back = (by: number, slide = 0): CameraPose => {
   } };
 };
 
-function mount() {
+/** What a badge says. */
+const wordsOf = (node: Container): string =>
+  (node instanceof Text ? node.text : node.children.map(c => wordsOf(c as Container)).join(''));
+
+function mount(rasterMs = 2) {
   const clock = { now: 0 };
-  const look = { held: false };
+  const look = { held: false }, ratio = { now: 1 };
   /** What was made since it was last asked, in order: labels by their text, badges by theirs. */
   let made: { what: string; resolution: number }[] = [];
-  const make = (what: string, resolution: number): void => {
-    clock.now += RASTER_MS;
+  /** Every image of a text ever made, and how often it was freed. */
+  const images = new Map<Texture, { says: string; freed: number }>();
+  const make = (what: string, says: string, resolution: number, texture: Texture): Texture => {
+    clock.now += rasterMs;
     made.push({ what, resolution });
+    const entry = { says, freed: 0 };
+    images.set(texture, entry);
+    const destroy = texture.destroy.bind(texture);
+    vi.spyOn(texture, 'destroy').mockImplementation(all => { entry.freed += 1; destroy(all); });
+    return texture;
   };
+  const view3d = new View3D({ width: VP.w, height: VP.h });
   const world = new World3D({
     bakeFelt: () => image(),
-    labelTexture: (text: Text, resolution) => {
-      make(text.text, resolution);
-      return image(Math.ceil(text.text.length * 8 * resolution), Math.ceil(20 * resolution));
-    },
-    bake: (_, resolution) => {
-      make('badge', resolution);
-      return { texture: image(), rect: { x: FACE.w / 2 - 40, y: FACE.h / 2 - 20, w: 40, h: 20 } };
-    },
-    resolution: () => 1,
-    upload: () => { clock.now += UPLOAD_MS; },
+    labelTexture: (text: Text, resolution) => make(text.text, text.text, resolution,
+      image(Math.ceil(text.text.length * 8 * resolution), Math.ceil(20 * resolution))),
+    bake: (target, resolution) => ({
+      texture: make('badge', wordsOf(target), resolution, image()),
+      rect: { x: FACE.w / 2 - 40, y: FACE.h / 2 - 20, w: 40, h: 20 },
+    }),
+    resolution: () => ratio.now,
     now: () => clock.now,
     lookHeld: () => look.held,
-  }, () => new View3D({ width: VP.w, height: VP.h }));
+  }, () => view3d);
   const aim = (pose?: CameraPose): void => world.setCamera({ preset: PRESET, ...(pose && { pose }) }, VP);
   const taken = () => { const all = made; made = []; return all; };
   /** One frame; what it made. */
@@ -81,7 +88,15 @@ function mount() {
       texture: face, tint: 0xffffff, alpha: 1, fade: 1, flash: 0, chrome, ...over,
     });
   };
-  return { world, look, aim, frame, settle, put, card, taken };
+  /** The texts on the table now. An image on it must be alive, and none is freed twice. */
+  const says = (): string[] => {
+    const shown = (view3d.root.children as unknown as Mesh3D[]).filter(c => 'renderOrder' in c && c.visible)
+      .flatMap(m => images.get((m.material as FlatMaterial).textures.baseColor as Texture) ?? []);
+    for (const { freed } of shown) expect(freed).toBe(0);
+    for (const { freed } of images.values()) expect(freed).toBeLessThanOrEqual(1);
+    return shown.map(i => i.says).sort();
+  };
+  return { world, look, ratio, aim, frame, settle, put, card, taken, says };
 }
 
 /** Ten labels in a row, the first in the middle of the table and each farther from it. */
@@ -90,8 +105,8 @@ const row = Object.fromEntries(TEN.map((key, i) =>
   [key, { x: 1258 + (i % 2 === 0 ? 1 : -1) * (Math.ceil(i / 2) * 100 - (i % 2 === 0 ? 0 : 10)), y: 818 }]));
 
 /** Ten labels sharp at `from`, and the camera just moved to where they no longer are. */
-function moved({ from, to }: { from: CameraPose; to?: CameraPose } = { from: back(2), to: back(1) }) {
-  const t = mount();
+function moved({ from, to }: { from: CameraPose; to?: CameraPose } = { from: back(2), to: back(1) }, rasterMs?: number) {
+  const t = mount(rasterMs);
   t.aim(from);
   t.put(row);
   for (let i = 0; i < 20; i++) t.frame();
@@ -107,6 +122,12 @@ describe('text at a pose', () => {
     const frames = Array.from({ length: 6 }, () => t.frame());
     expect(frames.map(f => f.length)).toEqual([2, 2, 2, 2, 2, 0]);
     expect(frames.flat()).toEqual(TEN);
+  });
+
+  it('is made sharp one image a frame when each takes longer than the budget', () => {
+    const t = moved(undefined, 5);
+    expect(t.settle()).toEqual([]);
+    expect(Array.from({ length: 11 }, () => t.frame())).toEqual([...TEN.map(key => [key]), []]);
   });
 
   it('starts over when the camera moves', () => {
@@ -140,8 +161,8 @@ describe('text at a pose', () => {
     t.aim(back(0.3));
     t.card('there', 60, '1/1');
     expect(t.world.toScreen({ x: 160, y: 818 }).x).toBeLessThan(0);
-    t.settle();
     t.taken();
+    expect(t.settle()).toEqual([]);
     expect(Array.from({ length: 5 }, () => t.frame()).flat()).toEqual(['here']);
   });
 
@@ -210,10 +231,104 @@ describe('text at a pose', () => {
   });
 });
 
-it('text at a preset is all made sharp in the first still frame, whatever the time', () => {
-  const t = moved({ from: back(2) });
-  t.look.held = true;
-  expect(t.frame()).toEqual([]);        // the frame that shows the move
-  expect(t.frame()).toEqual(TEN);
-  expect(t.frame()).toEqual([]);
+describe('a value that changes at a pose', () => {
+  const at = { x: 1258, y: 818 };
+  /** A label and a card's P/T among the ten, all made for another size. */
+  const start = () => {
+    const t = mount();
+    const put = (life: string, pt: string): void => {
+      t.put({ ...row, [life]: at });
+      t.card('a', 1258, pt);
+    };
+    t.aim(back(2));
+    put('40', '1/1');
+    for (let i = 0; i < 20; i++) t.frame();
+    t.aim(back(1));
+    put('40', '1/1');
+    return { ...t, put };
+  };
+  type Started = ReturnType<typeof start>;
+  const states: [string, (t: Started) => void][] = [
+    ['before the camera has settled', t => { t.frame(); t.frame(); }],
+    ['while the look is held', t => { t.look.held = true; for (let i = 0; i < 10; i++) t.frame(); }],
+    ['while others wait for their turn', t => { t.settle(); expect(t.frame()).toHaveLength(2); }],
+  ];
+
+  it.each(states)('is shown at once: %s', (_, reach) => {
+    const t = start();
+    reach(t);
+    expect(t.says()).toEqual(['1/1', '40', ...TEN]);
+    t.put('39', '2/2');
+    t.world.frame(0);
+    expect(t.says()).toEqual(['2/2', '39', ...TEN]);
+    t.frame();
+    expect(t.says()).toEqual(['2/2', '39', ...TEN]);
+    t.look.held = false;
+    for (let i = 0; i < 20; i++) t.frame();
+    expect(t.says()).toEqual(['2/2', '39', ...TEN]);
+    expect(t.world.sharpening).toBe(false);
+  });
+});
+
+describe('text at a preset', () => {
+  it('is made sharp a few images a frame from the first still one, whether or not the look is held', () => {
+    const t = moved({ from: back(2) });
+    t.look.held = true;
+    expect(t.frame()).toEqual([]);        // the frame that shows the move
+    const frames = Array.from({ length: 6 }, () => t.frame());
+    expect(frames.map(f => f.length)).toEqual([2, 2, 2, 2, 2, 0]);
+    expect(frames.flat()).toEqual(TEN);
+  });
+
+  it('is made again a few images a frame for a new pixel ratio, on cards too', () => {
+    const t = mount();
+    t.aim();
+    for (let i = 0; i < 6; i++) t.card(`c${i}`, 800 + 150 * i, `${i}/9`);
+    for (let i = 0; i < 6; i++) t.frame();
+    t.ratio.now = 2;
+    expect(Array.from({ length: 4 }, () => t.frame().length)).toEqual([2, 2, 2, 0]);
+  });
+
+  it('is made for exactly its size, however near the one it has, and off the screen too', () => {
+    const t = mount();
+    const near = { ...PRESET, scale: PRESET.scale * 1.01 };
+    t.aim();
+    t.put({ here: { x: 1258, y: 818 }, there: { x: 60, y: 818 } });
+    t.card('there', 60, '1/1');
+    for (let i = 0; i < 5; i++) t.frame();
+    for (const preset of [near, { ...near, x: near.x - 1500 }, { ...PRESET, x: PRESET.x - 1500 }]) {
+      t.world.setCamera({ preset }, VP);
+      t.card('there', 60, '1/1');
+      for (let i = 0; i < 5; i++) t.world.frame(FRAME);
+      const made = t.taken();
+      if (preset.scale === near.scale && preset.x !== near.x) { expect(made).toEqual([]); continue; }
+      const finest = (what: string): number | undefined => made.find(m => m.what === what)?.resolution;
+      expect(finest('here')).toBe(2 * t.world.scaleAt({ x: 1258, y: 818 }));
+      expect(finest('there')).toBe(2 * t.world.scaleAt({ x: 60, y: 818 }));
+      expect(finest('badge')).toBeCloseTo(0.5 * t.world.scaleAt({ x: 60, y: 700 }), 3);
+    }
+  });
+});
+
+describe('the world says it is making text sharp', () => {
+  it('until the last image is made', () => {
+    const t = moved();
+    for (let ms = 0; ms < SETTLE_MS; ms += FRAME) { t.frame(); expect(t.world.sharpening).toBe(true); }
+    const left = Array.from({ length: 5 }, () => { t.frame(); return t.world.sharpening; });
+    expect(left).toEqual([true, true, true, true, false]);
+    t.aim(back(1.5));
+    expect(t.world.sharpening).toBe(true);
+  });
+
+  it('at a preset, and for a card that is still moving', () => {
+    const t = moved({ from: back(2) });
+    expect(t.world.sharpening).toBe(true);
+    for (let i = 0; i < 6; i++) t.frame();
+    expect(t.world.sharpening).toBe(false);
+    t.card('a', 1258, '1/1');
+    t.frame();
+    expect(t.world.sharpening).toBe(true);
+    t.frame();
+    expect(t.world.sharpening).toBe(false);
+  });
 });
