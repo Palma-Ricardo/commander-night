@@ -139,6 +139,7 @@ describe('key handlers', () => {
       beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
       pingTargetAtPointer: vi.fn((): PingTarget | undefined => ({ card: 'c1' })),
       lookKey: vi.fn((_code: string, _down: boolean) => false),
+      leaveFreeCamera: vi.fn(() => false), releaseCamera: vi.fn(), cancelCardMove: vi.fn(() => false),
     };
     setActiveScene(scene as unknown as TableScene);
     return scene;
@@ -216,14 +217,43 @@ describe('key handlers', () => {
 
   it('undo a card move on Escape before anything else, once', () => {
     const cancelCardMove = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-    const releaseCamera = vi.fn();
-    setActiveScene({ cancelCardMove, releaseCamera, lookKey: () => false } as unknown as TableScene);
+    const { releaseCamera } = Object.assign(stubScene(), { cancelCardMove });
     appStores.prompt.setState({ pending: undefined });
     const keys = createKeyHandlers();
     keys.keydown(ev('Escape', BODY));
     expect(releaseCamera).not.toHaveBeenCalled();
     keys.keydown(ev('Escape', BODY));
     expect(releaseCamera).toHaveBeenCalledTimes(1);
+  });
+
+  it('leave the free camera on Escape and do nothing else, then cancel a payment at the next', () => {
+    const pending = {
+      t: 'game.prompt', seq: 1, gameId: demoKeyframe.state.gameId, promptId: 7, message: 'm',
+      kind: 'payMana', remaining: '{1}', canCancel: true,
+    } as const;
+    appStores.prompt.setState({ pending });
+    const scene = stubScene();
+    scene.leaveFreeCamera.mockReturnValueOnce(true);
+    const keys = createKeyHandlers();
+    const [first, repeat] = [ev('Escape', BODY), ev('Escape', BODY, { repeat: true })];
+    keys.keydown(first);
+    keys.keydown(repeat);   // still down: it does not go on to cancel
+    expect(first.preventDefault).toHaveBeenCalled();
+    expect(calls()).toEqual([]);
+    expect(scene.cancelCardMove).not.toHaveBeenCalled();
+    expect(appStores.prompt.getState().pending).toBe(pending);
+    keys.keydown(ev('Escape', BODY));
+    expect(actions.answerPrompt.mock.calls).toEqual([[7, { type: 'cancel' }]]);
+  });
+
+  it('leave the free camera on Escape before an armed Pass Until Response', () => {
+    appStores.controls.setState({ passUntil: { stackIds: [] } });
+    stubScene().leaveFreeCamera.mockReturnValueOnce(true);
+    const keys = createKeyHandlers();
+    keys.keydown(ev('Escape', BODY));
+    expect(calls()).toEqual([]);
+    keys.keydown(ev('Escape', BODY));
+    expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);
   });
 
   it('ping what is under the pointer on Tab, once per press, keeping it from the browser', () => {

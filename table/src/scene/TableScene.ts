@@ -2644,6 +2644,13 @@ export class TableScene implements DirectorSink {
   showTable(): void { this.look.spend(); this.director.showTable(); }
   releaseCamera(): void { this.look.spend(); this.director.releaseCamera(); }
 
+  /** Release the camera if it is free, or a look is held. False when neither is so. */
+  leaveFreeCamera(): boolean {
+    if (!this.look.held && !this.director.isFree()) return false;
+    this.releaseCamera();
+    return true;
+  }
+
   /** The log panel's current intrusion from the right edge (0 when collapsed): the
    *  camera frames the felt clear of it *and* the hand fan re-centres in what's
    *  left (§8), so neither the board nor the hand tucks under the panel. Called by

@@ -206,6 +206,26 @@ describe('the right button', () => {
     expect(director.isFree()).toBe(true);
   });
 
+  it('is left once, whether it is still held or the camera was let go of', () => {
+    for (const arrange of [
+      (t: ReturnType<typeof fly>) => { t.press({ x: 5, y: 500 }); },   // held, and not moved yet
+      (t: ReturnType<typeof fly>) => { t.press({ x: 5, y: 500 }); t.move({ x: 105, y: 500 }); },
+      (t: ReturnType<typeof fly>) => { t.press({ x: 5, y: 500 }); t.move({ x: 105, y: 500 }); t.release(); },
+    ]) {
+      const t = fly();
+      expect(t.scene.leaveFreeCamera()).toBe(false);
+      expect(t.inner.director.isFollowing()).toBe(false);   // a pinned view alone is not left
+      arrange(t);
+      expect(t.scene.leaveFreeCamera()).toBe(true);
+      expect([t.inner.director.isFree(), t.inner.director.isFollowing()]).toEqual([false, true]);
+      expect(t.scene.leaveFreeCamera()).toBe(false);
+    }
+    const flat = fly('2d');
+    flat.press({ x: 5, y: 500 });
+    flat.move({ x: 105, y: 500 });
+    expect(flat.scene.leaveFreeCamera()).toBe(false);
+  });
+
   it('stays where it is when it ends, and leaves the keys alone', () => {
     const t = fly();
     t.press({ x: 5, y: 500 });
