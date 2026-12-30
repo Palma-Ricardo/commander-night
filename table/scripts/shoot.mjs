@@ -144,7 +144,8 @@ for (const size of args.sizes) {
     await page.evaluate((seat) => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: String(seat + 1), bubbles: true }));
     }, args.seat);
-    await page.waitForTimeout(700);   // let the manual-camera tween settle (CAMERA_MANUAL_MS)
+    // let the camera settle (CAMERA_MANUAL_MS; in 3D it may swing around, slow without a GPU)
+    await page.waitForTimeout(args.renderer === '3d' ? 2500 : 700);
   }
 
   if (args.pose !== null) {

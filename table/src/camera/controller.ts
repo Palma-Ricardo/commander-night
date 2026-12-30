@@ -15,7 +15,9 @@
 //    view on every `keepVisible`, so it can never outlive its reason.
 
 import type { Point, Size } from '../layout/types';
-import { camera, rectVisible, seatView, TABLE_VIEW, type CameraView } from './camera';
+import {
+  acrossSeat, acrossTable, camera, rectVisible, seatView, TABLE_VIEW, type CameraView,
+} from './camera';
 
 /** Where the lens sits before any turn structure exists — the pre-game mulligan
  *  window, where XMage sends no activePlayerId at all (protocol §6). Your own
@@ -40,6 +42,9 @@ export class CameraController {
   // A manual pin still wins (it's your explicit pick); combat is a follow-time default,
   // not an override. Cleared when combat leaves the board → back to the followed seat.
   private combat = false;
+
+  /** `facing` is the turn a seat is viewed with, in radians: 0 from my side. */
+  constructor(private readonly facing: (seat: number) => number = () => 0) {}
 
   /** The view the scene should render this frame — the intended view, unless a §14
    *  pull-back or live combat is holding the whole table. */
@@ -114,8 +119,10 @@ export class CameraController {
   private intentShows(points: Point[], viewport: Size, rightInset: number): boolean {
     const base = this.effectiveIntent();
     if (base.kind === 'table' || points.length === 0) return true;
-    const preset = camera(base, viewport, rightInset);
-    return points.every(p => rectVisible(preset, { x: p.x, y: p.y, w: 0, h: 0 }, viewport, rightInset));
+    const turned = this.facing(base.seat) !== 0;
+    const preset = camera(turned ? seatView(acrossSeat(base.seat)) : base, viewport, rightInset);
+    return points.every(p =>
+      rectVisible(preset, { ...(turned ? acrossTable(p) : p), w: 0, h: 0 }, viewport, rightInset));
   }
 }
 

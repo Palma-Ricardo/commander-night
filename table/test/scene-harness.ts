@@ -45,6 +45,7 @@ interface Internals {
   world: WorldRenderer;
   director: Director;
   listenToWorld(): void;
+  facingOfSeat(display: number): number;
   screenBounds(actor: CardActor): ScreenAnchor;
   actors: Map<string, CardActor>;
 }
@@ -65,7 +66,7 @@ export function mountScene(
   inner.textures = { face: () => face, faceDown: () => face };
   inner.world = world;
   inner.listenToWorld();
-  inner.director = new Director(scene);
+  inner.director = new Director(scene, { facing: seat => inner.facingOfSeat(seat) });
   return {
     scene,
     inner,

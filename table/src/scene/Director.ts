@@ -24,9 +24,11 @@ import type { GameEvent, GameState } from '@night/core';
 import { seatOfPlayer } from '../layout/world';
 import type { Size } from '../layout/types';
 import {
-  camera, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
+  acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
 } from '../camera/camera';
-import type { CameraShot } from '../camera/pose';
+import {
+  blendPose, CAMERA_SWING_MS, poseOf, seatPose, turnBetween, type CameraPose, type CameraShot,
+} from '../camera/pose';
 import { CameraController } from '../camera/controller';
 import { stackGutterWidth } from '../layout/screen';
 import { accumulateStackLinks, pruneStackLinks, type StackLinks } from './keys';
@@ -63,12 +65,15 @@ const DEFAULT_FLUSH_MS = 400;       // §6.4 budgeted-flush cap
 export interface DirectorOpts {
   viewport?: Size;
   reducedMotion?: boolean;          // prefers-reduced-motion → every move is a cut
+  /** The turn a display seat is viewed with, in radians (3D only); 0 is from my side. */
+  facing?: (seat: number) => number;
 }
 
 const ease = (t: number): number => 1 - (1 - t) ** 3;
 
 export class Director {
-  private readonly controller = new CameraController();
+  private readonly controller: CameraController;
+  private readonly facing: (seat: number) => number;
   // The two independent reasons to frame the whole table for combat (§7.3): attacks
   // standing on the board, and a declaration this seat is being asked to make. Kept
   // apart so neither can clear the other's hold.
@@ -99,9 +104,21 @@ export class Director {
   private camElapsed = 0;
   private camDuration = 0;
 
+  // ── poses: what the 3D table shows in place of the preset ──
+  /** The free camera. The presets go on being retargeted beneath it, unseen. */
+  private free?: CameraPose;
+  /** The view of a far seat from its own side, framed as the near seat across from it, and
+   *  easing on the preset tween's clock. */
+  private turned?: { from: CameraPreset; to: CameraPreset; facing: number };
+  /** A glide from a pose to the live view, whatever that is by then: back from the free
+   *  camera, or around the table to or from a far seat. */
+  private glide?: { from: CameraPose; elapsed: number; duration: number };
+
   constructor(private readonly sink: DirectorSink, opts: DirectorOpts = {}) {
     this.viewport = opts.viewport ?? { w: 1920, h: 1080 };
     this.reducedMotion = opts.reducedMotion ?? false;
+    this.facing = opts.facing ?? (() => 0);
+    this.controller = new CameraController(this.facing);
     this.camFrom = camera(TABLE_VIEW, this.viewport, this.cameraInset());
     this.camTo = this.camFrom;
   }
@@ -123,6 +140,7 @@ export class Director {
       this.camElapsed += dtMs;
       if (this.camElapsed >= this.camDuration) { this.camDuration = 0; this.camFrom = this.camTo; }
     }
+    if (this.glide !== undefined && (this.glide.elapsed += dtMs) >= this.glide.duration) this.glide = undefined;
     if (this.stepActive) {
       this.stepElapsed += dtMs;
       if (this.stepElapsed >= this.stepDuration) {
@@ -212,27 +230,84 @@ export class Director {
    *  duration (or reduced motion, or a game/first change) cuts. */
   private moveCameraTo(view: CameraView, durationMs: number): void {
     const to = camera(view, this.viewport, this.cameraInset());
+    const wasTurned = this.turned !== undefined;
     if (durationMs <= 0 || this.reducedMotion) {
+      this.turned = this.turnedTo(view, true);
+      this.glide = undefined;
       this.camFrom = to; this.camTo = to; this.camDuration = 0; this.camElapsed = 0;
       return;
     }
+    const shown = this.lookFrom();
+    this.turned = this.turnedTo(view, false);
     this.camFrom = this.cameraPreset();
     this.camTo = to;
     this.camDuration = durationMs;
     this.camElapsed = 0;
+    // To the other side of the table or back. A move on one side is the presets' own, also
+    // beneath a glide that is under way.
+    if (this.free === undefined && wasTurned !== (this.turned !== undefined)) this.glideFrom(shown, durationMs);
+  }
+
+  /** The framing of `view` if it is seen from its own side: eased to from the one now, or
+   *  at once when there is none. */
+  private turnedTo(view: CameraView, cut: boolean): Director['turned'] {
+    const facing = view.kind === 'seat' ? this.facing(view.seat) : 0;
+    if (view.kind === 'table' || facing === 0) return undefined;
+    const to = camera(seatView(acrossSeat(view.seat)), this.viewport, this.cameraInset());
+    return { from: cut || this.turned === undefined ? to : this.eased(this.turned), to, facing };
+  }
+
+  private glideFrom(from: CameraPose, durationMs: number): void {
+    const turn = turnBetween(from.yaw, this.turned?.facing ?? 0);
+    this.glide = { from, elapsed: 0, duration: Math.abs(turn) > Math.PI / 2 ? CAMERA_SWING_MS : durationMs };
+  }
+
+  /** A tween on the preset clock, now. */
+  private eased({ from, to }: { from: CameraPreset; to: CameraPreset }): CameraPreset {
+    if (this.camDuration <= 0) return to;
+    return lerpPreset(from, to, ease(Math.min(1, this.camElapsed / this.camDuration)));
   }
 
   /** The camera preset the scene should apply this frame (interpolated). */
   cameraPreset(): CameraPreset {
-    if (this.camDuration <= 0) return this.camTo;
-    return lerpPreset(this.camFrom, this.camTo, ease(Math.min(1, this.camElapsed / this.camDuration)));
+    return this.eased({ from: this.camFrom, to: this.camTo });
   }
 
   /** What the scene should hand its world renderer this frame. */
-  cameraShot(): CameraShot { return { preset: this.cameraPreset() }; }
+  cameraShot(): CameraShot {
+    const preset = this.cameraPreset();
+    const pose = this.free ?? this.glidePose() ?? this.turnedPose();
+    return pose === undefined ? { preset } : { preset, pose };
+  }
 
-  cameraView(): CameraView { return this.controller.view(); }
-  isFollowing(): boolean { return this.controller.isFollowing(); }
+  private turnedPose(): CameraPose | undefined {
+    return this.turned && seatPose(this.eased(this.turned), this.viewport, this.turned.facing);
+  }
+
+  private glidePose(): CameraPose | undefined {
+    if (this.glide === undefined) return undefined;
+    const { from, elapsed, duration } = this.glide;
+    return blendPose(from, this.turnedPose() ?? poseOf(this.cameraPreset(), this.viewport), ease(elapsed / duration));
+  }
+
+  /** The pose on the screen now, a preset's too: where the free camera takes over. */
+  lookFrom(): CameraPose {
+    const { preset, pose } = this.cameraShot();
+    return pose ?? poseOf(preset, this.viewport);
+  }
+
+  /** Show the table from this pose until the camera is released or sent to a view. With
+   *  none, cut back to the view beneath it, pinned or followed as it was. */
+  setFreePose(pose: CameraPose | undefined): void {
+    this.free = pose;
+    this.glide = undefined;
+  }
+
+  isFree(): boolean { return this.free !== undefined; }
+
+  /** The free camera views no seat in particular, so nobody is dimmed. */
+  cameraView(): CameraView { return this.isFree() ? TABLE_VIEW : this.controller.view(); }
+  isFollowing(): boolean { return !this.isFree() && this.controller.isFollowing(); }
 
   /** A combat declaration is pending for this seat (attackers or blockers). Frames
    *  the whole table while following, exactly like declared attackers do — the
@@ -249,9 +324,17 @@ export class Director {
     if (!sameView(before, after)) this.moveCameraTo(after, CAMERA_FOLLOW_MS);
   }
 
-  focusSeat(seat: number): void { this.controller.focus(seatView(seat)); this.moveCameraTo(this.controller.view(), CAMERA_MANUAL_MS); }
-  showTable(): void { this.controller.focus(TABLE_VIEW); this.moveCameraTo(TABLE_VIEW, CAMERA_MANUAL_MS); }
-  releaseCamera(): void { this.controller.release(); this.moveCameraTo(this.controller.view(), CAMERA_MANUAL_MS); }
+  focusSeat(seat: number): void { this.controller.focus(seatView(seat)); this.goToView(); }
+  showTable(): void { this.controller.focus(TABLE_VIEW); this.goToView(); }
+  releaseCamera(): void { this.controller.release(); this.goToView(); }
+
+  /** Glide to the view just asked for, from the free camera if that is on. */
+  private goToView(): void {
+    const { free } = this;
+    this.free = undefined;
+    this.moveCameraTo(this.controller.view(), CAMERA_MANUAL_MS);
+    if (free !== undefined && !this.reducedMotion) this.glideFrom(free, CAMERA_MANUAL_MS);
+  }
 
   /** §14: keep the objects a prompt names in shot — pull back to the whole table
    *  while any is off-screen, and ease back to the pinned/followed view once they're

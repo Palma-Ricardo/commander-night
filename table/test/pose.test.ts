@@ -4,12 +4,13 @@
 
 import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
-import { camera, depthScaleAt, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { acrossSeat, camera, depthScaleAt, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
 import {
-  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, unproject, type CameraPose, type Vec3,
+  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, unproject, type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
-import { WORLD } from '../src/layout/world';
+import { seatLayouts, WORLD } from '../src/layout/world';
+import { mkPlayer, mkState } from './helpers';
 
 const VIEWPORTS: readonly Size[] = [{ w: 1600, h: 900 }, { w: 1280, h: 720 }];
 const VIEWS = [TABLE_VIEW, seatView(0), seatView(1), seatView(2), seatView(3)];
@@ -40,6 +41,31 @@ describe('poseOf', () => {
           expect(gap(got, worldToScreen(preset, p)), where).toBeLessThan(1e-9);
           expect(Math.abs(got.scale - preset.scale * depthScaleAt(preset, p)), where).toBeLessThan(1e-12);
         }
+      }
+    }
+  });
+});
+
+describe('seatPose', () => {
+  const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, { human: id === 'p1' })), 'p1');
+  const seats = seatLayouts(state);
+
+  it('is the preset’s own pose for a seat that faces me', () => {
+    const preset = camera(seatView(0), VP);
+    expect(seatPose(preset, VP, 0)).toEqual(poseOf(preset, VP));
+  });
+
+  it.each([1, 2])('shows far seat %i from its side as the near seat across the table is from mine', far => {
+    const twin = acrossSeat(far);
+    for (const vp of VIEWPORTS) {
+      const preset = camera(seatView(twin), vp, 200);
+      const pose = seatPose(preset, vp, Math.PI);
+      expect(pose).toMatchObject({ yaw: Math.PI, pitch: preset.tilt - Math.PI / 2, viewOffset: poseOf(preset, vp).viewOffset });
+      for (const [u, v] of [[0.5, 0.5], [0, 0], [1, 0.3]] as const) {
+        const { x, y, w, h } = seats[far]!.mat, near = seats[twin]!.mat;
+        const seen = project(pose, vp, onFelt({ x: x + w * (1 - u), y: y + h * (1 - v) }))!;
+        const want = project(poseOf(preset, vp), vp, onFelt({ x: near.x + near.w * u, y: near.y + near.h * v }))!;
+        expect(gap(seen, want)).toBeLessThan(0.5);
       }
     }
   });
@@ -167,6 +193,12 @@ describe('blendPose', () => {
     expect(mid.fovY).toBeCloseTo(0.7, 12);
     expect(mid.viewOffset).toEqual({ x: 0.1, y: -0.2 });
     expect(Math.abs(blendPose(b, a, 0.5).yaw)).toBeCloseTo(Math.PI, 12);
+  });
+
+  it('goes half around and back by the same side', () => {
+    const here = { ...a, yaw: 0 }, there = { ...a, yaw: Math.PI };
+    expect(blendPose(here, there, 0.25).yaw).toBeCloseTo(Math.PI / 4, 12);
+    expect(blendPose(there, here, 0.75).yaw).toBeCloseTo(Math.PI / 4, 12);
   });
 });
 

@@ -403,7 +403,9 @@ export class TableScene implements DirectorSink {
     const reducedMotion = typeof window !== 'undefined'
       && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
     this.reducedMotion = reducedMotion;
-    this.director = new Director(this, { viewport: this.size, reducedMotion });
+    this.director = new Director(this, {
+      viewport: this.size, reducedMotion, facing: seat => this.facingOfSeat(seat),
+    });
     this.app.ticker.add(t => this.director.tick(t.deltaMS));
 
     // Track the pointer in the renderer's own (screen) coords — the space card bounds
@@ -2571,6 +2573,13 @@ export class TableScene implements DirectorSink {
       }
     }
     this.director.keepVisible(pts);
+  }
+
+  /** The turn a seat is viewed with: from its own side on the 3D table. */
+  private facingOfSeat(display: number): number {
+    if (this.renderer !== '3d' || this.latestState === undefined) return 0;
+    const seat = seatLayouts(this.latestState)[display];
+    return seat === undefined ? 0 : seatFacing(seat);
   }
 
   // ── camera controls (design §7.3), delegated to the director ──────────────────

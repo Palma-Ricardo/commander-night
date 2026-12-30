@@ -161,6 +161,13 @@ function seatCorner(seat: number): { left: boolean; bottom: boolean } {
   }
 }
 
+/** The seat diagonally across the table: from its own side, a far seat lies on the screen
+ *  where this near one does from mine. */
+export const acrossSeat = (seat: number): number => (seat + 2) % 4;
+
+/** A point's place for someone sitting on the opposite side of the table. */
+export const acrossTable = (p: Point): Point => ({ x: WORLD.w - p.x, y: WORLD.h - p.y });
+
 /** The lean angle for a seat view: the near (bottom) seats you look down at more
  *  steeply, so they tilt less than the far ones (matches the §7.2 mockup). */
 function seatTilt(seat: number): number {

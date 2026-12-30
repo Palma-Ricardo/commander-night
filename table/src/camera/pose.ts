@@ -35,8 +35,8 @@ export interface CameraPose {
   viewOffset: Point;
 }
 
-/** How the table is seen: a preset, and the pose that replaces it while the free camera,
- *  or the glide back from it, is on. */
+/** How the table is seen: a preset, and the pose that replaces it while the free camera
+ *  is on, a far seat is seen from its own side, or the camera glides from or to either. */
 export interface CameraShot { preset: CameraPreset; pose?: CameraPose }
 
 /** A point on screen, its distance along the view axis, and the screen px one table
@@ -63,6 +63,21 @@ export function poseOf(preset: CameraPreset, viewport: Size): CameraPose {
       x: (cx * scale + x) / viewport.w - 0.5,
       y: (cy * scale + y) / viewport.h - 0.5,
     },
+  };
+}
+
+/** `poseOf` for a viewer turned by `facing` about the vertical axis through the table's
+ *  center. Half a turn shows the far side's seats from their own side: each lies on the
+ *  screen where `preset` puts the near seat diagonally across from it. */
+export function seatPose(preset: CameraPreset, viewport: Size, facing: number): CameraPose {
+  const pose = poseOf(preset, viewport);
+  const cx = WORLD.w / 2, cz = WORLD.h / 2;
+  const dx = pose.eye.x - cx, dz = pose.eye.z - cz;
+  const sin = Math.sin(facing), cos = Math.cos(facing);
+  return {
+    ...pose,
+    eye: { x: cx + dx * cos + dz * sin, y: pose.eye.y, z: cz + dz * cos - dx * sin },
+    yaw: pose.yaw + facing,
   };
 }
 
@@ -148,17 +163,27 @@ export function unproject(pose: CameraPose, viewport: Size, screen: Point, heigh
   return { x: pose.eye.x + depth * ray.x, y: pose.eye.z + depth * ray.z };
 }
 
+/** How long a camera glide takes (ms) when it turns by more than a quarter turn. The others
+ *  keep their own timings. */
+export const CAMERA_SWING_MS = 700;
+
+/** The turn from one yaw to another, the short way round; exactly half a turn goes the way
+ *  the numbers do, so that there and back pass the same side. */
+export function turnBetween(from: number, to: number): number {
+  const turn = Math.PI * 2;
+  const by = to - from;
+  return Math.abs(by) <= Math.PI ? by : ((((by + Math.PI) % turn) + turn) % turn) - Math.PI;
+}
+
 /** The pose `t` of the way from `a` to `b`, turning the short way round. */
 export function blendPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
   // The ends exactly: the arithmetic below can miss `b` by a rounding, or by a turn.
   if (t === 0) return a;
   if (t === 1) return b;
   const mix = (from: number, to: number): number => from + (to - from) * t;
-  const turn = Math.PI * 2;
-  const yaw = ((((b.yaw - a.yaw + Math.PI) % turn) + turn) % turn) - Math.PI;
   return {
     eye: { x: mix(a.eye.x, b.eye.x), y: mix(a.eye.y, b.eye.y), z: mix(a.eye.z, b.eye.z) },
-    yaw: a.yaw + yaw * t,
+    yaw: a.yaw + turnBetween(a.yaw, b.yaw) * t,
     pitch: mix(a.pitch, b.pitch),
     fovY: mix(a.fovY, b.fovY),
     viewOffset: { x: mix(a.viewOffset.x, b.viewOffset.x), y: mix(a.viewOffset.y, b.viewOffset.y) },
