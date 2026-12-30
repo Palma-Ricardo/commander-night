@@ -166,16 +166,6 @@ describe('moving', () => {
       expect(step(look, { ...POSE, yaw: 0, pitch: 0 })!.eye.z).toBeCloseTo(POSE.eye.z - want, 9);
     });
 
-  it('keeps a key that is still down when the button comes up, until it is pressed anew', () => {
-    const look = held();
-    look.key('KeyA', true);
-    look.end();
-    expect([look.key('KeyA', true, true), look.key('KeyD', true, true)]).toEqual([true, false]);
-    expect(look.key('KeyA', true)).toBe(false);
-    look.key('KeyA', false);
-    expect(look.key('KeyA', true, true)).toBe(false);
-  });
-
   it('takes only its own keys, and nothing while the button is up', () => {
     const look = new LookGesture();
     expect([look.key('KeyA', true), look.wheel(-100), look.moved]).toEqual([false, false, false]);

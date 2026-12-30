@@ -169,7 +169,7 @@ export function createKeyHandlers() {
     keydown(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
-      if (getActiveScene()?.lookKey(e.code, true, e.repeat) === true) { e.preventDefault(); return; }
+      if (getActiveScene()?.lookKey(e.code, true) === true) { e.preventDefault(); return; }
       const { fullControlHeld } = appStores.controls.getState();
       if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
         if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
