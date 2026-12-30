@@ -184,14 +184,19 @@ for (const size of args.sizes) {
     await page.keyboard.press(`Digit${args.seat + 1}`);   // the shortcuts go by the physical key
   }
 
-  if (args.pose !== null) {
-    await page.evaluate(([x, y, z, yaw, pitch]) => {
-      const rad = Math.PI / 180;
-      globalThis.__night.scene().setPose({ eye: { x, y, z }, yaw: yaw * rad, pitch: pitch * rad, fovY: 50 * rad });
-    }, args.pose);
+  try {
+    if (args.pose !== null) {
+      await page.evaluate(([x, y, z, yaw, pitch]) => {
+        const rad = Math.PI / 180;
+        globalThis.__night.scene().setPose({ eye: { x, y, z }, yaw: yaw * rad, pitch: pitch * rad, fovY: 50 * rad });
+      }, args.pose);
+    }
+    if (args.waitActors) await atRest(page);
+  } catch (err) {
+    // No scene on the page, say. The shot and the page's own errors tell more.
+    sawError = true;
+    console.error(`[shoot]   could not aim the camera or wait for rest, shooting anyway: ${err.message.split('\n')[0]}`);
   }
-
-  if (args.waitActors) await atRest(page);
 
   const info = await page.evaluate(() => {
     const s = globalThis.__night?.scene?.();

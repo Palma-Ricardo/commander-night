@@ -89,7 +89,6 @@ export function rasterLabel(text: Text, resolution: number): Texture {
 
 /** The camera as standing tiles need it. */
 export interface UprightView extends Projector {
-  toWorld(screen: Point): Point | undefined;
   /** The camera as a pose, at a preset too. */
   readonly standing: CameraPose;
   /** The free camera's, which then replaces the preset. */

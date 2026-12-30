@@ -174,6 +174,20 @@ describe('lightAt', () => {
     expect(corner).toBeGreaterThan(0);
   });
 
+  it('is a real amount of light everywhere, at the lamp itself too', () => {
+    const normals = [up, { x: 0, y: -1, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: -1 }, { x: 0.6, y: 0.8, z: 0 }];
+    const near = [-8, -1, 0, 1, 8].map(d => LAMP.y + d);
+    for (const x of [ROOM.minX, LAMP.x - 5, LAMP.x, ROOM.maxX]) for (const z of [ROOM.minZ, LAMP.z, LAMP.z + 5, ROOM.maxZ]) {
+      for (const y of [ROOM.floorY, 0, ...near, ROOM.ceilingY]) for (const n of normals) {
+        for (const c of lightAt({ x, y, z }, n)) {
+          expect(Number.isFinite(c)).toBe(true);
+          expect(c).toBeGreaterThanOrEqual(0);
+          expect(c).toBeLessThan(((LAMP.y - ROOM.floorY) / 200) ** 2 + 1);
+        }
+      }
+    }
+  });
+
   it('is the same on all four sides', () => {
     for (const [dx, dz] of [[1500, 0], [0, 1900], [2000, 1300]] as const) {
       const all = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => floor(LAMP.x + a! * dx, LAMP.z + b! * dz));
@@ -184,7 +198,7 @@ describe('lightAt', () => {
   it('reaches a side turned away from it only as fill', () => {
     const out = bright(WORLD.w + 14, -30, LAMP.z, { x: 1, y: 0, z: 0 });
     expect(out).toBeGreaterThan(0);
-    expect(out).toBeLessThan(0.2 * 3);
+    expect(out).toBeLessThan(0.32 * 3);
     expect(bright(LAMP.x, TABLE_BODY.top, LAMP.z)).toBeGreaterThan(5 * out);
   });
 });

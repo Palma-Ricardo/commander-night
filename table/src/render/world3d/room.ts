@@ -25,7 +25,7 @@ const WALL_TILE = 1050;
 
 const WHITE = 0xffffff;   // where an image has the color
 const WOOD = 0x2a1d13;
-const LEG_WOOD = 0x3c2b1b;   // lighter, as only the fill reaches it
+const LEG_WOOD = 0x5e452d;   // lighter, as only the fill reaches it
 const CEILING = 0x24211e;
 
 // ── the light ────────────────────────────────────────────────────────────────
@@ -33,10 +33,12 @@ const CEILING = 0x24211e;
 /** Under the lamp's shade, over the middle of the table. */
 export const LAMP: Vec3 = { x: WORLD.w / 2, y: 1960, z: WORLD.h / 2 };
 const LAMP_COLOR = 0xffd9a8;
+/** Nearer to it than this the light grows no more. */
+const LAMP_NEAR = 200;
 /** Its cone, from straight down to where it has faded out: the cosine of 75 degrees. */
 const CONE = Math.cos(75 * Math.PI / 180);
 /** What the lamp does not reach is not quite black: this comes from above, and from below. */
-const FILL = { sky: 0xcfd6e6, ground: 0xe6cfb4, strength: 0.18 } as const;
+const FILL = { sky: 0xcfd6e6, ground: 0xe6cfb4, strength: 0.3 } as const;
 /** How much of that the table keeps from what is under it. */
 const UNDER_TABLE = 0.35;
 /** The table's shadow fades over this much of the table's edge, in and out. */
@@ -63,7 +65,7 @@ function shadowAt({ x, y, z }: Vec3): number {
  *  the floor right below it is 1, had it no table in its way. */
 export function lightAt(at: Vec3, normal: Vec3): [number, number, number] {
   const to = { x: LAMP.x - at.x, y: LAMP.y - at.y, z: LAMP.z - at.z };
-  const far = Math.hypot(to.x, to.y, to.z);
+  const far = Math.max(LAMP_NEAR, Math.hypot(to.x, to.y, to.z));
   const slant = Math.max(0, (to.x * normal.x + to.y * normal.y + to.z * normal.z) / far);
   const shade = shadowAt(at);
   const direct = ((LAMP.y - ROOM.floorY) / far) ** 2 * slant * smooth((to.y / far - CONE) / (1 - CONE)) * (1 - shade);
