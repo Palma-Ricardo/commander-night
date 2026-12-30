@@ -9,8 +9,9 @@ import type { PromptStoreState } from '@night/core/stores/prompt';
 import {
   NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth, PILE_FOOTPRINT, PILE_LABEL, type PileZone, type SeatLayout,
 } from '../layout/world';
+import { seatFacing } from '../layout/facing';
 import type { Point, Rect } from '../layout/types';
-import type { KeyedLabelSpec, LabelStyle, PlateGroup } from './FurnitureLabels';
+import type { HalfTurn, KeyedLabelSpec, LabelStyle } from './FurnitureLabels';
 import { HL_TARGET } from './interaction';
 
 // The mockup's named tokens (design §7.2), like the felt's in render/world/felt.ts.
@@ -64,8 +65,7 @@ export interface FurnitureShape {
   rect: Rect;
   fill?: { color: number; alpha: number };
   stroke?: { width: number; color: number; alpha: number };
-  /** The plate it is part of, if any. */
-  group?: PlateGroup;
+  turned?: HalfTurn;
 }
 
 export interface FurnitureModel {
@@ -186,7 +186,7 @@ function addPiles(out: BuiltFurniture, seat: SeatLayout): void {
         fontFamily: 'ui-monospace, monospace', fontSize: 15, letterSpacing: 1,
         fill: count === 0 ? INK_3 : INK_2, fontWeight: '600',
       },
-      ax: 0.5, ay: 0, anchor: { x: a.x, y: a.y + h / 2 + 6 },
+      ax: 0.5, ay: 0, anchor: { x: a.x, y: a.y + h / 2 + 6 }, ...toSeat(seat),
     });
   }
 }
@@ -213,6 +213,7 @@ function addHandCount(out: BuiltFurniture, seat: SeatLayout, meId: Id): void {
     },
     ax: side === 1 ? 0 : 1, ay: 0.5,
     anchor: { x: seat.handFan.x + side * (opponentHandHalfWidth(p.handSize) + 10), y: seat.handFan.y },
+    ...toSeat(seat),
   });
 }
 
@@ -235,17 +236,16 @@ function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInp
   const face = hit ? HIT_FILL : mine ? OWN_FILL : BRASS_FILL;
   const faceLo = hit ? HIT_FILL_LO : mine ? OWN_FILL_LO : BRASS_FILL_LO;
   const plate = { x: box.x, y: box.y, w: n.w, h: n.h };
-  const group: PlateGroup = { key: `${p.id}:nameplate`, pivot: middleOf(plate) };
-  out.shapes.push({ rect: plate, fill: { color: faceLo, alpha: 1 }, group });
+  const turn = toSeat(seat, middleOf(plate));
+  out.shapes.push({ rect: plate, fill: { color: faceLo, alpha: 1 } });
   out.shapes.push({
     rect: { ...plate, h: n.h * 0.52 },
     fill: { color: face, alpha: 1 },
-    group,
+    ...turn,
   });
   out.shapes.push({
     rect: plate,
     stroke: alertStroke(input.prompt, p.id, hit, PLATE_ALERT) ?? { width: 1.5, color: mine ? BRASS : BRASS_DIM, alpha: 1 },
-    group,
   });
   const dead = isOut(p);
   // The plate reads left to right exactly as the mockup's does (§7.2 ".plate"):
@@ -263,7 +263,7 @@ function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInp
         fontFamily: 'Georgia, serif', fontSize: 20, fill: dead ? 0x8a8375 : BRASS_HI,
         dropShadow: { color: BRASS, alpha: 0.9, blur: 8, distance: 0, angle: 0 },
       },
-      ax: 0.5, ay: 0.5, anchor: { x: box.x + PLATE_PAD + 6, y: cy }, group,
+      ax: 0.5, ay: 0.5, anchor: { x: box.x + PLATE_PAD + 6, y: cy }, ...turn,
     });
   }
   // The name/commander column owns the rest of the plate.
@@ -275,7 +275,7 @@ function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInp
     text: p.name,
     style: { fontFamily: 'Georgia, serif', fontSize: 19, fill: dead ? 0x8a8375 : INK, fontWeight: '600' },
     ax: 0, ay: commander === undefined ? 0.5 : 1,
-    anchor: { x: whoX, y: commander === undefined ? cy : cy + 2 }, group,
+    anchor: { x: whoX, y: commander === undefined ? cy : cy + 2 }, ...turn,
     maxWidth: whoRoom,
   });
   if (commander !== undefined) {
@@ -286,13 +286,13 @@ function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInp
         fontFamily: 'Georgia, serif', fontSize: 14, fontStyle: 'italic',
         fill: dead ? 0x6f6a5f : PLATE_CMDR_INK,
       },
-      ax: 0, ay: 0, anchor: { x: whoX, y: cy + 5 }, group,
+      ax: 0, ay: 0, anchor: { x: whoX, y: cy + 5 }, ...turn,
       maxWidth: whoRoom,
     });
   }
   // Player counters (§6: energy, experience, …) — visible where the player is,
   // not buried in a panel (#26). Poison kills, so it is on the placard.
-  addSeatChips(out, seat, group, (p.counters ?? []).filter(c => !isPoison(c)).map(c => ({
+  addSeatChips(out, seat, (p.counters ?? []).filter(c => !isPoison(c)).map(c => ({
     key: `counter:${c.name}`, label: `${COUNTER_ICON[c.name.toLowerCase()] ?? c.name} ${c.count}`,
   })), measure);
 }
@@ -306,18 +306,18 @@ function addPlacard(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput
   const { state } = input;
   const p = seat.player;
   const box = seat.placard;
-  const group: PlateGroup = { key: `${p.id}:placard`, pivot: middleOf(box) };
+  const turn = toSeat(seat, middleOf(box));
   const incoming = incomingUnblockedDamage(state, p.id);
   const fill = { color: BRASS_FILL_LO, alpha: 1 };
   const seatStroke = { width: 2, color: seatColorNumber(state, p.id), alpha: 1 };
   const alert = alertStroke(input.prompt, p.id, incoming > 0, PLACARD_ALERT);
-  out.placardShapes.push({ rect: box, fill, stroke: alert ?? seatStroke, group });
+  out.placardShapes.push({ rect: box, fill, stroke: alert ?? seatStroke });
   if (alert !== undefined) {
     // The seat's own stroke moves inside the alert, past a dark gap: a red seat in
     // danger, or a blue one targeted, has to read by weight, not by hue.
     const inset = alert.width / 2 + 1 + seatStroke.width / 2;
     const rect = { x: box.x + inset, y: box.y + inset, w: box.w - 2 * inset, h: box.h - 2 * inset };
-    out.placardShapes.push({ rect, stroke: seatStroke, group });
+    out.placardShapes.push({ rect, stroke: seatStroke });
   }
 
   const cy = box.y + box.h / 2;
@@ -331,7 +331,7 @@ function addPlacard(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput
   };
   out.placardLabels.push({
     key: `${p.id}:life`, text: life, style: lifeStyle,
-    ax: seamAtRight ? 1 : 0, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, group,
+    ax: seamAtRight ? 1 : 0, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, ...turn,
   });
 
   // Every chip tried gets a label; the ones not chosen stay hidden, so a chip that
@@ -342,7 +342,7 @@ function addPlacard(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput
     };
     const item: KeyedLabelSpec = {
       key: `${p.id}:placard:${chip.key}`, text: chip.label, style,
-      ax: 0.5, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, group, hidden: true,
+      ax: 0.5, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, ...turn, hidden: true,
     };
     out.placardLabels.push(item);
     return { ...chip, item, w: Math.round(measure(chip.label, style)) + 10 };
@@ -373,7 +373,7 @@ function addPlacard(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput
       rect: { x, y: cy - PLACARD_CHIP_H / 2, w: c.w, h: PLACARD_CHIP_H },
       fill: { color: c.fill, alpha: 1 },
       ...(c.edge !== undefined && { stroke: { width: 1, color: c.edge, alpha: 1 } }),
-      group,
+      ...turn,
     });
     c.item.hidden = false;
     c.item.anchor = { x: x + c.w / 2, y: cy };
@@ -409,14 +409,13 @@ function placardChips(p: Player, { state, commanders }: FurnitureInput, incoming
  *  near seat, above a far seat), centred under it: a strip running off the right
  *  of the plate went straight under an opponent's inboard hand fan, which hid it
  *  (reviewed 2026-07-23). Chip boxes keystone; their text billboards. */
-function addSeatChips(
-  out: BuiltFurniture, seat: SeatLayout, group: PlateGroup, seatChips: SeatChip[], measure: MeasureText,
-): void {
+function addSeatChips(out: BuiltFurniture, seat: SeatLayout, seatChips: SeatChip[], measure: MeasureText): void {
   if (seatChips.length === 0) return;
   const h = 18;
   const gap = 5;
   const centerX = seat.nameplate.x + NAMEPLATE.w / 2;
   const cy = seat.bandY + seat.out * (NAMEPLATE.h / 2 + h / 2 + 2);
+  const turn = toSeat(seat, { x: centerX, y: cy });
   const style: LabelStyle = { fontFamily: 'ui-monospace, monospace', fontSize: 13, fill: INK, fontWeight: '700' };
   // The strip is centred, so a chip's x waits on every chip's measured width.
   const chips = seatChips.map(c => ({ ...c, w: Math.round(measure(c.label, style)) + 12 }));
@@ -427,11 +426,11 @@ function addSeatChips(
       rect: { x, y: cy - h / 2, w: chip.w, h },
       fill: { color: BRASS_FILL, alpha: 1 },
       stroke: { width: 1, color: BRASS, alpha: 1 },
-      group,
+      ...turn,
     });
     out.labels.push({
       key: `${seat.player.id}:chip:${chip.key}`, text: chip.label, style,
-      ax: 0, ay: 0.5, anchor: { x: x + 6, y: cy }, group,
+      ax: 0, ay: 0.5, anchor: { x: x + 6, y: cy }, ...turn,
     });
     x += chip.w + gap;
   }
@@ -458,6 +457,12 @@ function plateTarget(prompt: PromptStoreState | undefined, playerId: Id): { sele
 }
 
 const middleOf = ({ x, y, w, h }: Rect): Point => ({ x: x + w / 2, y: y + h / 2 });
+
+/** The turn of what is read from a seat's own side (see `HalfTurn`): none for a near one. */
+function toSeat(seat: SeatLayout, about?: Point): { turned?: HalfTurn } {
+  if (seatFacing(seat) === 0) return {};
+  return { turned: about === undefined ? {} : { about } };
+}
 
 /** Dead, or gone from the game: their plates go gray. */
 export function isOut(p: Player): boolean {

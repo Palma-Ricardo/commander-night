@@ -3,14 +3,16 @@
 // what is behind the eye is nowhere.
 
 import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
+import type { PromptStoreState } from '@night/core';
 import { Texture, TextureSource, type Container, type Text } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
-import { poseOf, project, type CameraPose } from '../src/camera/pose';
+import { poseOf, project, type CameraPose, type CameraShot } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { seatLayouts, TAP_ANGLE, WORLD } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { tableToWorld3d } from '../src/render/world3d/camera3d';
+import { chromeAnchor } from '../src/render/world3d/cards';
 import { CLEAR } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import { buildFurniture, CommanderMemo, type BuiltFurniture, type FurnitureModel } from '../src/scene/furniture';
@@ -76,9 +78,10 @@ function mount(pose?: CameraPose) {
   /** Top left, top right, bottom right, bottom left, as it reads. */
   const corners = (mesh: Mesh3D): Point[] =>
     [corner(mesh, -1, 1), corner(mesh, 1, 1), corner(mesh, 1, -1), corner(mesh, -1, -1)];
+  const spots = (mesh: Mesh3D) => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => spot(mesh, x!, y!));
   const lowest = (mesh: Mesh3D): number =>
-    Math.min(...[[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => spot(mesh, x!, y!).y));
-  return { world, view3d, labels, look, drawn, showing, corner, corners, lowest };
+    Math.min(...spots(mesh).map(s => s.y));
+  return { world, view3d, labels, look, drawn, showing, corner, corners, spots, lowest };
 }
 
 const near = (a: Point, b: Point, within = 0.01): void => {
@@ -104,7 +107,7 @@ describe('the camera at a pose', () => {
   it('goes back to the preset it had when the pose is cleared', () => {
     const { world, view3d, look } = mount();
     world.setFurniture(model({
-      shapes: [{ rect: { x: 100, y: 200, w: 300, h: 50 }, fill: { color: 1, alpha: 1 }, group: { key: 'g', pivot: { x: 250, y: 225 } } }],
+      shapes: [{ rect: { x: 100, y: 200, w: 300, h: 50 }, fill: { color: 1, alpha: 1 } }],
       labels: [{ key: 'a', text: 'Ann', style: { fontSize: 20 }, ax: 0, ay: 0.5, anchor: { x: 120, y: 225 } }],
     }));
     world.frame(0);
@@ -121,7 +124,7 @@ describe('the camera at a pose', () => {
 describe('picking at a pose', () => {
   const cards: Record<string, CardPose> = {
     plain: card(), tapped: card({ x: 900, rotation: TAP_ANGLE }), far: card({ x: 1800, y: 300, facing: Math.PI }),
-    host: card({ x: 1300, y: 1100 }), aura: card({ x: 1300, y: 1060 }), lifted: card({ x: 1500, y: 700, lift: 40 }),
+    host: card({ x: 1300, y: 1100 }), aura: card({ x: 1300, y: 1060 }), lifted: card({ x: 1500, y: 700, lift: 80 }),
   };
 
   it('finds each card where it is drawn, the one on top first', () => {
@@ -134,6 +137,35 @@ describe('picking at a pose', () => {
     for (const key of Object.keys(cards)) {
       expect(world.pick(view3d.worldToScreen(tableToWorld3d(seen(key)))!)).toEqual({ kind: 'card', key });
     }
+  });
+
+  it('goes by a card’s own turned and lifted outline', () => {
+    const { world, view3d } = mount(TURNED);
+    world.putCard('tapped', cards.tapped!);
+    world.putCard('lifted', cards.lifted!);
+    const at = (p: Point) => world.pick(view3d.worldToScreen(tableToWorld3d(p))!);
+    /** A place on the tapped card as it reads, from its middle, in half extents. */
+    const on = (x: number, y: number): Point => {
+      const off = turned({ x: 50 * x, y: 46 * y }, TAP_ANGLE);
+      return { x: 900 + off.x, y: 700 + off.y };
+    };
+    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      expect(at(on(0.97 * x, 0.97 * y)), `inside ${x},${y}`).toEqual({ kind: 'card', key: 'tapped' });
+      expect(at(on(1.03 * x, 0.97 * y))?.kind, `past the side at ${x},${y}`).toBe('felt');
+      expect(at(on(0.97 * x, 1.03 * y))?.kind, `past the end at ${x},${y}`).toBe('felt');
+    }
+    expect(at({ x: 1500, y: 700 - 80 + 45 })).toEqual({ kind: 'card', key: 'lifted' });
+    expect(at({ x: 1500, y: 700 })?.kind).toBe('felt');   // where it would lie, unlifted
+  });
+
+  it('names every card at a point, the top one first', () => {
+    const { world, view3d } = mount(TURNED);
+    world.setCardOrder(['aura', 'host', 'plain']);
+    for (const key of ['plain', 'host', 'aura']) world.putCard(key, cards[key]!);
+    const at = (p: Point) => world.cardsAt(view3d.worldToScreen(tableToWorld3d(p))!);
+    expect(at({ x: 1300, y: 1080 })).toEqual(['host', 'aura']);
+    expect(at({ x: 1300, y: 1020 })).toEqual(['aura']);
+    expect(at({ x: 1000, y: 200 })).toEqual([]);
   });
 
   it('finds the bare felt, and nothing off the table or over the horizon', () => {
@@ -169,29 +201,108 @@ describe('picking at a pose', () => {
   });
 });
 
-describe('an upright label at a pose', () => {
-  const poses: [string, CameraPose][] = [
-    ['turned', TURNED], ['from the side, shallow', around(Math.PI / 2, -0.35)], ['from behind, steep', around(Math.PI, -1.3)],
-  ];
-  const anchor = { x: 1300, y: 760 };
-  const spec = { key: 'count', text: 'GY 12', style: { fontSize: 20 }, ax: 0, ay: 0, anchor };
+describe('text furniture', () => {
+  const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, `Player ${id}`, { human: id === 'p1' })), 'p1');
+  const seats = seatLayouts(state);
+  const furniture = (): BuiltFurniture =>
+    buildFurniture({ state, seats, commanders: new CommanderMemo(), prompt: undefined }, text => text.length * 8);
 
-  it.each(poses)('stands clear of the table on the pixels it would cover there: %s', (_, pose) => {
-    const { world, labels, showing, corners, lowest } = mount(pose);
-    world.setFurniture(model({ labels: [spec] }));
+  const presets = [TABLE_VIEW, seatView(0), seatView(2)].map(v => camera(v, VP));
+  const shots: [string, CameraShot][] = [
+    ...presets.map((preset, i): [string, CameraShot] => [`preset ${i}`, { preset }]),
+    ...[0, 1, 2, 4].map((n): [string, CameraShot] => [`pose turned ${n}/4`, { preset: PRESET, pose: around(n * Math.PI / 4, -1) }]),
+  ];
+
+  it.each(shots)('lies on the table where the layout has it, read from its own seat’s side: %s', (_, shot) => {
+    const { world, labels, drawn, showing, corners, spots } = mount();
+    world.setCamera(shot, VP);
+    const built = furniture();
+    world.setFurniture(built);
     world.frame(0);
-    const image = labels.get('GY 12')!;
-    const tile = showing(image);
-    expect(lowest(tile)).toBeGreaterThanOrEqual(CLEAR - 1e-3);
-    const [tl, tr, br, bl] = corners(tile) as [Point, Point, Point, Point];
-    near({ x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 }, onFelt(pose, anchor));   // a lone one centers there
-    near(tr, { x: tl.x + image.width, y: tl.y });
-    near(bl, { x: tl.x, y: tl.y + image.height });
+    for (const m of drawn()) for (const s of spots(m)) expect(s.y).toBeCloseTo(0, 9);
+    const at = (x: number, y: number): Point => world.toScreen({ x, y });
+    for (const { nameplate, placard } of seats) for (const { x, y, w, h } of [nameplate, placard]) {
+      const want = [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)];
+      expect(drawn().some(m => corners(m).every((c, i) => Math.hypot(c.x - want[i]!.x, c.y - want[i]!.y) < 0.01))).toBe(true);
+    }
+    // The stand-in images are 8 a letter by 20, and as large on the table, but for rounding.
+    for (const { text, anchor, ax, ay } of [...built.labels, ...built.placardLabels].filter(l => l.text.startsWith('Player'))) {
+      const image = labels.get(text)!, scale = world.scaleAt(anchor);
+      const w = image.width / (2 * scale), h = image.height / (2 * scale);   // twice as fine as shown
+      const x = anchor.x - ax * w, y = anchor.y - ay * h;
+      const { corner, nameplate: n } = seats.find(s => text.endsWith(s.player.id))!;
+      /** A far seat's is turned half around the middle of its plate. */
+      const put = (px: number, py: number): Point => (corner.bottom ? at(px, py) : at(2 * n.x + n.w - px, 2 * n.y + n.h - py));
+      corners(showing(image)).forEach((c, i) => near(c, [put(x, y), put(x + w, y), put(x + w, y + h), put(x, y + h)][i]!, 1));
+    }
+  });
+
+  it('of a far seat reads left to right from the far side, that of a near one from mine', () => {
+    const reads = (yaw: number) => {
+      const { world, labels, showing, corners } = mount(around(yaw, -1));
+      world.setFurniture(furniture());
+      world.frame(0);
+      return seats.filter(({ player, corner }) => {
+        const [tl, tr, br] = corners(showing(labels.get(player.name)!)) as [Point, Point, Point, Point];
+        const upright = tl.x < tr.x && tr.y < br.y;
+        if (corner.bottom === (yaw === 0)) expect(upright).toBe(true);
+        return upright;
+      }).map(s => s.player.id);
+    };
+    expect(reads(0)).toEqual(seats.filter(s => s.corner.bottom).map(s => s.player.id));
+    expect(reads(Math.PI)).toEqual(seats.filter(s => !s.corner.bottom).map(s => s.player.id));
+  });
+
+  it('turns a chip of a far seat with its text, about the plate', () => {
+    const { world, labels, showing, corners, drawn } = mount();
+    const about = { x: 1300, y: 700 }, rect = { x: 1310, y: 690, w: 30, h: 20 };
+    const label = { text: '12', style: { fontSize: 20 }, ax: 0.5, ay: 0.5 };
+    world.setFurniture(model({
+      placardShapes: [{ rect, fill: { color: 7, alpha: 1 }, turned: { about } }],
+      placardLabels: [{ ...label, key: 'chip', anchor: { x: 1325, y: 700 }, turned: { about } }],
+      labels: [{ ...label, key: 'pile', text: 'GY', anchor: { x: 1500, y: 700 }, turned: {} }],
+    }));
+    world.frame(0);
+    const middle = (m: Mesh3D): Point => {
+      const [a, , c] = corners(m) as [Point, Point, Point, Point];
+      return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
+    };
+    const chip = drawn().find(m => (m.material as FlatMaterial).baseColor === 7)!;
+    near(corners(chip)[0]!, world.toScreen({ x: 1260, y: 690 }));
+    near(middle(showing(labels.get('12')!)), middle(chip), 0.1);
+    near(middle(showing(labels.get('GY')!)), world.toScreen({ x: 1500, y: 700 }), 0.1);   // with no plate, in place
+  });
+
+  it('is rastered at twice the size it has on the screen, near or far', () => {
+    const { world, labels, look } = mount(around(0, -0.8));
+    const label = { style: { fontSize: 20 }, ax: 0.5, ay: 0.5 };
+    const anchors = { near: { x: 1300, y: 1500 }, far: { x: 1300, y: 100 } };
+    world.setFurniture(model({ labels: Object.entries(anchors).map(([key, anchor]) => ({ ...label, key, text: key, anchor })) }));
+    for (const pose of [around(0, -0.8), undefined, around(Math.PI, -0.8), around(0, -0.8, 900)]) {
+      look(pose);
+      for (let i = 0; i < 3; i++) world.frame(16);
+      for (const [key, anchor] of Object.entries(anchors)) {
+        expect(labels.get(key)!.height).toBe(Math.ceil(20 * 2 * world.scaleAt(anchor)));
+      }
+    }
+  });
+
+  it('is ordered as at a preset: under the cards, but the placards over them', () => {
+    const { world, drawn, look } = mount();
+    world.setFurniture(furniture());
+    world.putCard('a', card({ chrome: { ...bare, pt: '2/2' } }));
+    world.frame(0);
+    const orders = () => drawn().map(m => [m.renderOrder, (m.material as FlatMaterial).baseColor]);
+    const before = orders();
+    look(TURNED);
+    expect(orders()).toEqual(before);
   });
 
   it('is not drawn behind the eye, and is again in front of it', () => {
     const { world, labels, look, showing } = mount(INSIDE);
-    world.setFurniture(model({ labels: [{ ...spec, anchor: { x: 1258, y: 1400 } }] }));
+    world.setFurniture(model({
+      labels: [{ key: 'count', text: 'GY 12', style: { fontSize: 20 }, ax: 0, ay: 0, anchor: { x: 1258, y: 1400 } }],
+    }));
     world.frame(0);
     expect(labels.size).toBe(0);
     look(TURNED);
@@ -200,97 +311,32 @@ describe('an upright label at a pose', () => {
     look(INSIDE);
     expect(tile.visible).toBe(false);
   });
-
-  it('can be seen though its middle is over the horizon', () => {
-    const level = { ...INSIDE, pitch: 0 };
-    const { world, labels, showing, corners } = mount(level);
-    const anchor = { x: 1258, y: -9000 };
-    world.setFurniture(model({ labels: [{ ...spec, anchor, ay: 1, group: { key: 'g', pivot: { x: 1258, y: -8000 } } }] }));
-    world.frame(0);
-    expect(corners(showing(labels.get('GY 12')!))[0]!.y).toBeLessThan(VP.h / 2);
-  });
 });
 
 describe('a badge at a pose', () => {
-  it.each([['steep', around(Math.PI / 2, -1.2)], ['shallow', around(Math.PI / 2, -0.4)]])(
-    'of a tapped far card sits at the card’s own corner: %s', (_, pose) => {
-      const { world, drawn, corner, lowest } = mount(pose);
-      const p = card({ x: 1500, y: 500, rotation: TAP_ANGLE, facing: Math.PI, chrome: { ...bare, pt: '2/2' } });
+  const PT = { x: 1, y: 1 };
+  const views: [string, CameraPose][] = [
+    ['ahead', around(0, -0.8)], ['turned an eighth', around(Math.PI / 4, -0.8)], ['from the side, steep', around(Math.PI / 2, -1.2)],
+    ['from the side, shallow', around(Math.PI / 2, -0.4)], ['from behind', around(Math.PI, -0.8)],
+  ];
+
+  it.each(views)('is upright at my bottom right of the card, however either is turned: %s', (_, pose) => {
+    for (const rotation of [0, TAP_ANGLE]) for (const facing of [0, Math.PI]) {
+      const { world, drawn, corners, lowest } = mount(pose);
+      const p = card({ x: 1500, y: 500, rotation, facing, chrome: { ...bare, pt: '2/2' } });
       world.putCard('a', p);
       const badge = drawn()[1]!;
-      const turn = TAP_ANGLE + Math.PI;
-      const own = turned({ x: FACE.w / 4, y: FACE.h / 4 }, turn);   // at half size
-      const pin = onFelt(pose, { x: p.x + own.x, y: p.y + own.y });
-      const scale = 0.5 * onFelt(pose, p).scale;
-      const off = turned({ x: -20 * scale, y: -10 * scale }, turn + pose.yaw);
-      near(corner(badge, 0, 0), { x: pin.x + off.x, y: pin.y + off.y });
-      // It leans as it does at a preset, at the card's scale.
-      const l = corner(badge, -1, 0), r = corner(badge, 1, 0);
-      expect(Math.atan2(r.y - l.y, r.x - l.x)).toBeCloseTo(TAP_ANGLE, 4);
-      expect(Math.hypot(r.x - l.x, r.y - l.y)).toBeCloseTo(40 * scale, 2);
+      const [tl, tr, br, bl] = corners(badge) as [Point, Point, Point, Point];
+      near(br, onFelt(pose, chromeAnchor(p, FACE, PT, pose.yaw)));
+      const middle = onFelt(pose, p);
+      expect(br.x).toBeGreaterThan(middle.x);
+      expect(br.y).toBeGreaterThan(middle.y);
+      const scale = 0.5 * middle.scale;
+      near(tl, { x: br.x - 40 * scale, y: br.y - 20 * scale });
+      near(tr, { x: br.x, y: tl.y });
+      near(bl, { x: tl.x, y: br.y });
       expect(lowest(badge)).toBeGreaterThanOrEqual(CLEAR - 1e-3);
-    });
-});
-
-describe('a plate at a pose', () => {
-  const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, `Player ${id}`, { human: id === 'p1' })), 'p1');
-  const seats = seatLayouts(state);
-  const furniture = (): BuiltFurniture =>
-    buildFurniture({ state, seats, commanders: new CommanderMemo(), prompt: undefined }, text => text.length * 8);
-
-  it.each([0, Math.PI / 2, Math.PI])('is upright, and its text stays on it (yaw %s)', yaw => {
-    const pose = around(yaw, -1);
-    const { world, labels, drawn, showing, corners } = mount(pose);
-    world.setFurniture(furniture());
-    world.frame(0);
-    for (const seat of seats) {
-      const { x, y, w, h } = seat.nameplate;
-      const middle = onFelt(pose, { x: x + w / 2, y: y + h / 2 });
-      const tl = { x: middle.x - w / 2 * middle.scale, y: middle.y - h / 2 * middle.scale };
-      const br = { x: middle.x + w / 2 * middle.scale, y: middle.y + h / 2 * middle.scale };
-      const want = [tl, { x: br.x, y: tl.y }, br, { x: tl.x, y: br.y }];
-      // Square to the screen about its middle, whichever way the table is turned.
-      expect(drawn().some(m => corners(m).every((c, i) => Math.hypot(c.x - want[i]!.x, c.y - want[i]!.y) < 0.01))).toBe(true);
-      for (const c of corners(showing(labels.get(seat.player.name)!))) {
-        expect(c.x).toBeGreaterThan(tl.x);
-        expect(c.x).toBeLessThan(br.x);
-        expect(c.y).toBeGreaterThan(tl.y);
-        expect(c.y).toBeLessThan(br.y);
-      }
     }
-  });
-
-  it('covers the text of a plate behind it, and keeps its own on top', () => {
-    const plate = (key: string, y: number, color: number) => {
-      const group = { key, pivot: { x: 1300, y } };
-      return {
-        shape: { rect: { x: 1200, y: y - 20, w: 200, h: 40 }, fill: { color, alpha: 1 }, group },
-        label: { key, text: key, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor: group.pivot, group },
-      };
-    };
-    const [a, b] = [plate('a', 780, 0xaa), plate('b', 820, 0xbb)];
-    /** The plates' colors and their text, bottom to top. */
-    const order = (yaw: number) => {
-      const { world, labels, drawn } = mount(around(yaw, -0.3));
-      world.setFurniture(model({ placardShapes: [a.shape, b.shape], placardLabels: [a.label, b.label] }));
-      world.frame(0);
-      return drawn().slice(1).map(m => {
-        const { textures, baseColor } = m.material as FlatMaterial;
-        return [...labels].find(([, t]) => t === textures.baseColor)?.[0] ?? baseColor;
-      });
-    };
-    expect(order(0)).toEqual([0xaa, 'a', 0xbb, 'b']);
-    expect(order(Math.PI)).toEqual([0xbb, 'b', 0xaa, 'a']);
-  });
-
-  it('is not drawn when its middle is behind the eye', () => {
-    const { world, drawn } = mount(INSIDE);
-    const rect = { x: 1200, y: 1300, w: 100, h: 40 };
-    world.setFurniture(model({
-      shapes: [{ rect, fill: { color: 1, alpha: 1 }, stroke: { width: 1, color: 2, alpha: 1 }, group: { key: 'g', pivot: { x: 1250, y: 1320 } } }],
-    }));
-    world.frame(0);
-    expect(drawn()).toHaveLength(1);   // the felt
   });
 });
 
@@ -370,6 +416,102 @@ describe('the scene at a pose', () => {
     const placement = { ...actor.placement, x: 800, y: 900, scale: 0.7 };
     (t.scene as unknown as { reproject(a: unknown, to: object): void }).reproject(actor, { space: 'screen', placement });
     expect({ ...actor.pos, scale: actor.scaleNow }).toMatchObject({ x: 800, y: 900, scale: 0.7 });
+  });
+});
+
+describe('the pointer at a pose', () => {
+  const SPOTS = { left: { seat: 'p1', u: 0.4, v: 0.4 }, right: { seat: 'p1', u: 0.52, v: 0.4 } };
+  const creature = (id: string) => mkPerm('p1', { ...mkCreature(id), id });
+  const setup = (pose?: CameraPose, candidates?: string[]) => {
+    const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, {
+      human: id === 'p1', battlefield: id === 'p1' ? [creature('left'), creature('right')] : [],
+    })), 'p1');
+    const t = mountScene(cardFace(), { renderer: '3d', world: mount().world });
+    t.scene.setSpots(SPOTS, 0);
+    t.scene.present(state);
+    t.scene.showTable();
+    if (candidates !== undefined) t.scene.setPrompt({
+      selected: [], inflight: false, cantPay: [],
+      pending: { kind: 'chooseTargets', promptId: 1, message: '', min: 1, max: 1, candidates },
+    } as unknown as PromptStoreState);
+    t.settle();
+    if (pose !== undefined) t.scene.scene().setPose!(pose);
+    t.inner.director.tick(16);
+    const inner = t.scene as unknown as {
+      pointer?: Point; pointerOverKey?: string; lostCardAt?: Point;
+      dropTargetAt(p: Point, sourceId: string): string | undefined;
+      trackCard(key: string | undefined): void;
+    };
+    const actor = (id: string) => [...t.inner.actors.values()].find(a => a.objectId === id)!;
+    const see = (p: Point): Point => t.scene.scene().toScreen!(p)!;
+    return { ...t, hidden: inner, state, actor, see, seat: (id: string) => seatLayouts(state).find(s => s.player.id === id)! };
+  };
+  const holds = (b: { left: number; top: number; width: number; height: number }, p: Point): boolean =>
+    p.x > b.left && p.x < b.left + b.width && p.y > b.top && p.y < b.top + b.height;
+  /** Low and level over `left`, which so lies across the near plane, with `right` beside it. */
+  const across = (t: ReturnType<typeof setup>): CameraPose => {
+    const { x, y } = t.actor('left').pos;
+    return { eye: { x: x - 14, y: 60, z: y + 38 }, yaw: -0.35, pitch: 0, fovY: 1.4, viewOffset: { x: 0, y: 0 } };
+  };
+
+  it('drops on the card drawn there, not on a neighbor whose box reaches over it', () => {
+    const t = setup(around(Math.PI / 4, -0.8));
+    const { x, y } = t.actor('right').pos;
+    const reached = [-40, -20, 0, 20, 40].flatMap(dx => [-40, -20, 0, 20, 40].map(dy => t.see({ x: x + dx, y: y + dy })))
+      .filter(p => holds(t.boundsOf(t.actor('left')), p));
+    expect(reached.length).toBeGreaterThan(0);
+    for (const p of reached) expect(t.hidden.dropTargetAt(p, 'x')).toBe('right');
+    expect(t.hidden.dropTargetAt(t.see({ x, y }), 'right')).toBe('p1');   // the drag's own card, then the quadrant
+  });
+
+  it('drops on a card seen beside one that reaches behind the eye', () => {
+    const t = setup();
+    t.scene.scene().setPose!(across(t));
+    t.inner.director.tick(16);
+    const p = t.see(t.actor('right').pos);
+    expect(holds(t.boundsOf(t.actor('left')), p)).toBe(true);
+    expect(t.hidden.dropTargetAt(p, 'x')).toBe('right');
+  });
+
+  it.each(['placard', 'nameplate'] as const)('answers for a %s where it lies', kind => {
+    const t = setup(around(Math.PI / 2, -0.8), ['p1']);
+    const { x, y, w, h } = t.seat('p1')[kind];
+    for (const u of [0.03, 0.97]) expect(t.hidden.dropTargetAt(t.see({ x: x + w * u, y: y + h / 2 }), 'x')).toBe('p1');
+  });
+
+  it('keeps a card’s hover while it is the one there, not all over its box', () => {
+    const t = setup(around(Math.PI / 4, -0.8));
+    const { left, top } = t.boundsOf(t.actor('left'));
+    const hover = (p: Point): string | undefined => {
+      t.hidden.trackCard(t.actor('left').key);
+      t.hidden.pointer = p;
+      t.inner.director.tick(16);
+      return t.hidden.pointerOverKey;
+    };
+    expect(hover(t.see(t.actor('left').pos))).toBe(t.actor('left').key);
+    expect(hover({ x: left + 2, y: top + 2 })).toBeUndefined();
+  });
+
+  it('anchors a panel to what the window shows of a card', () => {
+    const t = setup();
+    t.scene.scene().setPose!(across(t));
+    t.inner.director.tick(16);
+    const { width } = t.boundsOf(t.actor('left'));
+    expect(width).toBeGreaterThan(1920);
+    const a = t.scene.anchorFor('left')!;
+    expect(a.left).toBeGreaterThanOrEqual(0);
+    expect(a.top).toBeGreaterThanOrEqual(0);
+    expect(a.left + a.width).toBeLessThanOrEqual(1920);
+    expect(a.top + a.height).toBeLessThanOrEqual(1080);
+    t.scene.scene().setPose!(around(Math.PI, -0.8, -4000));   // looking away from the table
+    t.inner.director.tick(16);
+    expect(t.scene.anchorFor('left')).toBeUndefined();
+  });
+
+  it('is the harness’s pose only on the 3D table', () => {
+    const t = mountScene(cardFace());
+    t.scene.scene().setPose!(INSIDE);
+    expect(t.scene.scene().camera!.pose).toBeUndefined();
   });
 });
 
