@@ -1,5 +1,13 @@
 # E4b — Free Camera and the Room Implementation Plan
 
+## As built
+
+All eight tasks are done (2026-12-30). The tasks below are kept as they were planned. What was built
+differs in places, by Ricardo's decisions during the work and by measurement: there are no plate groups
+or upright labels, no spot light, `setLampOn` or shadow quad, far seats are viewed from their own side,
+and badges sit at the viewer's corner of a card. The design doc has the list, the known gaps and what was
+carried on: `docs/plans/2026-12-28-expanded-client-design.md` §6.4, "E4b — free camera and the room".
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** In the 3D table (`?renderer=3d`), holding the right mouse button flies the camera around a dim den that surrounds the table; presets, follow and Esc keep working as today, and the default 2D table does not change.

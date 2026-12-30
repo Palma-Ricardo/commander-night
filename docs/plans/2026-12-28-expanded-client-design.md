@@ -334,6 +334,8 @@ cards at the center. No bridge or protocol work.
   stays visible. Text furniture (nameplates, placards, pile counts) and the badges on a card
   (power/toughness, counters, the tap glyph) always read upright from where the camera is, so
   nothing you must read turns upside down. The stack pile and your hand face you **(calls)**.
+  *Changed by Ricardo while E4b was built: text furniture lies flat and faces its own seat, and
+  only the badges stay upright (see E4b).*
   Hover and inspect always show a card upright.
 - **Seam, then 3D world** (the build approach, below).
 
@@ -367,8 +369,8 @@ today's projection exactly, so projection and picking are shared math that both 
 differs from the text above and below, or was settled while building:
 
 - Text furniture and badges are upright quads that face the screen, ordered with the table's
-  drawing. They do not lie on the felt.
-- A badge keeps to its card's own corner: power/toughness at the card's bottom right, counters at
+  drawing. They do not lie on the felt. *(Text furniture: until E4b.)*
+- *(Until E4b.)* A badge keeps to its card's own corner: power/toughness at the card's bottom right, counters at
   its top right. On a far seat's card that is the viewer's top left and bottom left, so the name
   stays readable.
 - A far seat's piles, commander and hand are turned with its permanents.
@@ -399,7 +401,63 @@ differs from the text above and below, or was settled while building:
   of the same scenario boards. 3D pixels cannot be checked without a GPU, so they are judged in
   a browser. The refactor may re-point tests at moved internals but changes no assertion.
 
-**E4b — free camera and the room.**
+**E4b — free camera and the room.** *Built (2026-12-30), behind `?renderer=3d`.* What differs from
+the text above and below, or was settled while building:
+
+- *Text furniture lies flat* **(Ricardo)**. Nameplates, placards, pile labels and hand counts lie on
+  the felt in every 3D view, presets too, and each faces its own seat, so the far seats' text is
+  upside down from yours. The upright labels, and a plan to stand plates up in groups under the
+  free camera, were dropped.
+- *Badges are an overlay* **(Ricardo)**, which reverses E4a's own-corner rule. Power/toughness is
+  upright at the viewer's bottom right of the card and counters are at the viewer's top right,
+  whatever the card's turn or the camera's. The tap glyph is upright too, under both.
+- *A far seat is viewed from its own side* **(Ricardo)**, by the follow camera and by the seat keys
+  and the compass alike. A camera move that turns by more than a quarter turn is a swing of 700 ms
+  that eases in and out; the others keep their timing.
+- *The free camera* looks around in place while the right mouse button is held on the table. W, A,
+  S and D move the eye level with the floor. The wheel is a dolly along the view, by its delta (120
+  units per classic notch), and not a zoom. Letting go leaves the camera where it is; Esc glides to
+  the seat that is followed by then. The eye stays inside the room and above the felt.
+  - While the button is held, WASD and the wheel belong to the camera: `A` does not attack with
+    everything, and the wheel does not scroll the hand.
+  - Esc, a seat key or the compass ends the look even with the button still down; it has to be
+    pressed again to look around.
+  - The pull-back to the whole table (a prompt that names something off screen, combat) does not
+    override the free camera, and neither does a turn change.
+  - A left click on bare felt still pins that seat, and so ends the free camera.
+- *The room's light is baked* into vertex colors as the room is made: one lamp, a fill, and the
+  table's shadow on the floor. There are no real-time lights or shadows. The same room with lit
+  materials cost up to 3 ms more GPU time a frame at 1600×900 on integrated graphics. The furniture
+  casts no shadow. The felt, the cards and all text stay unlit.
+- *Our own geometry:* floor, walls, ceiling, the table's body and its legs, which are plain boxes. The
+  kit's floor and walls are plain slabs. *From the kit:* four chairs, the lamp, a rug, two bookcases
+  and books (50 kB). A model that does not load is left out with one `[3d]` warning.
+- *Text sharpens within a budget.* After a camera move, labels and badges are rastered again from the
+  middle of the screen outward, for at most about 3 ms a frame (`RASTER_BUDGET_MS`): at once when a
+  preset is reached, and at any other pose when the camera has stood still for 120 ms (`SETTLE_MS`) and
+  the button is up. A raster is at most 4 times as fine as the preset's (`RASTER_MAX_RATIO`). Worst
+  main-thread frame before and after, `parity` board, 1600×900, integrated Radeon: after a flight 21–25
+  → about 4 ms, a follow glide 9–14 → 3.7–4.6 ms, a swing 9–11 → 3.8–4.5 ms. The price is that text at
+  the edge of the screen is sharp only 300–390 ms after a glide to the whole table. (With the room, a
+  glide's worst frame was 4.1–5.5 ms.)
+- *The first frame is a test.* The bare table and its room are made and drawn once before the 3D table
+  is accepted. If that throws, or WebGL reports an error (Pixi only logs a shader that does not
+  compile), the page draws the 2D table and logs one `[3d]` warning.
+
+Known gaps, accepted for now:
+
+- At the whole-table view (1600×900) the far seats' names and life totals can be made out, but upside
+  down; their pile counts, and every commander name, cannot be read. At a shallow pitch the plates are
+  nearly edge on and even life totals are lost.
+- A far card's power/toughness covers the start of its name, and the counters on a far seat's attachment
+  can hide under its host.
+- The eye passes through the furniture.
+- The compass keeps its layout when the camera is on the far side: the seat at the bottom of the
+  screen can be a cell at the top.
+- Nothing was measured on a discrete GPU. On integrated graphics the room and its furniture take the
+  GPU's frame at 1600×900 from about 0.9 to 1.7–1.95 ms.
+
+The design as it was:
 
 - *Free camera.* While the right mouse button is held: WASD pans, mouse movement rotates
   horizontally and vertically, the wheel zooms. The presets remain as home positions and the
@@ -416,17 +474,8 @@ differs from the text above and below, or was settled while building:
   them as for the sounds; the archive itself is not committed **(call)**. Empty seats get a
   chair like any other **(call)**.
 
-Carried into E4b from E4a's review:
-
-- `setCamera` takes a `CameraPreset`, which has no yaw; `needsPaint`, the director's easing, the harness camera and e2e `placardPoint` assume it too.
-- So do `standTile`, `project3d`, `applyBadges`, `scaleAt` (one number per point), and `seatFacing`, which is relative to the hero, not the camera.
-- `pointInQuad` breaks for a card that crosses the near plane, and `NEAR`/`FAR` are fixed at 100/5000.
-- Everything lies at y = 0, blended, with no depth writes, and upright tiles dip below it: an opaque table top would fight the cards and cut labels and badges in half.
-- Labels and badges are rastered again when the camera settles (one or two 8–20 ms frames per move today); a damped camera needs a budget per frame.
-- A right-drag camera collides with the `rightclick` inspect on `world.view`.
-- A failure at the first render (a shader that does not compile) has no fallback, and after the flip there is nothing to fall back to.
-- Furniture outlines thin out with distance in 3D; 2D keeps them at 1 px or more.
-- A card easing its half turn is picked by its unturned footprint (`cardQuad` ignores `facing`), its badge hangs off the corner meanwhile, and rotation and facing ease separately.
+Of what E4a's review carried into E4b, two items are still open and moved on: the picking of a card
+that is easing its half turn (E4c) and the thin furniture outlines (E4d).
 
 **E4c — world-space hand and physical stack.**
 
@@ -448,14 +497,31 @@ Carried into E4c from E4a's review:
 - Mipmaps and anisotropy are set on the one shared card-texture cache, which softens the hand and stack sprites in 3D. Decide the filtering per use here.
 - No 3D test of the seam covers a drag (command zone → pinned drag → stack, or a transition landing mid-drag), and `reproject` is untested for a tapped card.
 
+Carried into E4c from E4b:
+
+- A card easing its half turn is picked by its unturned footprint (`cardQuad` ignores `facing`), and rotation and facing ease separately. *(From E4a.)*
+- A look that ends over a hand card does not raise it until the pointer leaves the card and comes back.
+- An interrupted swing starts again from zero speed.
+- The first pass over the images after a camera move (`softImages`) is outside the raster budget, and text that is new or has changed is rastered at once.
+- Untested: the harness's `toScreen` on the 3D world (its test uses the 2D one), the wheel's `deltaMode` on its way through the scene, and the line in `mount` that tells the 3D world whether the look is held.
+- A model request that never ends keeps `scene().animating` true, so the harness waits for it. Play is not affected.
+
 **E4d — the flip.** 3D becomes the default. The 2D world implementation, the hand-built
 perspective projection, the phone and touch code, and the switch are deleted; there is one
 renderer to maintain. A last pass on Firefox and on integrated graphics at 60 fps (§3).
 
 Carried into E4d from E4a's review:
 
-- The scene asks `this.renderer === '3d'` in four places instead of asking the world; they go with the 2D world.
-- The real `World3D` has not been seen in Firefox yet, only E4a's first probe was.
+- The scene asks `this.renderer === '3d'` in many places instead of asking the world; they go with the 2D world.
+
+Carried into E4d from E4b:
+
+- The first-frame check falls back to the 2D table, which the flip deletes. Decide what the page shows instead. On WebGPU a shader that does not compile is reported too late for the check.
+- `World3D` starts and draws the demo table in headless Firefox (162), with no fallback. Nobody has played on it there, and its frame rate was not measured.
+- Not measured on a discrete GPU or at 4K, where the room costs the most fill.
+- Not tried on Windows: there the context menu comes after the right button is released, which only a unit test covers.
+- Furniture outlines thin out with distance in 3D; 2D keeps them at 1 px or more. *(From E4a.)*
+- The look of the room, for Ricardo's eye: the ceiling is almost black around a bright lamp, and the chairs' unlit sides are plain and dark.
 
 **Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
 move to three.js confined to one implementation. Rules text is readable only up close in 3D, so

@@ -80,6 +80,7 @@ npm run e2e:scenarios:3d          # the same specs on the 3D table; NIGHT_RENDER
 npm run e2e:parity                # the same boards shot in 2D and 3D: e2e/artifacts/e4a-parity-*.png
 
 # The 3D table (E4, not the default yet): add ?renderer=3d to any table URL (&renderer=3d after ?scenario=…).
+# Free camera, 3D only: hold the right mouse button to look, WASD to move, the wheel to dolly; Esc glides back.
 ```
 
 ## Hard constraints
