@@ -37,8 +37,25 @@ async function farSeat(page: Page): Promise<FarSeat> {
   return { id, name, key: '2' };
 }
 
-/** The page as it is, once the picture stops changing. */
+/** Resolves once no card on the table has art still to come: each one's lookup has ended, by
+ *  a miss too, and no image is being decoded. The scene asks for an image in the same task
+ *  that ends its lookup, so nothing falls between the two. The harness does not tell this, so
+ *  it is read from the live scene through the dev server's modules, as in `outlastHoverRest`. */
+const artSettled = async (page: Page): Promise<void> => {
+  await expect.poll(() => page.evaluate(async () => {
+    const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
+      .find(url => new URL(url).pathname === path)!;
+    const { appScryfall } = await import(/* @vite-ignore */ loaded('/src/app.ts'));
+    const scene = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
+    const images = Object.values(appScryfall.store.getState().images) as { status: string }[];
+    return images.filter(i => i.status === 'loading').length
+      + scene.textures.loading.size + scene.screenTextures.loading.size;
+  }), { timeout: 60_000, message: 'card art still to come' }).toBe(0);
+};
+
+/** The page as it is, once the art is in and the picture stops changing. */
 async function capture(page: Page, file: string): Promise<void> {
+  await artSettled(page);
   await boardAtRest(page);
   let last = await page.screenshot();
   for (let i = 0; i < 20; i++) {                         // a prompt's glow may never rest
@@ -48,10 +65,7 @@ async function capture(page: Page, file: string): Promise<void> {
   }
 }
 
-const quiet = async (page: Page): Promise<void> => {
-  await page.mouse.move(2, 450);                         // over no card
-  await page.waitForLoadState('networkidle');            // card art
-};
+const quiet = (page: Page): Promise<void> => page.mouse.move(2, 450);   // over no card
 
 /** The whole table and the far seat. */
 async function shoot(page: Page, board: string, far: FarSeat): Promise<void> {
