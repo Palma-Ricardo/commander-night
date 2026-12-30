@@ -108,7 +108,7 @@ describe('what a camera sees of it', () => {
       const ray = { x: c.x - eye.x, y: height - eye.y, z: c.y - eye.z };
       const { forward } = basis(pose);
       const depth = ray.x * forward.x + ray.y * forward.y + ray.z * forward.z;
-      expect(hitCard(placed(c), eye, { x: ray.x / depth, y: ray.y / depth, z: ray.z / depth })).toEqual({ front: false });
+      expect(hitCard(placed(c), eye, { x: ray.x / depth, y: ray.y / depth, z: ray.z / depth })).toMatchObject({ front: false });
     }
   });
 });

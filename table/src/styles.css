@@ -811,6 +811,8 @@ button.pool-spend { display: inline-flex; align-items: center; gap: 0.25rem; }
 .inspect-card .text-frame { width: 100%; height: 100%; font-size: 0.8rem; }
 .inspect-side { display: flex; flex-direction: column; gap: 0.5rem; min-width: 11rem; max-width: 20rem; min-height: 0; }
 .inspect-name { font-weight: 700; font-size: 1.05rem; }
+.inspect-counters { margin: 0; padding: 0; list-style: none; font-size: 0.85rem; line-height: 1.35; }
+.inspect-counter > span { display: block; color: var(--muted); font-size: 0.8rem; }
 .inspect-oracle { overflow-y: auto; font-size: 0.85rem; line-height: 1.35; color: var(--text); flex: 1 1 auto; min-height: 0; }
 .inspect-oracle p { margin: 0 0 0.4rem; }
 .inspect-abilities { margin: 0; padding-left: 1.1rem; font-size: 0.8rem; color: var(--muted); }

@@ -223,7 +223,7 @@ describe('World3D in its room', () => {
   const pose: CardPose = {
     x: 600, y: 700, rotation: 0.4, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
     texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
-    chrome: { counters: [], tapped: true, faceDown: false, pt: '2/2' },
+    chrome: { counters: false, tapped: true, faceDown: false, pt: '2/2' },
   };
   function mount() {
     const view3d = new View3D({ width: VP.w, height: VP.h });

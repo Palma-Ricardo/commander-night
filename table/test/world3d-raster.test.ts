@@ -85,7 +85,7 @@ function mount(rasterMs = 2) {
     labels: Object.entries(labels).map(([key, anchor]) => ({ key, text: key, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor })),
   });
   const card = (key: string, x: number, pt: string, over: Partial<CardPose> = {}): void => {
-    const chrome: CardChrome = { counters: [], tapped: false, faceDown: false, pt };
+    const chrome: CardChrome = { counters: false, tapped: false, faceDown: false, pt };
     world.putCard(key, {
       x, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
       texture: face, tint: 0xffffff, alpha: 1, fade: 1, flash: 0, chrome, ...over,

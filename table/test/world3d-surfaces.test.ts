@@ -37,7 +37,7 @@ const image = (w = 200, h = 280): Texture => new Texture({ source: new TextureSo
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
   x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
-  chrome: { counters: [], tapped: false, faceDown: false }, ...over,
+  chrome: { counters: false, tapped: false, faceDown: false }, ...over,
 });
 
 function mount() {

@@ -1,9 +1,9 @@
 // What goes on and around a card's face, for both world renderers: the badges (P/T,
-// counters, the tap glyph, a stack card's effect panel) and the measures of its halo
+// the counters' pip, the tap glyph, a stack card's effect panel) and the measures of its halo
 // and cast glow.
 
 import { Container, Graphics, GraphicsPath, Text, TextStyle } from 'pixi.js';
-import type { Point } from '../layout/types';
+import type { Point, Rect } from '../layout/types';
 import type { CardChrome } from './card-pose';
 import { richText } from './richtext';
 
@@ -42,7 +42,7 @@ export const CAST_GLOW = {
 export interface Badge {
   /** The same for badges that look the same. */
   key: string;
-  /** The corner of the card it is pinned to, −1 or 1 on each axis; 0 is the middle. */
+  /** The corner or edge of the card it is pinned to, −1 or 1 on each axis; 0 is the middle. */
   corner: Point;
   /** A new one, placed on a card whose center is at 0,0. The caller frees it. */
   make(): Container;
@@ -60,17 +60,14 @@ export function badges(chrome: CardChrome, w: number, h: number): Badge[] {
     add(`effect:${JSON.stringify([label, lines])}`, { x: 0, y: 0 }, () => stackEffectPanel(w, h, label, lines));
   }
   if (pt !== undefined) add(`pt:${pt}:${ptEdge}`, { x: 1, y: 1 }, () => ptBadge(pt, w, h, ptEdge));
-  if (counters.length > 0) {
-    const label = counters.join('  ');
-    add(`counters:${label}`, { x: 1, y: -1 }, () => counterBadge(label, w, h));
-  }
+  if (counters) add('counters', PIP_EDGE, () => counterPip(w));
   if (tapped) add('tap', { x: 0, y: 0 }, () => tapGlyph(w, h));
   return out;
 }
 
 // ── battlefield art-box chrome (design T4) ────────────────────────────────────
 
-// Corner radius of the embossed metal chrome (P/T / counter plates). A
+// Corner radius of the embossed metal chrome (the P/T plate). A
 // small radius reads as beveled brass, not a soft stadium pill (reviewed 2026-07-23).
 const PLATE_RADIUS = 4;
 // The stack-effect panel's text is built at the card's *logical* size (~200×280)
@@ -161,27 +158,29 @@ function stackEffectPanel(w: number, h: number, label: string, lines: string[]):
   return c;
 }
 
-/** A counter plate pinned to the card's top-right — cream-on-ink, tinted green for growth (+1/+1) and red for shrink (−1/−1) so the sign
- *  reads at a glance. */
-function counterBadge(label: string, w: number, h: number): Container {
-  const c = new Container();
-  const grow = label.startsWith('+');
-  const shrink = label.startsWith('−');
-  const ink = grow ? 0x9be8a8 : shrink ? 0xf0a89a : 0xe1d9c0;
-  const text = new Text({
-    text: label,
-    style: new TextStyle({ fontFamily: 'Georgia, serif', fontSize: 18, fill: ink, fontWeight: '700' }),
-  });
-  text.anchor.set(0.5, 0.5);
-  const bw = Math.max(text.width + 14, 30), bh = text.height + 5, r = PLATE_RADIUS;
+// The counters' pip, in texture px: a blue dot, and a ring around it.
+export const PIP_BLUE = 0x4aa3ff;
+const PIP_DIAMETER = 22;
+const PIP_RING = 2;
+/** Where it is pinned (see `Badge.corner`): the middle of the right border. */
+export const PIP_EDGE: Point = { x: 1, y: 0 };
+
+/** The pip's place on a face `w` texture px wide, from the card's middle: all of it is on
+ *  the card, so all of it can be pressed. */
+export function pipRect(w: number): Rect {
+  const size = PIP_DIAMETER + 2 * PIP_RING;
+  return { x: w / 2 - size, y: -size / 2, w: size, h: size };
+}
+
+/** One pip however many counters there are and of whatever kind; the inspect sheet lists
+ *  them. */
+function counterPip(w: number): Container {
+  const { x, w: size } = pipRect(w);
   const g = new Graphics();
-  g.roundRect(-bw / 2, -bh / 2, bw, bh, r).fill({ color: 0x24252c, alpha: 0.92 });   // ink face
-  g.roundRect(-bw / 2 + 0.9, -bh / 2 + 0.9, bw - 1.8, bh - 1.8, r)
-    .stroke({ width: 1.5, color: ink, alpha: 0.5 });                                 // tinted edge
-  text.position.set(0, -1);
-  c.addChild(g, text);
-  c.position.set(w / 2 - bw / 2 - 6, -h / 2 + bh / 2 + 6);                           // top-right inset
-  return c;
+  g.circle(0, 0, size / 2).fill(0xffffff);
+  g.circle(0, 0, PIP_DIAMETER / 2).fill(PIP_BLUE);
+  g.position.set(x + size / 2, 0);
+  return g;
 }
 
 // The {T} tap mark, straight from render/assets/tap.svg (authored in a 600×600

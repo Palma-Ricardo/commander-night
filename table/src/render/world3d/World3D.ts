@@ -23,7 +23,7 @@ import { FREE_TREE } from '../free';
 import { CardOrder } from '../world/card-order';
 import { cardQuad, quadBounds, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
-import { CARD_STRIDE, CardView3D, floating, placed, SharedBakes, type Bake } from './cards';
+import { CARD_STRIDE, CardView3D, floating, meetsPip, placed, SharedBakes, type Bake } from './cards';
 import { Room, type RoomImages } from './room';
 import type { ModelFiles } from './room-models';
 import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type TableView } from './surfaces';
@@ -200,12 +200,18 @@ export class World3D implements WorldRenderer, TableView {
    *  even if part of it is behind the eye. */
   pick(screen: Point): WorldHit | undefined {
     const [above] = this.floatingAt(screen);
-    if (above !== undefined) return { kind: 'card', key: above };
+    if (above !== undefined) return this.cardHit(above, screen);
     const at = this.toWorld(screen);
     if (at === undefined) return undefined;
     const key = this.order.topAt(at);
-    if (key !== undefined) return { kind: 'card', key };
+    if (key !== undefined) return this.cardHit(key, screen);
     return rectContains(TABLE, at) ? { kind: 'felt', at } : undefined;
+  }
+
+  private cardHit(key: string, screen: Point): WorldHit {
+    const { standing, viewport } = this;
+    const onPip = meetsPip(this.cards.get(key)!.pose, standing.eye, rayThrough(standing, viewport, screen));
+    return { kind: 'card', key, ...(onPip && { part: 'counters' as const }) };
   }
 
   cardsAt(screen: Point): string[] {

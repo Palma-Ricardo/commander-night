@@ -82,7 +82,7 @@ export class CardActor {
   private view2d: CardView2D | undefined;
   private texture: Texture;                          // the face; also what sizes the card
   private highlightSpec: HighlightSpec | undefined;
-  private chrome: CardChrome = { counters: [], tapped: false, faceDown: false };
+  private chrome: CardChrome = { counters: false, tapped: false, faceDown: false };
   private chromeSig = '';                            // guards chrome rebuilds (like highlight)
   private readonly from = spot();
   private readonly current = spot();
@@ -220,7 +220,7 @@ export class CardActor {
   private get texH(): number { return this.texture.height; }
 
   /** Work out the battlefield art-box overlays (design T4): a P/T badge for
-   *  creatures, a tap glyph when tapped. Only battlefield, face-up cards get chrome;
+   *  creatures, a pip for counters, a tap glyph when tapped. Only battlefield, face-up cards get chrome;
    *  the hand, stack and piles stay bare full-card faces. Guarded by a signature so
    *  the common no-change transition is a cheap string compare, and so `chrome` stays
    *  the same object until a view has something to rebuild. */
@@ -237,7 +237,7 @@ export class CardActor {
     const pt = artbox && card.types.includes('CREATURE')
       && card.power !== undefined && card.toughness !== undefined
       ? `${card.power}/${card.toughness}` : undefined;
-    const counters = artbox ? counterLabels(card.counters) : [];
+    const counters = artbox && (card.counters ?? []).some(c => c.count > 0);
     // A stack card's printed text box isn't always what's resolving (an ability's
     // source lists all its abilities; a modal spell lists all its modes), so we lay
     // the actual effect over the box — the ability's rules, or the chosen mode(s)
@@ -245,7 +245,7 @@ export class CardActor {
     const effect = p.zone === 'stack' && p.faceUp ? p.stackEffect : undefined;
     const effectSig = effect ? `${effect.label}~${effect.lines.join('¦')}` : '';
     const faceDown = !p.faceUp;
-    const sig = `${artbox}|${tapped}|${faceDown}|${w}x${h}|${pt ?? ''}|${counters.join('  ')}|${effectSig}`;
+    const sig = `${artbox}|${tapped}|${faceDown}|${w}x${h}|${pt ?? ''}|${counters}|${effectSig}`;
     if (sig === this.chromeSig) return;
     this.chromeSig = sig;
     this.stale = true;
@@ -764,21 +764,4 @@ function mixColor(a: number, b: number, t: number): number {
   const g = Math.round(ag + (bg - ag) * t);
   const bl = Math.round(ab + (bb - ab) * t);
   return (r << 16) | (g << 8) | bl;
-}
-
-/** Compact labels for a permanent's counters, one per kind — the buffed P/T is
- *  already on the badge, so this is the "why": `+1/+1` and `-1/-1` collapse to a
- *  signed pair, anything else (charge, loyalty, oil, …) reads as `N× name`. Empty ⇒
- *  no counter chrome. */
-function counterLabels(counters: Card['counters']): string[] {
-  if (counters === undefined) return [];
-  return counters
-    .filter(c => c.count !== 0)
-    .map(c => {
-      const n = c.name.toLowerCase();
-      if (n === '+1/+1') return `+${c.count}/+${c.count}`;
-      if (n === '-1/-1') return `−${c.count}/−${c.count}`;
-      const short = c.name.length > 8 ? c.name.slice(0, 8) : c.name;
-      return `${c.count}× ${short}`;
-    });
 }

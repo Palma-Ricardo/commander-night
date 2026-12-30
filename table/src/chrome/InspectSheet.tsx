@@ -1,11 +1,12 @@
 // The inspect sheet: one card, big, with the buttons that act on it. A right-click
-// on a card opens it. It has an explicit **Cast**, so casting without a drag stays two
+// on a card opens it, and so does a click on its counters' pip: it says what they are. It has an explicit **Cast**, so casting without a drag stays two
 // deliberate steps (Issues.txt #10), and it is the mana-ability menu the canvas never
 // had. Every button answers through the same router a felt click uses.
 
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 import { appScryfall, appStores } from '../app';
+import { counterNote } from '@night/core/state/counter-notes';
 import { affordanceFor, findObject } from '@night/core/state/selectors';
 import { answerObject, objectClick } from './interact';
 import { closeInspect, inspectStore } from './inspect-store';
@@ -43,6 +44,7 @@ export function InspectSheet() {
   if (id === undefined || card === undefined) return null;
 
   const aff = affordanceFor(prompt, id);
+  const counters = (card.counters ?? []).filter(c => c.count > 0);
   const buttons = inspectButtons(aff, prompt.inflight);
   const actionTexts = aff?.kind === 'action' || aff?.kind === 'manaOnly'
     ? aff.actions.map(a => a.text).filter(t => t.length > 0) : [];
@@ -69,6 +71,18 @@ export function InspectSheet() {
         </div>
         <div className="inspect-side">
           <div className="inspect-name">{card.name}</div>
+          {counters.length > 0 && (
+            <ul className="inspect-counters">
+              {counters.map(({ name, count }) => {
+                const note = counterNote(name);
+                return (
+                  <li key={name} className="inspect-counter">
+                    <b>{`${count} × ${name}`}</b>{note !== undefined && <span>{note}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {card.text.length > 0 && (
             <div className="inspect-oracle">
               {card.text.map((l, i) => <p key={i}><ManaText text={l} /></p>)}

@@ -41,6 +41,15 @@ describe('corners', () => {
 });
 
 describe('hitCard', () => {
+  it('says where, from the middle of the card as it is read', () => {
+    const lying: Placed = { ...LYING, x: 1000, y: 800, rotation: Math.PI / 2, w: 100, h: 140 };
+    const eye = { x: 1000, y: 500, z: 800 };
+    // Turned right, its right border is on the near side of the table.
+    const { at, front } = hitCard(lying, eye, { x: 20 / 500, y: -1, z: 40 / 500 })!;
+    expect(front).toBe(true);
+    expect([at.x, at.y]).toEqual([expect.closeTo(40, 9), expect.closeTo(-20, 9)]);
+  });
+
   const EYE: Vec3 = { x: 1300, y: 900, z: 2000 };
   const standing = card({ height: 300, yaw: 0.3, pitch: -0.4, rotation: 0.2 });
   const toward = (p: Vec3, eye = EYE): Vec3 => ({ x: (p.x - eye.x) / 500, y: (p.y - eye.y) / 500, z: (p.z - eye.z) / 500 });
@@ -50,16 +59,16 @@ describe('hitCard', () => {
     ({ x: center.x + (c.x - center.x) * part, y: center.y + (c.y - center.y) * part, z: center.z + (c.z - center.z) * part });
 
   it('is at the center and just inside each corner, and not just outside', () => {
-    expect(hitCard(standing, EYE, toward(center))).toEqual({ front: true });
+    expect(hitCard(standing, EYE, toward(center))).toMatchObject({ front: true });
     for (const c of corners(standing)) {
-      expect(hitCard(standing, EYE, toward(along(c, 0.999)))).toEqual({ front: true });
+      expect(hitCard(standing, EYE, toward(along(c, 0.999)))).toMatchObject({ front: true });
       expect(hitCard(standing, EYE, toward(along(c, 1.001)))).toBeUndefined();
     }
   });
 
   it('tells the back from the front', () => {
     const eye = { x: 1200, y: 400, z: -500 };
-    expect(hitCard(standing, eye, toward(center, eye))).toEqual({ front: false });
+    expect(hitCard(standing, eye, toward(center, eye))).toMatchObject({ front: false });
   });
 
   it('is nothing for a card behind the eye, or edge on', () => {

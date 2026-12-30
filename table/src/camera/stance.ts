@@ -2,7 +2,7 @@
 // and from that its corners and what a ray meets. No Pixi here, as in pose.ts, whose axes
 // these are: a card with a camera's yaw and pitch is square to that camera.
 
-import type { Size, Transform } from '../layout/types';
+import type { Point, Size, Transform } from '../layout/types';
 import { basis, focalOf, NEAR, project, rayThrough, type CameraPose, type Vec3 } from './pose';
 
 export interface Stance {
@@ -39,9 +39,9 @@ export function corners(card: Placed): [Vec3, Vec3, Vec3, Vec3] {
 
 const dot = (a: Vec3, b: Vec3): number => a.x * b.x + a.y * b.y + a.z * b.z;
 
-/** Where a ray meets the card, and from which side. The ray goes from `eye` as
+/** Where a ray meets the card, from its center as it is read, and from which side. The ray goes from `eye` as
  *  `rayThrough` gives it, one unit deep; nearer than `NEAR` nothing is drawn, or hit. */
-export function hitCard(card: Placed, eye: Vec3, ray: Vec3): { front: boolean } | undefined {
+export function hitCard(card: Placed, eye: Vec3, ray: Vec3): { front: boolean; at: Point } | undefined {
   const { right, up, forward } = basis(card);   // it is read looking along `forward`
   const center = { x: card.x - eye.x, y: card.height - eye.y, z: card.y - eye.z };
   const facing = dot(ray, forward);
@@ -51,7 +51,7 @@ export function hitCard(card: Placed, eye: Vec3, ray: Vec3): { front: boolean } 
   const across = dot(off, right), down = -dot(off, up);
   const cos = Math.cos(card.rotation), sin = Math.sin(card.rotation);
   const a = across * cos + down * sin, b = down * cos - across * sin;
-  return Math.abs(a) <= card.w / 2 && Math.abs(b) <= card.h / 2 ? { front: facing > 0 } : undefined;
+  return Math.abs(a) <= card.w / 2 && Math.abs(b) <= card.h / 2 ? { front: facing > 0, at: { x: a, y: b } } : undefined;
 }
 
 /** How far from the eye a card in the pointer's hold is: less than any preset's height, so

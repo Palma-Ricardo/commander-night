@@ -23,7 +23,7 @@ const FACE = { w: 200, h: 280 };
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
   x: 0, y: 0, rotation: 0, facing: 0, scale: 1, restScale: 1, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: Texture.WHITE, tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
-  chrome: { counters: [], tapped: false, faceDown: false }, ...over,
+  chrome: { counters: false, tapped: false, faceDown: false }, ...over,
 });
 
 describe('a card\u2019s quad', () => {

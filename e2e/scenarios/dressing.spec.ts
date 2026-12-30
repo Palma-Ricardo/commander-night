@@ -128,6 +128,27 @@ test('a rest on a card opens its details, leaving closes them, and Alt needs no 
   await expect(preview(page)).toHaveCount(0);
 });
 
+test('a click on the pip of a card with counters opens the sheet, which lists them', async ({ page }) => {
+  await openScenario(page, 'dressing');
+  const beetle = (await card(page, 'Clockwork Beetle', MINE)).id;
+  await pointOn(page, beetle);   // it lies still, and nothing covers it
+  const { left, top, width, height } = (await actorOf(page, beetle)).screen!;
+  // The pip is 26 of the 200 texture px that the card is wide, against its right border.
+  const pip = { x: left + width * (1 - 13 / 200), y: top + height / 2 };
+  const sheet = page.locator('[data-testid="inspect-sheet"]');
+  const promptId = (await snapshot(page))!.promptId;
+
+  await expect(sheet).toHaveCount(0);
+  await page.mouse.move(pip.x, pip.y);
+  await expect.poll(() => page.evaluate(() => document.querySelector('canvas')!.style.cursor)).toBe('pointer');
+  await page.mouse.click(pip.x, pip.y);
+  await expect(sheet.locator('.inspect-name')).toHaveText('Clockwork Beetle');
+  await expect(sheet.locator('.inspect-counter')).toHaveText(['2 × +1/+1It gets +1/+1 for each.']);
+  expect((await snapshot(page))!.promptId, 'nothing was answered').toBe(promptId);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+});
+
 test('the stack hides behind its tab, stays hidden over a reload, and shows itself for a target', async ({ page }) => {
   await openScenario(page, 'dressing');
   // With every Island tapped Auto Pass would let the spells resolve.

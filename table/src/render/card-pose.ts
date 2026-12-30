@@ -18,8 +18,8 @@ export interface CardChrome {
   ptEdge?: number;
   /** Nothing sets this yet. */
   damaged?: boolean;
-  /** One label per counter kind, already worded for the plate. */
-  counters: readonly string[];
+  /** Whether there are any counters on it: they show as one pip. */
+  counters: boolean;
   /** Whether the tap glyph shows. A face-down permanent dims but has no glyph. */
   tapped: boolean;
   faceDown: boolean;

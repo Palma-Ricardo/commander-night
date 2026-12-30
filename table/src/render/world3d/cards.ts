@@ -5,10 +5,11 @@
 
 import { FlatMaterial, Mesh3D, Quaternion, Vector3, type Container3D, type PlaneGeometry } from '@pixi/3d';
 import { Container, Graphics, Rectangle, Sprite, Text, Texture, type Renderer } from 'pixi.js';
-import { project, type CameraPose, type Projected } from '../../camera/pose';
-import { corners, type Placed } from '../../camera/stance';
+import { project, type CameraPose, type Projected, type Vec3 } from '../../camera/pose';
+import { corners, hitCard, type Placed } from '../../camera/stance';
 import type { Point, Rect, Size } from '../../layout/types';
-import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
+import { rectContains } from '../../scene/interaction';
+import { badges, CAST_GLOW, PIP_EDGE, pipRect, RING_BANDS, type Badge } from '../card-chrome';
 import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
 import { FREE_TREE } from '../free';
 import {
@@ -364,13 +365,28 @@ function lay(tile: Mesh3D, { x, y, z, turn }: Omit<At, 'yaw' | 'sx' | 'sz'>, w: 
   tile.scale.set(w, h, 1);
 }
 
-/** Put a badge on the card itself, by its `corner`. `rect` is its picture's place on the
- *  card, in texture px from the middle. */
-function layBadge(tile: Mesh3D, card: At, rect: Rect, corner: Point, { scale, texture }: CardPose): void {
-  const right = rect.x + rect.w / 2 + corner.x * (card.sx / scale - texture.width) / 2;
-  const down = rect.y + rect.h / 2 + corner.y * (card.sz / scale - texture.height) / 2;
-  const off = new Vector3(right * scale, -down * scale, 0).applyQuaternion(card.turn);
-  lay(tile, { x: card.x + off.x, y: card.y + off.y, z: card.z + off.z, turn: card.turn }, rect.w * scale, rect.h * scale);
+/** Where a badge is on the card, in table units from its middle. It goes with its `corner`
+ *  when the card is stretched, and keeps its size. `rect` is its place on the card as it is
+ *  at rest, in texture px. */
+function badgeRect({ scale, stretch, texture }: CardPose, rect: Rect, corner: Point): Rect {
+  return {
+    x: scale * (rect.x + corner.x * texture.width * (stretch.x - 1) / 2),
+    y: scale * (rect.y + corner.y * texture.height * (stretch.y - 1) / 2),
+    w: scale * rect.w, h: scale * rect.h,
+  };
+}
+
+function layBadge(tile: Mesh3D, card: At, rect: Rect, corner: Point, pose: CardPose): void {
+  const { x, y, w, h } = badgeRect(pose, rect, corner);
+  const off = new Vector3(x + w / 2, -(y + h / 2), 0).applyQuaternion(card.turn);
+  lay(tile, { x: card.x + off.x, y: card.y + off.y, z: card.z + off.z, turn: card.turn }, w, h);
+}
+
+/** Whether a ray from `eye` meets the front of the card on its pip. */
+export function meetsPip(pose: CardPose, eye: Vec3, ray: Vec3): boolean {
+  if (!pose.chrome.counters) return false;
+  const hit = hitCard(placed(pose), eye, ray);
+  return hit?.front === true && rectContains(badgeRect(pose, pipRect(pose.texture.width), PIP_EDGE), hit.at);
 }
 
 function show(piece: Piece | undefined, visible: boolean): void {

@@ -58,6 +58,7 @@ export { SEAT_COLORS, seatColor, seatColorNumber } from './state/seat-colors';
 // What the card details panel says about an object
 export { cardDetails } from './state/card-details';
 export type { DetailLine } from './state/card-details';
+export { counterNote } from './state/counter-notes';
 
 // Sound cues for a batch of game events
 export { soundCues } from './state/sound-cues';

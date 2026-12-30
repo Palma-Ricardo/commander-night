@@ -22,7 +22,7 @@ standInCanvas();
 const VP: Size = { w: 1600, h: 900 };
 const FACE: Size = { w: 200, h: 184 };
 const image = (w = FACE.w, h = FACE.h): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
-const bare: CardChrome = { counters: [], tapped: false, faceDown: false };
+const bare: CardChrome = { counters: false, tapped: false, faceDown: false };
 
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
   x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
@@ -145,7 +145,7 @@ describe('a card', () => {
     const full = pose({
       alpha: 0.5, fade: 0.5, flash: 1, glow: { color: 0x111111, amount: 0.5 },
       highlight: { color: 0x222222, width: 1, pulse: 1, fill: 0.2 },
-      chrome: { ...bare, pt: '2/2', counters: ['+1/+1'], tapped: true },
+      chrome: { ...bare, pt: '2/2', counters: true, tapped: true },
     });
     world.putCard('a', full);
     expect(drawn().map(d => [d.material.baseColor, d.material.alpha])).toEqual([
@@ -224,7 +224,7 @@ describe('the painter’s order', () => {
     const { world, drawn } = mount();
     const keys = Array.from({ length: 500 }, (_, i) => `k${i}`);
     world.setCardOrder(keys);
-    const chrome = { ...bare, pt: '1/1', counters: ['1'], tapped: true };
+    const chrome = { ...bare, pt: '1/1', counters: true, tapped: true };
     for (const k of [keys[0]!, keys[499]!]) world.putCard(k, pose({ chrome }));
     const orders = drawn().map(d => d.order);
     expect(Math.min(...orders)).toBeGreaterThanOrEqual(ORDER.cards);

@@ -35,7 +35,7 @@ describe('CardActor.pose', () => {
       height: 0, yaw: 0, pitch: -Math.PI / 2, layer: 0,
       stretch: { x: 1, y: 1 }, texture, tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
       glow: undefined, highlight: undefined,
-      chrome: { pt: '2/2', ptEdge: identityColor(bear), counters: [], tapped: false, faceDown: false, stackEffect: undefined },
+      chrome: { pt: '2/2', ptEdge: identityColor(bear), counters: false, tapped: false, faceDown: false, stackEffect: undefined },
     });
   });
 
@@ -114,16 +114,18 @@ describe('CardActor.pose', () => {
     expect(actor.pose().y).toBeCloseTo(400 - 20 * f, 6);
   });
 
-  it('words the chrome: counters by kind, a stack effect, nothing on a face-down card', () => {
+  it('says what the chrome is: whether there are counters, a stack effect, nothing on a face-down card', () => {
     const counters = [{ name: '+1/+1', count: 2 }, { name: 'charge', count: 3 }, { name: 'oil', count: 0 }];
     const land = mkCard('Mine', ['LAND'], { power: '0', toughness: '0', counters });
     const chrome = actorAt(at(), land).pose().chrome;
-    expect(chrome.counters).toEqual(['+2/+2', '3× charge']);
+    expect(chrome.counters).toBe(true);
+    const spent = mkCard('Mine', ['LAND'], { counters: [{ name: 'oil', count: 0 }] });
+    expect(actorAt(at(), spent).pose().chrome.counters).toBe(false);
     expect(chrome.pt).toBeUndefined();
 
     const stackEffect = { label: 'ABILITY', lines: ['Draw a card.'] };
     expect(actorAt(at({ zone: 'stack', stackEffect }), bear).pose().chrome)
-      .toMatchObject({ stackEffect, counters: [], tapped: false });
+      .toMatchObject({ stackEffect, counters: false, tapped: false });
 
     const hidden = actorAt(at({ faceUp: false, tapped: true })).pose();
     expect(hidden.chrome).toMatchObject({ faceDown: true, tapped: false });
@@ -144,7 +146,7 @@ describe('CardActor.pose', () => {
 
     actor.card = mkCard('Rock', ['ARTIFACT'], { counters: [{ name: 'charge', count: 1 }] });
     actor.setTexture(texture);
-    expect(actor.pose().chrome.counters).toEqual(['1× charge']);
+    expect(actor.pose().chrome.counters).toBe(true);
     expect(actor.needsRender).toBe(true);
   });
 });

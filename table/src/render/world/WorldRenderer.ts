@@ -11,9 +11,10 @@ import type { Projector } from '../../scene/interaction';
 import type { CardPose } from '../card-pose';
 import type { Quad } from './geometry';
 
-/** What is under a point of the screen: a card, else the bare table (`at` in table
+/** What is under a point of the screen: a card (`part` says that it is the card's pip of
+ *  counters), else the bare table (`at` in table
  *  coordinates). Furniture is no hit of its own: the scene reads it from `at`. */
-export type WorldHit = { kind: 'card'; key: string } | { kind: 'felt'; at: Point };
+export type WorldHit = { kind: 'card'; key: string; part?: 'counters' } | { kind: 'felt'; at: Point };
 
 export interface WorldRenderer extends Projector {
   /** Everything the renderer draws; the bottom of the stage. The scene listens for the

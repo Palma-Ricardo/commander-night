@@ -161,8 +161,8 @@ export class TableScene implements DirectorSink {
   private feltOrder: readonly string[] = [];
   /** The card on the table the pointer was last reported over. */
   private worldOver: string | undefined;
-  /** What each button pressed on the table went down on. */
-  private readonly worldPresses = new Map<string, string>();
+  /** What each button pressed on the table went down on, and whether on a card's pip. */
+  private readonly worldPresses = new Map<string, { on: string; pip: boolean }>();
   private readonly commanders = new CommanderMemo();
   /** What each placard shows, as of the last furniture refresh. */
   private placards: NightScene['placards'] = [];
@@ -366,7 +366,7 @@ export class TableScene implements DirectorSink {
   /** I dragged a hand card to another slot; `order` is the whole hand as it now lies. */
   onReorderHand?: (order: Id[]) => void;
   onObjectHover?: (objectId: Id | undefined, anchor?: ScreenAnchor) => void;
-  /** Open the inspect sheet on a right-clicked card. */
+  /** Open the inspect sheet on a card: right-clicked, or clicked on its counters' pip. */
   onInspect?: (objectId: Id, card?: Card) => void;
   /** A click on a graveyard/exile pile (its top card or its footprint) that no
    *  prompt affordance consumed — the chrome wires this to the §4.4 browse fan. */
@@ -1498,18 +1498,20 @@ export class TableScene implements DirectorSink {
     const inFan = (actor: CardActor): boolean => this.handMirrors.has(actor.key);
     const hitName = (hit: WorldHit | undefined): string | undefined =>
       hit?.kind === 'card' ? `card:${hit.key}` : hit?.kind;
+    const onPip = (hit: WorldHit | undefined): boolean => hit?.kind === 'card' && hit.part === 'counters';
     /** What a tap or right-click is on, if it was pressed there. */
     const clicked = (e: FederatedPointerEvent): WorldHit | undefined => {
       const hit = hitBy(e);
-      return hitName(hit) === this.worldPresses.get(pressOf(e)) ? hit : undefined;
+      return hitName(hit) === this.worldPresses.get(pressOf(e))?.on ? hit : undefined;
     };
 
     view.on('pointerdown', (e: FederatedPointerEvent) => {
       const hit = hitBy(e);
       if (hit === undefined) return;
-      this.worldPresses.set(pressOf(e), hitName(hit)!);
       const actor = cardOf(hit);
-      if (actor !== undefined) this.handleActorDown(actor, e, false, inFan(actor));
+      const pip = onPip(hit) && actor !== undefined && this.placardOver(actor, e.global) === undefined;
+      this.worldPresses.set(pressOf(e), { on: hitName(hit)!, pip });
+      if (actor !== undefined) this.handleActorDown(actor, e, false, inFan(actor), pip);
       else this.dragSwallowsTap = this.quickTapPicked !== undefined;
     });
     view.on('rightclick', (e: FederatedPointerEvent) => {   // Pixi's `pointertap` follows it
@@ -1518,23 +1520,26 @@ export class TableScene implements DirectorSink {
     });
     view.on('pointertap', (e: FederatedPointerEvent) => {
       const hit = clicked(e);
+      const pip = this.worldPresses.get(pressOf(e))?.pip === true;
       this.worldPresses.delete(pressOf(e));
       const actor = cardOf(hit);
-      if (actor !== undefined) this.handleActorTap(actor, e);
+      // A press on the pip is never the card's own click, wherever it ends.
+      if (actor !== undefined && pip) { if (!this.tapIsSpent(e) && onPip(hit)) this.inspectActor(actor); }
+      else if (actor !== undefined) this.handleActorTap(actor, e);
       else if (hit?.kind === 'felt') this.handleFeltTap(e);
     });
 
-    const moveOnto = (hit: CardActor | undefined, e: FederatedPointerEvent): void => {
-      const actor = this.look.active ? undefined : hit;   // so the card there is new when it ends
-      view.cursor = actor?.clickable === true ? 'pointer' : 'default';   // Pixi reads it after this
+    const moveOnto = (hit: WorldHit | undefined, e: FederatedPointerEvent): void => {
+      const actor = this.look.active ? undefined : cardOf(hit);   // so the card there is new when it ends
+      view.cursor = actor !== undefined && (actor.clickable || onPip(hit)) ? 'pointer' : 'default';   // Pixi reads it after this
       if (actor?.key === this.worldOver) return;
       const left = this.worldOver !== undefined ? this.actors.get(this.worldOver) : undefined;
       this.worldOver = actor?.key;
       if (left !== undefined) this.handleActorOut(left);
       if (actor !== undefined) this.handleActorOver(actor, e, inFan(actor));
     };
-    view.on('pointerover', (e: FederatedPointerEvent) => moveOnto(cardOf(hitBy(e)), e));
-    view.on('pointermove', (e: FederatedPointerEvent) => moveOnto(cardOf(hitBy(e)), e));
+    view.on('pointerover', (e: FederatedPointerEvent) => moveOnto(hitBy(e), e));
+    view.on('pointermove', (e: FederatedPointerEvent) => moveOnto(hitBy(e), e));
     view.on('pointerout', (e: FederatedPointerEvent) => moveOnto(undefined, e));
   }
 
@@ -1819,20 +1824,30 @@ export class TableScene implements DirectorSink {
     }
   }
 
+  /** Whether a tap on a card is no click of its own: it ends a drag, or Quick Tap has it. */
+  private tapIsSpent(e: FederatedPointerEvent): boolean {
+    if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return true; }
+    return this.quickTapPicked !== undefined
+      || e.button === 2;   // Pixi taps for the right button too; `rightclick` inspects
+  }
+
+  /** The player asked for whose placard lies over a card on the table at a screen point. */
+  private placardOver(actor: CardActor, p: Point): Id | undefined {
+    return actor.space === 'world' && !inPile(actor.placement) && this.currentPrompt?.inflight !== true
+      ? this.placardTargetAt(p) : undefined;
+  }
+
   /** `onMirror`: it was tapped on the screen, though it lies on the table. */
   private handleActorTap(actor: CardActor, e: FederatedPointerEvent, onMirror = false): void {
-    if (this.dragSwallowsTap) { this.dragSwallowsTap = false; return; }
+    if (this.tapIsSpent(e)) return;
     if (actor.space === 'world' && isHandCard(actor)) return;   // held: its release answers
-    if (this.quickTapPicked !== undefined) return;
-    if (e.button === 2) return;   // Pixi taps for the right button too; `rightclick` inspects
     // A placard lies over the cards on the felt, so its player is what was clicked. The
     // pile lies over the placards: a card seen there is the one clicked, even if the ask
     // is only for the player beneath it. A click that means nothing can be made again, an
     // answer the player did not see coming can't. One on its way out of the pile gives the
     // click to the player though it is drawn over them: like picking, this goes by where
     // the card belongs, not by where it still is.
-    const player = actor.space === 'world' && !onMirror && !inPile(actor.placement) && this.currentPrompt?.inflight !== true
-      ? this.placardTargetAt(e.global) : undefined;
+    const player = onMirror ? undefined : this.placardOver(actor, e.global);
     if (player !== undefined) {
       // After a drag the release answers (endDrag, which runs next), so not twice.
       if (this.drag?.moved !== true) this.onObjectClick?.(player);
@@ -2031,8 +2046,10 @@ export class TableScene implements DirectorSink {
 
   /** A press on any card. Records the pointer from the press itself: a pen or finger may
    *  deliver no pointermove before it, and a drag starts from `pointer`. Then arms the
-   *  drags; a card in the carousel has none. */
-  private handleActorDown(actor: CardActor, e: FederatedPointerEvent, carousel: boolean, inFan = false): void {
+   *  drags; a card in the carousel has none, nor does the pip of a card's counters. */
+  private handleActorDown(
+    actor: CardActor, e: FederatedPointerEvent, carousel: boolean, inFan = false, onPip = false,
+  ): void {
     // A press while something is still being dragged means its release got lost. That
     // press only ends the drag.
     const stale = this.drag?.moved === true;
@@ -2047,7 +2064,7 @@ export class TableScene implements DirectorSink {
     }
     if (e.button !== 0 || actor.objectId === undefined) return;   // right button: rightclick inspects
     this.press = actor.key;
-    if (!carousel) this.maybeBeginDrag(actor, inFan);
+    if (!carousel && !onPip) this.maybeBeginDrag(actor, inFan);
   }
 
   /** Pixi reports one wherever the button went down and up on the same card, however far
@@ -2056,7 +2073,7 @@ export class TableScene implements DirectorSink {
     if (!this.look.moved) this.inspectActor(actor);
   }
 
-  /** Open the inspect sheet on a face-up card (right-click). */
+  /** Open the inspect sheet on a face-up card. */
   private inspectActor(actor: CardActor): void {
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
     this.hidePreview();
