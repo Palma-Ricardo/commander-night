@@ -99,7 +99,7 @@ function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Elemen
 
       // The camera lives in the scene/director; mirror its view + follow-state
       // into a store so the compass minimap + override badge track it (§7.3).
-      scene.onCameraView = (view, following) => setCameraHud(view, following);
+      scene.onCameraView = (view, following, free) => setCameraHud(view, following, free);
 
       const sounds = createSoundBoard(pixiPlayer, () => performance.now());
       const syncSounds = (): void => {

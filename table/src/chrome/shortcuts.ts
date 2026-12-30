@@ -12,6 +12,8 @@
 //  • Tab — ping the card or table point under the pointer (protocol §10.1), also
 //    after the game is over, when the resolver above answers nothing.
 //  • T — show or hide the chat panel, likewise still live after the game.
+//  • Look — W A S D by position, while the right mouse button is held on the 3D table,
+//    fly its camera instead of anything below or above.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the manual pin back to following the active player.
 //
@@ -167,6 +169,7 @@ export function createKeyHandlers() {
     keydown(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
+      if (getActiveScene()?.lookKey(e.code, true) === true) { e.preventDefault(); return; }
       const { fullControlHeld } = appStores.controls.getState();
       if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
         if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
@@ -183,6 +186,7 @@ export function createKeyHandlers() {
       else onShortcut(e);
     },
     keyup(e: KeyboardEvent): void {
+      getActiveScene()?.lookKey(e.code, false);   // wherever it lands, or the key would stay down
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'up', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
       if (e.key.toLowerCase() === 'q') {

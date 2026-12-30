@@ -46,12 +46,14 @@ import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
 import { camera, sameShot, type CameraView } from '../camera/camera';
-import type { CameraPose, CameraShot } from '../camera/pose';
+import type { CameraShot } from '../camera/pose';
+import { EYE_BOUNDS } from '../render/world3d/room-bounds';
 import { Director, type DirectorSink } from './Director';
 import { buildFurniture, CommanderMemo, isOut } from './furniture';
 import { measureLabel } from './FurnitureLabels';
 import { classifyPress, isTouchPointer, type PressVerdict } from './gesture';
 import { layoutKeyed, type StackLinks } from './keys';
+import { LookGesture } from './look';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, HOVER_DWELL_MS, PAGE_TURN_MS } from '../tuning';
 import { handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, stackAnchor, type HandFan } from '../layout/screen';
@@ -211,8 +213,8 @@ export class TableScene implements DirectorSink {
   // in the frame loop, re-resolving actors by id so a replaced actor is a no-op.
   private timers: { left: number; fn: () => void }[] = [];
   private reducedMotion = false;
-  /** The harness's own pose for the 3D table (`setPose`), over whatever the director shows. */
-  private heldPose: CameraPose | undefined;
+  /** The held right button, flying the 3D table's camera. */
+  private readonly look = new LookGesture();
   /** What the last `paint` drew from, so `frame` can skip a still table. */
   private painted: PaintedInputs | undefined;
   /** Raised by a change `needsPaint` can't see by comparing (dimming, the pile). */
@@ -343,7 +345,7 @@ export class TableScene implements DirectorSink {
   /** Raised when the camera view or its follow-state changes, so the chrome's
    *  compass minimap + override badge (camera-store) can mirror where the lens
    *  points (§7.3). Fired from the frame loop, deduped on an actual change. */
-  onCameraView?: (view: CameraView, following: boolean) => void;
+  onCameraView?: (view: CameraView, following: boolean, free: boolean) => void;
   private lastCamSig = '';
 
   /** With `'3d'`, the table is still drawn in 2D if the 3D one can't start. */
@@ -406,19 +408,38 @@ export class TableScene implements DirectorSink {
     this.director = new Director(this, {
       viewport: this.size, reducedMotion, facing: seat => this.facingOfSeat(seat),
     });
-    this.app.ticker.add(t => this.director.tick(t.deltaMS));
+    this.app.ticker.add(t => {
+      this.tick(t.deltaMS);
+      this.app.canvas.classList.toggle('looking', this.look.moved);
+    });
 
     // Track the pointer in the renderer's own (screen) coords — the space card bounds
     // are reported in — so the per-frame hover backstop can hit-test against it.
     // Leaving the canvas dismisses any hover; the DOM preview holds itself open if
     // the pointer crossed onto it (hover.ts grace).
     const canvas = this.app.canvas;
-    const onMove = (e: PointerEvent): void => {
+    const pointOf = (e: PointerEvent): Point => {
       const r = canvas.getBoundingClientRect();
-      this.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
-      this.buttonHeld = e.buttons !== 0;   // also catches a release that got lost
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
-    const onDown = (): void => this.handlePointerDown();
+    const onMove = (e: PointerEvent): void => {
+      this.pointer = pointOf(e);
+      this.buttonHeld = e.buttons !== 0;   // also catches a release that got lost
+      this.lookMove(e, this.pointer);
+      // From here on over the panels and past the window's edge too.
+      if (this.look.moved && !canvas.hasPointerCapture(e.pointerId)) canvas.setPointerCapture(e.pointerId);
+    };
+    // The browser's menu belongs to the press that opens it: some systems ask for it on
+    // the press, others on the release, which after a look can be over any panel.
+    let lookPress = false;
+    const onAnyDown = (): void => { lookPress = false; };
+    const onAnyMenu = (e: Event): void => { if (lookPress) e.preventDefault(); };
+    const onDown = (e: PointerEvent): void => {
+      this.handlePointerDown();
+      lookPress = e.button === 2 && this.lookDown(e, pointOf(e));
+      // Its keys would go into a text field that has the focus.
+      if (lookPress) (document.activeElement as HTMLElement | null)?.blur();
+    };
     // Pointer left the canvas entirely (to the log panel, off-window). Clearing the
     // tracked position makes the next verifyHover drop both the lift and the preview.
     const onLeave = (): void => { this.pointer = undefined; };
@@ -430,9 +451,10 @@ export class TableScene implements DirectorSink {
       this.buttonHeld = false;
       this.endDrag(e);
       this.press = undefined;
+      this.endLook();   // Pixi's `rightclick` has come by now, and asked it
       if (isTouchPointer(e.pointerType)) this.pointer = undefined;
     };
-    const onCancel = (): void => { this.buttonHeld = false; this.interrupt(); };
+    const onCancel = (): void => { this.buttonHeld = false; this.endLook(); this.interrupt(); };
     // The canvas never shows the browser's context menu: right-click inspects a
     // card (rightclick on the actor), and a touch long-press is ours too.
     const onContextMenu = (e: Event): void => e.preventDefault();
@@ -448,12 +470,19 @@ export class TableScene implements DirectorSink {
     // missing the same way, so blur ends the drag too.
     const onKeyDown = (e: KeyboardEvent): void => { if (e.altKey) this.setAltHeld(true); };
     const onKeyUp = (e: KeyboardEvent): void => { if (!e.altKey) this.setAltHeld(false); };
-    const onBlur = (): void => { this.buttonHeld = false; this.setAltHeld(false); this.interrupt(); };
+    const onBlur = (): void => {
+      this.buttonHeld = false;
+      this.setAltHeld(false);
+      this.endLook();
+      this.interrupt();
+    };
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('pointerdown', onAnyDown, true);
+    window.addEventListener('contextmenu', onAnyMenu, true);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKeyDown);
@@ -465,6 +494,8 @@ export class TableScene implements DirectorSink {
       canvas.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('pointerdown', onAnyDown, true);
+      window.removeEventListener('contextmenu', onAnyMenu, true);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKeyDown);
@@ -545,7 +576,7 @@ export class TableScene implements DirectorSink {
     const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
       this.handFan.offset, this.shownHandOrder(), this.stackShown, this.renderer === '3d');
     const seats = seatLayouts(to);
-    const shot = this.shotNow();                          // §6.2: camera at start
+    const shot = this.director.cameraShot();              // §6.2: camera at start
     this.world.setCamera(shot, size);
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
@@ -655,8 +686,7 @@ export class TableScene implements DirectorSink {
     this.world.frame(0);
   }
 
-  frame(dtMs: number, directed: CameraShot): void {
-    const shot = this.posed(directed);
+  frame(dtMs: number, shot: CameraShot): void {
     for (const a of this.actors.values()) a.update(dtMs);
     for (const a of this.carouselActors.values()) a.update(dtMs);
     this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
@@ -757,10 +787,11 @@ export class TableScene implements DirectorSink {
    *  (deduped on a combined signature — the frame loop runs every tick). */
   private emitCameraView(viewKey: string): void {
     const following = this.director.isFollowing();
-    const sig = `${viewKey}|${following}`;
+    const free = this.director.isFree();
+    const sig = `${viewKey}|${following}|${free}`;
     if (sig === this.lastCamSig) return;
     this.lastCamSig = sig;
-    this.onCameraView?.(this.director.cameraView(), following);
+    this.onCameraView?.(this.director.cameraView(), following, free);
   }
 
   // ── §9 animation catalogue: events → juice ───────────────────────────────────
@@ -1165,7 +1196,7 @@ export class TableScene implements DirectorSink {
     view.on('pointertap', (e: FederatedPointerEvent) => this.handleActorTap(actor, e));
     view.on('pointerover', (e: FederatedPointerEvent) => this.handleActorOver(actor, e));
     view.on('pointerout', () => this.handleActorOut(actor));
-    view.on('rightclick', () => this.inspectActor(actor));
+    view.on('rightclick', () => this.handleRightClick(actor));
   }
 
   /** One listener for the whole table: Pixi says that the pointer is on it, the renderer
@@ -1200,7 +1231,7 @@ export class TableScene implements DirectorSink {
     });
     view.on('rightclick', (e: FederatedPointerEvent) => {   // Pixi's `pointertap` follows it
       const actor = cardOf(clicked(e));
-      if (actor !== undefined) this.inspectActor(actor);
+      if (actor !== undefined) this.handleRightClick(actor);
     });
     view.on('pointertap', (e: FederatedPointerEvent) => {
       const hit = clicked(e);
@@ -1210,7 +1241,8 @@ export class TableScene implements DirectorSink {
       else if (hit?.kind === 'felt') this.handleFeltTap(e);
     });
 
-    const moveOnto = (actor: CardActor | undefined, e: FederatedPointerEvent): void => {
+    const moveOnto = (hit: CardActor | undefined, e: FederatedPointerEvent): void => {
+      const actor = this.look.moved ? undefined : hit;   // so the card there is new when it ends
       view.cursor = actor?.clickable === true ? 'pointer' : 'default';   // Pixi reads it after this
       if (actor?.key === this.worldOver) return;
       const left = this.worldOver !== undefined ? this.actors.get(this.worldOver) : undefined;
@@ -1680,6 +1712,7 @@ export class TableScene implements DirectorSink {
   private handleWheel(e: WheelEvent): void {
     this.dwellMs = Math.min(this.dwellMs, 0);   // a spent rest stays spent
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+    if (this.look.wheel(delta)) { e.preventDefault(); return; }
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
       // panel (§9), so the lift *is* its preview. Otherwise any open preview
@@ -1775,6 +1808,12 @@ export class TableScene implements DirectorSink {
       setHandOffset(Math.min(Math.max(0, pr.rowStart + (pr.startX - x)), fan.maxOffset));
     }
     pr.lastX = x;
+  }
+
+  /** Pixi reports one wherever the button went down and up on the same card, however far
+   *  the pointer went in between. */
+  private handleRightClick(actor: CardActor): void {
+    if (!this.look.moved) this.inspectActor(actor);
   }
 
   /** Open the inspect sheet on a face-up card (long-press, touch tap, right-click). */
@@ -2059,23 +2098,16 @@ export class TableScene implements DirectorSink {
     if (this.feltOrder.includes(key)) this.orderFelt([...this.feltOrder.filter(k => k !== key), key]);
   }
 
-  /** The director's shot, or the harness's pose in its place. */
-  private posed(shot: CameraShot): CameraShot {
-    return this.heldPose === undefined ? shot : { ...shot, pose: this.heldPose };
-  }
-
-  private shotNow(): CameraShot { return this.posed(this.director.cameraShot()); }
-
   /** The table point under a screen point. Aimed first: between frames the director's
    *  camera may be ahead of the one last drawn with. */
   private tableAt(p: Point): Point | undefined {
-    this.world.setCamera(this.shotNow(), this.size);
+    this.world.setCamera(this.director.cameraShot(), this.size);
     return this.world.toWorld(p);
   }
 
   /** The screen point of a table point; aimed first, as `tableAt` is. */
   private screenAt(p: Point): Point | undefined {
-    this.world.setCamera(this.shotNow(), this.size);
+    this.world.setCamera(this.director.cameraShot(), this.size);
     return this.onScreen(p);
   }
 
@@ -2204,8 +2236,8 @@ export class TableScene implements DirectorSink {
    *  of the screen, so under the free camera a card on the table goes by its own outline. */
   private cardsForDrop(p: Point): CardActor[] {
     const all = [...this.actors.values()];
-    if (this.shotNow().pose === undefined) return all.filter(a => anchorContains(this.screenBounds(a), p));
-    this.world.setCamera(this.shotNow(), this.size);
+    if (this.director.cameraShot().pose === undefined) return all.filter(a => anchorContains(this.screenBounds(a), p));
+    this.world.setCamera(this.director.cameraShot(), this.size);
     return [
       ...all.filter(a => a.space === 'screen' && anchorContains(a.bounds(), p)),
       ...this.world.cardsAt(p).flatMap(key => this.actors.get(key) ?? []),
@@ -2237,6 +2269,7 @@ export class TableScene implements DirectorSink {
       if ((e.buttons & 1) !== 0) this.quickTapPick(actor);   // sweeping
       return;
     }
+    if (this.look.moved) return;
     if (this.drag?.moved === true) return;   // a dragged card crossing others pops nothing
     if (actor.objectId === undefined || !actor.placement.faceUp) return;
     // Hand cards read via the in-place raise (§9) — no corner preview, and no wait:
@@ -2285,6 +2318,7 @@ export class TableScene implements DirectorSink {
     if (held === this.altHeld) return;
     this.altHeld = held;
     if (!held) { if (!this.previewEarned) this.hidePreview(); return; }
+    if (this.look.moved) return;
     const key = this.pointerOverKey;
     if (key === undefined || key === this.previewActorKey || this.onPreviewPanel()) return;
     const actor = this.actors.get(key) ?? this.carouselActors.get(key);
@@ -2428,7 +2462,7 @@ export class TableScene implements DirectorSink {
   /** Whether the pointer is still on a card: in its box, or under the free camera, where a
    *  box can be far larger than the card, on the card itself. */
   private isOn(actor: CardActor, p: Point): boolean {
-    if (actor.space === 'screen' || this.shotNow().pose === undefined) {
+    if (actor.space === 'screen' || this.director.cameraShot().pose === undefined) {
       return anchorContains(this.screenBounds(actor), p);
     }
     const hit = this.world.pick(p);
@@ -2454,7 +2488,7 @@ export class TableScene implements DirectorSink {
    *  camera, only what the window shows of it. */
   private actorAnchor(actor: CardActor): ScreenAnchor | undefined {
     const box = this.screenBounds(actor);
-    if (box === undefined || actor.space === 'screen' || this.shotNow().pose === undefined) return box;
+    if (box === undefined || actor.space === 'screen' || this.director.cameraShot().pose === undefined) return box;
     return clipToWindow(box, this.size);
   }
 
@@ -2574,6 +2608,43 @@ export class TableScene implements DirectorSink {
     }
     this.director.keepVisible(pts);
   }
+
+  // ── the free camera: the right mouse button held on the 3D table ───────────────
+
+  /** A frame of the whole table. The look comes first, so the frame shows it. */
+  private tick(dtMs: number): void {
+    this.stepLook(dtMs);
+    this.director.tick(dtMs);
+  }
+
+  private stepLook(dtMs: number): void {
+    if (!this.look.moved) return;
+    this.hidePreview();
+    this.lowerHand();
+    const pose = this.look.step(dtMs, this.director.lookFrom(), EYE_BOUNDS);
+    if (pose !== undefined) this.director.setFreePose(pose);
+  }
+
+  /** A button went down on the canvas; whether a look may come of it. */
+  private lookDown(e: { button: number; pointerType: string }, p: Point): boolean {
+    if (this.renderer !== '3d' || e.button !== 2 || e.pointerType !== 'mouse') return false;
+    this.look.press(p);
+    return true;
+  }
+
+  private lookMove(e: { buttons: number }, p: Point): void {
+    const { moved } = this.look;
+    this.look.move(p, e.buttons);
+    if (moved && !this.look.held) this.lostCardAt = p;   // it has just ended
+  }
+
+  private endLook(): void {
+    if (this.look.moved) this.lostCardAt = this.pointer;   // see what card is there now
+    this.look.end();
+  }
+
+  /** A key went down or up, by its place on the keyboard; whether the look takes it. */
+  lookKey(code: string, down: boolean): boolean { return this.look.key(code, down); }
 
   /** The turn a seat is viewed with: from its own side on the 3D table. */
   private facingOfSeat(display: number): number {
@@ -2710,7 +2781,7 @@ export class TableScene implements DirectorSink {
       });
     }
     const view = this.director?.cameraView() ?? { kind: 'table' as const };
-    const { preset, pose } = this.director !== undefined ? this.shotNow() : { preset: camera({ kind: 'table' }, this.size) };
+    const { preset, pose } = this.director?.cameraShot() ?? { preset: camera({ kind: 'table' }, this.size) };
     return {
       actors,
       placards: this.placards,
@@ -2719,7 +2790,7 @@ export class TableScene implements DirectorSink {
       toScreen: p => this.screenAt(p),
       setPose: pose => {
         if (this.renderer !== '3d') return;
-        this.heldPose = pose && { ...pose, viewOffset: { x: 0, y: 0 } };
+        this.director.setFreePose(pose && { ...pose, viewOffset: { x: 0, y: 0 } });
       },
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
@@ -2727,6 +2798,7 @@ export class TableScene implements DirectorSink {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
         x: preset.x, y: preset.y, scale: preset.scale,
         ...(pose !== undefined && { pose: { eye: pose.eye, yaw: pose.yaw, pitch: pose.pitch, fovY: pose.fovY } }),
+        ...(this.director?.isFree() === true && { free: true }),
       },
     };
   }

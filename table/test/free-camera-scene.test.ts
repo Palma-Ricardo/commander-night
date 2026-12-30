@@ -1,0 +1,236 @@
+// Flying the camera over the 3D table, from the mouse and the keys to the pose, on a scene
+// in node. What `mount` listens for is reported here by calling what it calls.
+
+import { View3D } from '@pixi/3d';
+import type { GameState } from '@night/core';
+import { Texture, TextureSource } from 'pixi.js';
+import { describe, expect, it, vi } from 'vitest';
+import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
+import { CAMERA_SWING_MS, poseOf, type CameraPose } from '../src/camera/pose';
+import type { Point } from '../src/layout/types';
+import type { CardActor } from '../src/render/CardActor';
+import { World3D } from '../src/render/world3d/World3D';
+import type { RendererKind } from '../src/render/world3d/load';
+import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import { cardFace, mountScene, standInCanvas } from './scene-harness';
+
+standInCanvas();
+
+const VP = { w: 1920, h: 1080 };
+const image = (): Texture => new Texture({ source: new TextureSource({ width: 8, height: 8 }) });
+const world3d = (): World3D => new World3D({
+  bakeFelt: image, labelTexture: image, bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }), resolution: () => 1,
+}, () => new View3D({ width: VP.w, height: VP.h }));
+
+/** p1 is me. The hand is too long to show all of it. */
+const board = (active = 'p1'): GameState => {
+  const s = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, {
+    human: id === 'p1', battlefield: [mkPerm(id, { ...mkCreature(), id: `${id}-bear` })],
+  })), 'p1', { turn: { n: 1, activePlayerId: active, priorityPlayerId: active } });
+  s.me.hand = Array.from({ length: 30 }, (_, i) => mkCard(`h${i}`, ['CREATURE'], { id: `h${i}` }));
+  return s;
+};
+
+interface Glue {
+  pointer?: Point; pointerOverKey?: string; hoveredKey?: string; previewActorKey?: string;
+  lookDown(e: { button: number; pointerType: string }, p: Point): boolean;
+  lookMove(e: { buttons: number }, p: Point): void;
+  endLook(): void;
+  tick(dtMs: number): void;
+  handlePointerDown(): void;
+  handleWheel(e: object): void;
+  scrollHandBy(dir: number): boolean;
+}
+
+function fly(renderer: RendererKind = '3d') {
+  const t = mountScene(cardFace(), renderer === '3d' ? { renderer, world: world3d() } : {});
+  const calls = { onInspect: vi.fn(), onObjectClick: vi.fn(), onObjectHover: vi.fn(), onFocusSeat: vi.fn(), onCameraView: vi.fn() };
+  Object.assign(t.scene, calls);
+  const glue = t.scene as unknown as Glue;
+  t.scene.present(board());
+  t.scene.showTable();
+  const run = (ms: number): void => { for (let i = 0; i < ms; i += 16) glue.tick(16); };
+  run(1000);
+  const actor = (id: string): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
+  const middle = (id: string): Point => {
+    const { left, top, width, height } = t.boundsOf(actor(id));
+    return { x: left + width / 2, y: top + height / 2 };
+  };
+  const mouse = { button: 2, pointerId: 1, pointerType: 'mouse' };
+  let last: Point = { x: 0, y: 0 };
+  /** On a card, or on what is under the pointer on the table. In the order a browser and Pixi have it. */
+  const on = (type: string, p: Point, buttons: number, id?: string): void => {
+    const event = { ...mouse, buttons, global: p };
+    if (id !== undefined) t.emit(actor(id), type, event);
+    else t.inner.world.view.emit(type as 'pointerdown', event as never);
+  };
+  const press = (p: Point, id?: string): boolean => {
+    last = p;
+    glue.pointer = p;
+    on('pointerdown', p, 2, id);
+    glue.handlePointerDown();
+    return glue.lookDown(mouse, p);
+  };
+  const move = (p: Point, buttons = 2): void => {
+    last = p;
+    glue.pointer = p;
+    on('pointermove', p, buttons);
+    glue.lookMove({ buttons }, p);
+    glue.tick(16);
+  };
+  const release = (id?: string): void => {
+    on('rightclick', last, 0, id);
+    on('pointertap', last, 0, id);
+    glue.endLook();
+    glue.tick(16);
+  };
+  const pose = (): CameraPose | undefined => t.inner.director.cameraShot().pose;
+  return { ...t, ...calls, glue, run, actor, middle, press, move, release, pose };
+}
+const TABLE = poseOf(camera(TABLE_VIEW, VP), VP);
+const by = (p: Point, dx: number): Point => ({ x: p.x + dx, y: p.y });
+
+describe('the right button', () => {
+  it.each(['p1-bear', 'h0'])('inspects a card (%s) when let go within the slop', id => {
+    const t = fly();
+    const p = t.middle(id);
+    t.press(p, id);
+    t.move(by(p, 5));
+    t.release(id);
+    expect(t.onInspect.mock.calls.map(c => c[0])).toEqual([id]);
+    expect(t.pose()).toBeUndefined();
+  });
+
+  it.each(['p1-bear', 'h0'])('looks around when it goes further, even back to the card (%s) it began on', id => {
+    const t = fly();
+    const p = t.middle(id);
+    t.press(p, id);
+    t.move(by(p, 7));
+    expect(t.pose()!.yaw).toBeCloseTo(-0.028, 12);
+    expect(t.pose()!.eye).toEqual(TABLE.eye);
+    t.move(by(p, 1));
+    t.release(id);
+    expect(t.onInspect).not.toHaveBeenCalled();
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expect(t.onFocusSeat).not.toHaveBeenCalled();
+    expect(t.pose()!.yaw).toBeCloseTo(-0.004, 12);
+    t.run(1000);
+    expect(t.pose()!.yaw).toBeCloseTo(-0.004, 12);   // it stays where I left it
+  });
+
+  it('raises and previews nothing while it looks, and does again afterward', () => {
+    const t = fly();
+    const p = t.middle('p1-bear');
+    t.press(by(p, -50));
+    t.move(by(p, 50));
+    t.move(p);
+    t.emit(t.actor('h0'), 'pointerover', { buttons: 2, pointerType: 'mouse', global: p });
+    t.run(2000);
+    expect([t.glue.hoveredKey, t.glue.previewActorKey]).toEqual([undefined, undefined]);
+    expect(t.onObjectHover).not.toHaveBeenCalled();
+    t.release();
+    (t.scene as unknown as { buttonHeld: boolean }).buttonHeld = false;
+    const now = t.middle('p1-bear');
+    t.move(now, 0);
+    t.run(1000);
+    expect(t.onObjectHover.mock.calls.map(c => c[0])).toEqual(['p1-bear']);
+  });
+
+  it('is not a right-click once a key or the wheel moved the camera under a still mouse', () => {
+    for (const act of [
+      (t: ReturnType<typeof fly>) => expect(t.scene.lookKey('KeyW', true)).toBe(true),
+      (t: ReturnType<typeof fly>) => t.glue.handleWheel({ deltaY: -100, deltaX: 0, altKey: false, preventDefault() {} }),
+    ]) {
+      const t = fly();
+      t.press(t.middle('p1-bear'), 'p1-bear');
+      act(t);
+      t.run(160);
+      expect(t.pose()!.eye).not.toEqual(TABLE.eye);
+      t.release('p1-bear');
+      expect(t.onInspect).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps the wheel from the hand while it is held', () => {
+    const t = fly();
+    const scroll = vi.spyOn(t.glue, 'scrollHandBy').mockReturnValue(true);
+    const wheel = { deltaY: 100, deltaX: 0, altKey: false, preventDefault: vi.fn() };
+    t.press({ x: 5, y: 500 });
+    t.glue.handleWheel(wheel);
+    expect(scroll).not.toHaveBeenCalled();
+    expect(wheel.preventDefault).toHaveBeenCalledTimes(1);
+    t.release();
+    t.glue.handleWheel(wheel);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('is let go of when the window loses the focus', () => {
+    const t = fly();
+    t.press({ x: 5, y: 500 });
+    t.scene.lookKey('KeyW', true);
+    t.run(160);
+    t.glue.endLook();
+    const there = t.pose();
+    t.run(500);
+    expect(t.pose()).toEqual(there);
+    expect(t.scene.lookKey('KeyW', true)).toBe(false);
+  });
+
+  it('is nothing to a finger, to another button or to the 2D table', () => {
+    const t = fly();
+    expect(t.glue.lookDown({ button: 2, pointerType: 'touch' }, { x: 5, y: 5 })).toBe(false);
+    expect(t.glue.lookDown({ button: 0, pointerType: 'mouse' }, { x: 5, y: 5 })).toBe(false);
+    const flat = fly('2d');
+    const p = flat.middle('p1-bear');
+    expect(flat.press(p, 'p1-bear')).toBe(false);
+    flat.move(by(p, 40));
+    flat.move(p);
+    expect(flat.scene.lookKey('KeyA', true)).toBe(false);
+    flat.release('p1-bear');
+    expect(flat.pose()).toBeUndefined();
+    expect(flat.onInspect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the camera’s state', () => {
+  it('is told to the harness and the badge, and Esc’s release ends it', () => {
+    const t = fly();
+    t.scene.present(board('p2'));
+    t.press({ x: 5, y: 500 });
+    t.move({ x: 105, y: 500 });
+    t.release();
+    expect(t.onCameraView).toHaveBeenLastCalledWith(TABLE_VIEW, false, true);
+    expect(t.scene.scene().camera).toMatchObject({ view: 'table', free: true, pose: { yaw: -0.4 } });
+    t.scene.releaseCamera();
+    t.run(1000);
+    expect(t.onCameraView).toHaveBeenLastCalledWith(seatView(3), true, false);
+    expect(t.inner.director.cameraShot()).toStrictEqual({ preset: camera(seatView(3), VP) });
+    expect(t.scene.scene().camera!.free).toBeUndefined();
+  });
+
+  it('is from their own side for a far seat, on the 3D table only', () => {
+    for (const [renderer, yaw] of [['3d', Math.PI], ['2d', undefined]] as const) {
+      const t = fly(renderer);
+      t.scene.present(board('p3'));
+      t.scene.releaseCamera();
+      t.run(CAMERA_SWING_MS + 50);
+      expect(t.pose()?.yaw).toBe(yaw);
+      expect(t.inner.director.cameraView()).toEqual(seatView(2));
+      expect(t.onCameraView).toHaveBeenLastCalledWith(seatView(2), true, false);
+    }
+  });
+
+  it('is still once a swing is over, and not before', () => {
+    const t = fly();
+    const paint = vi.spyOn(t.scene as unknown as { paint(): void }, 'paint');
+    t.scene.focusSeat(2);
+    t.run(CAMERA_SWING_MS - 60);
+    expect(paint.mock.calls.length).toBeGreaterThanOrEqual(CAMERA_SWING_MS / 16 - 5);
+    t.run(100);
+    paint.mockClear();
+    const rest = JSON.stringify(t.scene.scene().camera);
+    t.run(200);
+    expect(paint).not.toHaveBeenCalled();
+    expect(JSON.stringify(t.scene.scene().camera)).toBe(rest);
+  });
+});

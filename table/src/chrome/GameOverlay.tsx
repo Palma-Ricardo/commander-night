@@ -295,11 +295,11 @@ function RotateHint() {
 }
 
 /** The camera override badge (§7.3): shown only when the lens is manually pinned
- *  off its default follow. Reads the camera-store; in follow mode it renders
+ *  off its default follow, or flown freely over the 3D table. Reads the camera-store; in follow mode it renders
  *  nothing (the compass already lights the followed seat). Esc releases it. */
 function Camstate() {
   const state = useStore(appStores.game, s => s.state);
-  const { view, following } = useStore(cameraHudStore);
+  const { view, following, free } = useStore(cameraHudStore);
   if (state === undefined || following) return null;
   const target = view.kind === 'seat'
     ? playerName(state, displaySeats(state)[view.seat]?.id)
@@ -310,7 +310,7 @@ function Camstate() {
     <button className="camstate" onClick={() => getActiveScene()?.releaseCamera()}
       title="Follow the active player again (Esc)">
       <span className="dot manual" />
-      <span>Viewing <b>{target}</b></span>
+      {free ? <span>Free camera</span> : <span>Viewing <b>{target}</b></span>}
       <span className="hint">Follow · Esc</span>
     </button>
   );

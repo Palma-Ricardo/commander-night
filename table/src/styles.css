@@ -58,6 +58,8 @@ button.danger { background: var(--error); color: #14161a; }
 .table-root { position: fixed; inset: 0; }
 .table-canvas { position: absolute; inset: 0; }
 .table-canvas canvas { display: block; }
+/* The 3D camera is being flown; Pixi sets the canvas's own cursor. */
+.table-canvas canvas.looking { cursor: grabbing !important; }
 
 .table-statusbar {
   position: fixed; top: 8px; left: 10px; z-index: 30;
