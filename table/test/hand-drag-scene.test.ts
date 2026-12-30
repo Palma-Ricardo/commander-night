@@ -43,16 +43,17 @@ function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
   t.scene.setPrompt(prompt);
   t.settle();
   const scene = t.scene as unknown as {
-    pointer: { x: number; y: number }; drag?: { mode: string }; endDrag(e: unknown): void; cancelDrag(): void;
+    pointer: { x: number; y: number }; drag?: { key: string; mode: string }; endDrag(e: unknown): void; cancelDrag(): void;
     screenActors: { children: unknown[] };
   };
   const actor = (id: Id) => t.inner.actors.get(id)!;
   const tick = (ms = 16): void => { now += ms; t.inner.director.tick(ms); };
   const inRow = () => [...t.inner.actors.values()].filter(a => a.space === 'screen' && a.placement.zone === 'hand');
   /** The hand left to right, by where each card is going, or for one held over the table,
-   *  by the place that is kept for it. */
+   *  by the place that is kept for it. Any other card on the table is not in the hand. */
   const shown = (): Id[] => [...t.inner.actors.values()]
-    .filter(a => a.placement.zone === 'hand' && a.placement.ownerId === 'p1')
+    .filter(a => a.placement.zone === 'hand' && a.placement.ownerId === 'p1'
+      && (a.space === 'screen' || scene.drag?.key === a.key))
     .sort((x, y) => x.placement.x - y.placement.x).map(a => a.key);
   const stacked = (): Id[] => inRow()
     .sort((x, y) => scene.screenActors.children.indexOf(x.view) - scene.screenActors.children.indexOf(y.view))

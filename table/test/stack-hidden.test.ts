@@ -116,6 +116,7 @@ describe('hiding the stack pile', () => {
     expect(t.scene.anchorFor('shock')!.left).toBeLessThan(VP.w);
     expect(t.scene.anchorFor('wolf')).toEqual(t.boundsOf(t.card('wolf')));
     t.scene.setStackHidden(false);
+    expect(t.scene.anchorFor('shock')).toBeDefined();
     t.settle();
     expect(t.scene.anchorFor('shock')).toEqual(t.boundsOf(t.mirror('shock')));
   });

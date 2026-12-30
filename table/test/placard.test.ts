@@ -53,6 +53,20 @@ function table(state: GameState, prompt?: PromptStoreState, face?: Texture, worl
   };
 }
 
+/** A world that remembers which text each of its pictures was made from. */
+function readableWorld() {
+  const texts = new Map<Texture, string>();
+  const world = world3d(1920, 1080, {
+    labelTexture: ({ text }) => { const made = image(); texts.set(made, text); return made; },
+  });
+  /** What is drawn on the table now. */
+  const tiles = (): Mesh3D[] => ((world.view.children[0] as View3D).root.children as unknown as Mesh3D[])
+    .filter(c => 'renderOrder' in c && c.visible);
+  const picture = (m: Mesh3D) => (m.material as FlatMaterial).textures.baseColor as Texture;
+  const reads = (text: string) => (m: Mesh3D): boolean => texts.get(picture(m)) === text;
+  return { world, tiles, picture, reads };
+}
+
 const middle = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 /** Four seats whose first player's commander is `cmd-1`. */
@@ -164,7 +178,9 @@ describe('the placards', () => {
     const attackers = Array.from({ length: 5 }, () => mkPerm('p1', mkCreature()));
     state.players[0]!.battlefield.push(...attackers);
     state.combat = attackers.map(a => ({ attackerIds: [a.id], defenderId: 'p2', blockerIds: [], blocked: false }));
-    const t = table(state);
+    const { world, tiles, reads } = readableWorld();
+    const t = table(state, undefined, undefined, world);
+    const poisonDrawn = (): number => tiles().filter(reads('☠ 3')).length;
 
     const { chips } = t.placard('p2');
     expect(chips[0]).toBe('⚔ 10');
@@ -186,6 +202,7 @@ describe('the placards', () => {
     expect(texts.sort()).toEqual(['140', ...chips].sort());
     // a chip that was left out has no text on the table either
     expect(t.label('p2:placard:poison')!.hidden).toBe(true);
+    expect(poisonDrawn()).toBe(0);
 
     // …and it is back once there is room
     const later = structuredClone(state);
@@ -195,6 +212,14 @@ describe('the placards', () => {
     t.settle();
     expect(t.placard('p2').chips).toEqual(['☠ 3']);
     expect(t.label('p2:placard:poison')!.hidden).not.toBe(true);
+    expect(poisonDrawn()).toBe(1);
+
+    // …and gone again with it
+    t.scene.present(structuredClone(state), []);
+    t.settle();
+    expect(t.placard('p2').chips).toEqual(chips);
+    expect(t.label('p2:placard:poison')!.hidden).toBe(true);
+    expect(poisonDrawn()).toBe(0);
   });
 
   it.each([
@@ -282,21 +307,15 @@ function crowded() {
 
 describe('the placard layer', () => {
   it('is above the cards on the felt and below the effects', () => {
-    const texts = new Map<Texture, string>();
-    const world = world3d(1920, 1080, {
-      labelTexture: ({ text }) => { const made = image(); texts.set(made, text); return made; },
-    });
+    const { world, tiles, picture, reads } = readableWorld();
     const face = cardFace();
     const { state } = crowded();
     const t = table(state, undefined, face, world);
-    const [table3d, ...overIt] = world.view.children;
-    const tiles = ((table3d as View3D).root.children as unknown as Mesh3D[]).filter(c => 'renderOrder' in c && c.visible);
-    const picture = (m: Mesh3D) => (m.material as FlatMaterial).textures.baseColor as Texture;
+    const [, ...overIt] = world.view.children;
     const lyingAt = (p: Point) => (m: Mesh3D): boolean =>
       Math.abs(m.position.x - p.x) < 1e-6 && Math.abs(m.position.z - p.y) < 1e-6;
-    const reads = (text: string) => (m: Mesh3D): boolean => texts.get(picture(m)) === text;
     const orders = (which: (m: Mesh3D) => boolean): number[] => {
-      const found = tiles.filter(which).map(m => m.renderOrder);
+      const found = tiles().filter(which).map(m => m.renderOrder);
       expect(found).not.toEqual([]);
       return found;
     };
