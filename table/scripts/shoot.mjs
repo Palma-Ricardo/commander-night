@@ -10,11 +10,15 @@
 //   npm run shoot -- --url http://localhost:5273/?demo
 //   npm run shoot -- --scenario creature-type-choice   # a scripted live board (needs `npm run scenario:up`)
 //   npm run shoot -- --renderer 3d                 # the 3D table (or 2d, the default)
+//   npm run shoot -- --renderer 3d --pose 1258,1400,2300,0,-45   # ...seen from x,y,z, turned
+//                                                  # by yaw,pitch in degrees (camera/pose.ts)
 //
 // If nothing is already serving the URL's port, a vite dev server is started for
 // the shot and torn down after; if a dev server is already up, it is reused. The
 // script waits until the harness scene has real actors before shooting, then a
-// short settle for textures/animation, and prints actor count + camera framing.
+// short settle for textures/animation and until the board is at rest (nothing moves and
+// the 3D table's text is sharp), and prints actor count + camera framing. It fails when
+// the board does not come to rest.
 
 import { chromium } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -25,7 +29,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TABLE_ROOT = resolve(HERE, '..');
 
 function parseArgs(argv) {
-  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null, renderer: null };
+  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null, renderer: null, pose: null };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1];
     if (k === '--url') { a.url = v; i++; }
@@ -36,6 +40,7 @@ function parseArgs(argv) {
     else if (k === '--seat') { a.seat = Number(v); i++; }   // focus a seat (0=you..3) before shooting
     else if (k === '--scenario') { a.scenario = v; i++; }   // scenarios/<name>.yaml, via the live stack
     else if (k === '--renderer') { a.renderer = v; i++; }   // 2d (what the page does anyway) or 3d
+    else if (k === '--pose') { a.pose = v.split(',').map(Number); i++; }   // x,y,z,yaw,pitch; 3d only
     else if (k === '--no-wait') { a.waitActors = false; }
     else if (k === '--help' || k === '-h') { a.help = true; }
   }
@@ -54,9 +59,51 @@ if (args.renderer !== null) {
   // Appended by hand: URL.searchParams would rewrite a bare `?demo` as `?demo=`.
   if (args.renderer === '3d') args.url += `${args.url.includes('?') ? '&' : '?'}renderer=3d`;
 }
+if (args.pose !== null && (args.renderer !== '3d' || args.pose.length !== 5 || !args.pose.every(Number.isFinite))) {
+  console.error('[shoot] --pose is x,y,z,yaw,pitch (table units and degrees), with --renderer 3d');
+  process.exit(1);
+}
 if (args.help) {
-  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--renderer 2d|3d]');
+  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--renderer 2d|3d] [--pose x,y,z,yaw,pitch]');
   process.exit(0);
+}
+
+// Slow frames, without a GPU, make the text take longer.
+const REST_MS = 30_000;
+/** Polls in a row, 50 ms apart, that have to find the board quiet and unchanged: card
+ *  art that arrives stirs it for a moment. */
+const REST_POLLS = 10;
+
+/** As e2e/driver.ts's boardAtRest. Asks again and again from here: `waitForFunction` takes
+ *  the promise of an async predicate for a yes. */
+async function atRest(page) {
+  const deadline = Date.now() + REST_MS;
+  let quiet = 0, before = null, busy = '';
+  while (quiet < REST_POLLS) {
+    if (Date.now() > deadline) {
+      sawError = true;
+      console.error(`[shoot]   the board did not come to rest in ${REST_MS / 1000} s (${busy}): this shot is not to be trusted`);
+      return;
+    }
+    const now = await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      const { actors, camera, animating } = globalThis.__night.scene();
+      return {
+        animating, moving: actors.filter(a => a.animating).map(a => a.key),
+        look: JSON.stringify([camera, actors.map(a => [a.key, a.x, a.y, a.screen])]),
+      };
+    });
+    const same = now.look === before;
+    if (now.animating || !same) {
+      busy = [
+        now.animating && `scene().animating, ${now.moving.length > 0 ? `cards ${now.moving.join(', ')}` : 'no card: the director or the 3D text'}`,
+        !same && 'the camera or the cards moved',
+      ].filter(Boolean).join('; ');
+    }
+    quiet = now.animating || !same ? 0 : quiet + 1;
+    before = now.look;
+    await page.waitForTimeout(50);
+  }
 }
 
 const originOf = u => { const x = new URL(u); return `${x.protocol}//${x.host}`; };
@@ -134,10 +181,21 @@ for (const size of args.sizes) {
   // so seat framings can be reviewed headless. Demo is a single static keyframe,
   // so follow never fires on its own — this is the only way to see a seat view.
   if (args.seat !== null && args.seat >= 0 && args.seat <= 3) {
-    await page.evaluate((seat) => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: String(seat + 1), bubbles: true }));
-    }, args.seat);
-    await page.waitForTimeout(700);   // let the manual-camera tween settle (CAMERA_MANUAL_MS)
+    await page.keyboard.press(`Digit${args.seat + 1}`);   // the shortcuts go by the physical key
+  }
+
+  try {
+    if (args.pose !== null) {
+      await page.evaluate(([x, y, z, yaw, pitch]) => {
+        const rad = Math.PI / 180;
+        globalThis.__night.scene().setPose({ eye: { x, y, z }, yaw: yaw * rad, pitch: pitch * rad, fovY: 50 * rad });
+      }, args.pose);
+    }
+    if (args.waitActors) await atRest(page);
+  } catch (err) {
+    // No scene on the page, say. The shot and the page's own errors tell more.
+    sawError = true;
+    console.error(`[shoot]   could not aim the camera or wait for rest, shooting anyway: ${err.message.split('\n')[0]}`);
   }
 
   const info = await page.evaluate(() => {

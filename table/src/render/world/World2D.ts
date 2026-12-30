@@ -6,6 +6,7 @@ import { Container, Graphics, PerspectiveMesh, Texture, type TextureSource } fro
 import {
   depthScaleAt, samePreset, screenToWorld, worldToScreen, type CameraPreset,
 } from '../../camera/camera';
+import type { CameraShot } from '../../camera/pose';
 import type { Point, Size } from '../../layout/types';
 import type { FurnitureModel, FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels } from '../../scene/FurnitureLabels';
@@ -20,6 +21,8 @@ import type { WorldHit, WorldRenderer } from './WorldRenderer';
 export class World2D implements WorldRenderer {
   readonly view = new Container();
   readonly effects = new Effects();
+  readonly sharpening = false;   // its text is drawn once, and scaled
+  readonly loading = false;
   // A baked felt texture mapped onto the table's four projected corners, so the whole
   // surface keystones (T4). The fine vertex grid keeps its gradients smooth.
   private readonly feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 20, verticesY: 20 });
@@ -87,10 +90,12 @@ export class World2D implements WorldRenderer {
 
   cardQuad(key: string): Quad | undefined { return this.order.quad(key); }
   pick(screen: Point): WorldHit | undefined { return this.order.pick(screen, this); }
+  cardsAt(screen: Point): string[] { return this.order.allAt(screen); }
 
   // ── the camera ───────────────────────────────────────────────────────────────
 
-  setCamera(preset: CameraPreset, _viewport: Size): void {
+  /** Goes by the preset alone: the free camera is the 3D table's. */
+  setCamera({ preset }: CameraShot, _viewport: Size): void {
     if (samePreset(preset, this.preset)) return;
     this.preset = preset;
     this.stale = true;

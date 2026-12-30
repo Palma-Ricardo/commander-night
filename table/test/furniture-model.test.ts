@@ -76,6 +76,24 @@ describe('the furniture model', () => {
     })]);
   });
 
+  it('turns what is on a far seat’s plates about them, and its other text in place', () => {
+    const counters = [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }];
+    const state = seated();
+    state.players[2]!.counters = counters;
+    const { model, seat } = build(state);
+    const { nameplate, placard } = seat('p3');
+    const middle = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }) => ({ x: x + w / 2, y: y + h / 2 });
+    const turns = new Map([...model.labels, ...model.placardLabels].map(l => [l.key, l.turned]));
+    expect(turns.get('p3:name')).toEqual({ about: middle(nameplate) });
+    expect(turns.get('p3:life')).toEqual({ about: middle(placard) });
+    expect(turns.get('p3:placard:poison')).toEqual({ about: middle(placard) });
+    // The strip of counters is off the plate, and turns about its own middle.
+    expect(turns.get('p3:chip:counter:energy')).toEqual({ about: { x: middle(nameplate).x, y: expect.any(Number) } });
+    expect(turns.get('p3:chip:counter:energy')!.about!.y).not.toBe(middle(nameplate).y);
+    expect([turns.get('p3:pile:library'), turns.get('p3:hand')]).toEqual([{}, {}]);
+    for (const [key, turn] of turns) if (/^p[12]:/.test(key)) expect(turn).toBeUndefined();
+  });
+
   it('sheds names, then the smallest commander damage, then poison, and incoming damage never', () => {
     const two = damage(['cmd-1', 12], ['cmd-2', 11]);
     const three = damage(['cmd-1', 12], ['cmd-2', 11], ['cmd-3', 10]);

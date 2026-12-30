@@ -14,6 +14,10 @@ import type { Point } from '../layout/types';
 
 export type LabelStyle = TextStyleOptions;
 
+/** Turned half around on the 3D table, to read from its far seat's side as that seat's
+ *  cards do: about this point of the table, or in place. The 2D table takes no notice. */
+export interface HalfTurn { about?: Point }
+
 export interface LabelSpec {
   text: string;
   style: LabelStyle;
@@ -24,6 +28,7 @@ export interface LabelSpec {
   anchor: Point;
   /** Squeeze the text into this many world px (see `fitPlateLine`). */
   maxWidth?: number;
+  turned?: HalfTurn;
   /** Kept, but not shown this refresh. */
   hidden?: boolean;
 }

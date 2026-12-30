@@ -13,12 +13,15 @@ export interface CameraHudState {
   view: CameraView;
   /** True while the camera auto-follows the active player (no manual override). */
   following: boolean;
+  /** The player is flying the 3D camera; `view` is then the table. */
+  free: boolean;
 }
 
 export const cameraHudStore = createStore<CameraHudState>(() => ({
   view: { kind: 'table' },
   following: true,
+  free: false,
 }));
 
-export const setCameraHud = (view: CameraView, following: boolean): void =>
-  cameraHudStore.setState({ view, following });
+export const setCameraHud = (view: CameraView, following: boolean, free: boolean): void =>
+  cameraHudStore.setState({ view, following, free });

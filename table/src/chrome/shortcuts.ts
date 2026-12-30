@@ -12,18 +12,20 @@
 //  • Tab — ping the card or table point under the pointer (protocol §10.1), also
 //    after the game is over, when the resolver above answers nothing.
 //  • T — show or hide the chat panel, likewise still live after the game.
+//  • Look — W A S D by position, while the right mouse button is held on the 3D table,
+//    fly its camera instead of anything below or above.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
-//    Esc releases the manual pin back to following the active player.
+//    Esc releases the free camera or the manual pin back to following the active player.
 //
 // Ctrl and Q (double tap: Float All Mana; hold: Quick Tap) are read over whole
 // press sequences (chrome/modifier-keys.ts). While Full Control is held (Shift+Ctrl
 // down) all the keys above still work, unshifted.
 //
-// Esc precedence: a card being moved → an open browse fan (the thing visually on
-// top) → an armed Pass Until Response → a declinable pending prompt (declining is
-// the more consequential intent, and the game shortcut already fences it on
-// promptId) → the camera pin. Digits, backtick and arrows are never game
-// shortcuts, so they can't steal a prompt.
+// Esc precedence: the free camera (3D only: leaving it must not cost a cast) → a card
+// being moved → an open browse fan (the thing visually on top) → an armed Pass Until
+// Response → a declinable pending prompt (declining is the more consequential intent,
+// and the game shortcut already fences it on promptId) → the camera pin. Digits,
+// backtick and arrows are never game shortcuts, so they can't steal a prompt.
 
 import { useEffect } from 'react';
 import { appActions, appStores } from '../app';
@@ -113,6 +115,7 @@ export function createKeyHandlers() {
     const digit = e.key.startsWith('Arrow') ? undefined : /^(?:Digit|Numpad)([0-4])$/.exec(e.code)?.[1];
     if (digit !== undefined && digit !== '0') { e.preventDefault(); scene?.focusSeat(Number(digit) - 1); return; }
     if (e.code === 'Backquote' || digit === '0') { e.preventDefault(); scene?.showTable(); return; }
+    if (e.key === 'Escape' && scene?.leaveFreeCamera() === true) { e.preventDefault(); return; }
 
     // Seeking (§4.4): arrows push the open carousel's strip by one card, else the
     // hand fan (#8 — both scroll now; the scene owns the clamp, since only it
@@ -167,6 +170,7 @@ export function createKeyHandlers() {
     keydown(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
+      if (getActiveScene()?.lookKey(e.code, true) === true) { e.preventDefault(); return; }
       const { fullControlHeld } = appStores.controls.getState();
       if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
         if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
@@ -183,6 +187,7 @@ export function createKeyHandlers() {
       else onShortcut(e);
     },
     keyup(e: KeyboardEvent): void {
+      getActiveScene()?.lookKey(e.code, false);   // wherever it lands, or the key would stay down
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'up', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
       if (e.key.toLowerCase() === 'q') {

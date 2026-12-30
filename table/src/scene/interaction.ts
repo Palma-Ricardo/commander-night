@@ -6,7 +6,7 @@
 
 import type { Affordance } from '@night/core/state/selectors';
 import { worldToScreen, type CameraPreset } from '../camera/camera';
-import type { ActorSpace, Point, Rect } from '../layout/types';
+import type { ActorSpace, Point, Rect, Size } from '../layout/types';
 
 /** An affordance highlight the scene paints on an interactive actor (§7): a
  *  coloured ring, plus a selected fill for a chosen target. Pixi-free. */
@@ -20,8 +20,10 @@ export interface ScreenAnchor { left: number; top: number; width: number; height
  *  frame (T4 perspective). `toScreen` warps + places a point (identity for the
  *  screen-space hand); `scaleAt` is the linear screen-scale factor there
  *  (`preset.scale × depth` for a world actor, 1 for a screen actor) — used to size
- *  a card's chrome and affordance ring, which billboard rather than keystone. Pixi
- *  free, so CardActor and the tests share one contract. */
+ *  a card's chrome and affordance ring, which billboard rather than keystone. Where
+ *  `scaleAt` is 0 the point is behind the eye of the 3D table's free camera, so it is
+ *  nowhere on the screen, whatever `toScreen` says. Pixi free, so CardActor and the
+ *  tests share one contract. */
 export interface Projector {
   toScreen(p: Point): Point;
   scaleAt(p: Point): number;
@@ -59,6 +61,18 @@ export function isClickable(aff: Affordance | undefined): boolean {
 
 export function rectContains(r: Rect, p: Point): boolean {
   return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+}
+
+/** Whether a screen point is in a box on the screen, its edges included. */
+export function anchorContains(b: ScreenAnchor | undefined, p: Point): boolean {
+  return b !== undefined && p.x >= b.left && p.x <= b.left + b.width && p.y >= b.top && p.y <= b.top + b.height;
+}
+
+/** The part of a box inside the window; undefined when there is none. */
+export function clipToWindow(b: ScreenAnchor, { w, h }: Size): ScreenAnchor | undefined {
+  const left = Math.max(0, b.left), top = Math.max(0, b.top);
+  const width = Math.min(w, b.left + b.width) - left, height = Math.min(h, b.top + b.height) - top;
+  return width > 0 && height > 0 ? { left, top, width, height } : undefined;
 }
 
 /** The on-screen rect of a card actor, for anchoring a DOM hover preview (§10

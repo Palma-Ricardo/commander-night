@@ -1,17 +1,18 @@
 // A CardPose on the 3D table: the face lies on the felt, turned to its controller, with
-// its halo and glow under it and a flash over it. The badges hang on the card's own
-// corners, but stand up to the camera and lean with the pose's own turn, never the
-// facing, so they read from my seat on any card.
+// its halo and glow under it and a flash over it. The badges are an overlay: upright on
+// the screen, at the viewer's corners of the card, however the card or the camera turns.
 // All of it is blended, and drawn in the painter's order (`renderOrder`).
 
 import { FlatMaterial, Mesh3D, type Container3D, type PlaneGeometry } from '@pixi/3d';
 import { Container, Graphics, Rectangle, Sprite, Text, Texture, type Renderer } from 'pixi.js';
+import type { CameraPose } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
-import { TAP_ANGLE } from '../../layout/world';
 import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
 import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
 import { FREE_TREE } from '../free';
-import { FLAT, labelRect, rasterLabel, standTile, type UprightView } from './surfaces';
+import {
+  FLAT, inWindow, labelRect, RASTER_MAX_RATIO, rasterLabel, sharpEnough, standTile, type SoftImage, type UprightView,
+} from './surfaces';
 
 /** Where a card's face lies: its center, its turn about the table's up axis (clockwise
  *  as seen from above, like a pose's rotation) and its extent. */
@@ -29,20 +30,22 @@ export function cardTransform3d(
   };
 }
 
-/** A corner of the card's footprint in table coordinates, −1 or 1 on each axis (0 for the
- *  middle), as the card itself is read: it turns with the rotation and the facing. */
-function footprintPoint(pose: CardPose, size: Size, corner: Point): Point {
-  const x = corner.x * size.w * pose.scale * pose.stretch.x / 2;
-  const y = corner.y * size.h * pose.scale * pose.stretch.y / 2;
-  const off = turned({ x, y }, pose.rotation + pose.facing);
-  return { x: pose.x + off.x, y: pose.y - pose.lift + off.y };
-}
-
-/** Where the P/T hangs: the card's own bottom right corner. On a card facing me that is my
- *  bottom right too; on a far seat's, turned half around, it is my top left, clear of the
- *  name. `size` is its texture's. */
-export function chromeAnchor(pose: CardPose, size: Size): Point {
-  return footprintPoint(pose, size, { x: 1, y: 1 });
+/** Where on the table a badge is pinned: on the edge of the card, toward its `corner` (−1
+ *  or 1 on each axis, 0,0 for the middle) as the viewer sees it, from a camera turned by
+ *  `yaw`. The box around the card as it lies says which way that is, so on a card square
+ *  to the viewer it is the corner itself, and on a leaning one it is still on the card.
+ *  `size` is its texture's. */
+export function chromeAnchor(pose: CardPose, size: Size, corner: Point, yaw: number): Point {
+  const middle = { x: pose.x, y: pose.y - pose.lift };
+  if (corner.x === 0 && corner.y === 0) return middle;
+  const w = size.w * pose.scale * pose.stretch.x / 2, h = size.h * pose.scale * pose.stretch.y / 2;
+  const turn = pose.rotation + pose.facing + yaw;
+  const cos = Math.abs(Math.cos(turn)), sin = Math.abs(Math.sin(turn));
+  const toward = { x: corner.x * (w * cos + h * sin), y: corner.y * (w * sin + h * cos) };
+  const own = turned(toward, -turn);
+  const reach = Math.min(w / Math.abs(own.x), h / Math.abs(own.y));
+  const off = turned({ x: toward.x * reach, y: toward.y * reach }, -yaw);
+  return { x: middle.x + off.x, y: middle.y + off.y };
 }
 
 function turned({ x, y }: Point, angle: number): Point {
@@ -139,6 +142,10 @@ class Piece {
   readonly material: FlatMaterial;
   readonly tile: Mesh3D;
   private shared?: Shared;
+  /** The resolution its picture is right at, where it was last drawn. */
+  private wanted = 0;
+  /** Drawn at rest: with the picture for its size, and a badge on whole pixels. */
+  sharp = false;
 
   constructor(parent: Container3D, geometry: PlaneGeometry, private readonly place: number, texture: Texture = Texture.WHITE) {
     this.material = new FlatMaterial({ baseColorTexture: texture, alphaMode: 'blend' });
@@ -152,17 +159,25 @@ class Piece {
     this.material.alpha = alpha;
   }
 
-  /** `name` tells the pictures apart. A picture already shown is only made again, for a
-   *  new `resolution`, when `sharpen` says so. */
+  /** `name` tells the pictures apart. One already shown is only made again, for a new
+   *  size, once the piece is `sharp`. `resolution` is the one for it then, and `passing`
+   *  the one for a picture first needed on the move. */
   show(
-    bakes: SharedBakes, name: string, resolution: number, sharpen: boolean, make: () => Container,
+    bakes: SharedBakes, name: string, { resolution, passing }: { resolution: number; passing: number },
+    pose: CameraPose | undefined, make: () => Container,
   ): Rect {
+    this.wanted = resolution;
     const old = this.shared;
-    if (old?.name === name && (!sharpen || old.resolution === resolution)) return old.rect;
-    this.shared = bakes.take(name, resolution, make);
+    if (old?.name === name && (!this.sharp || this.fits(pose))) return old.rect;
+    this.shared = bakes.take(name, this.sharp ? resolution : passing, make);
     this.material.textures.baseColor = this.shared.texture;
     if (old !== undefined) bakes.release(old);
     return this.shared.rect;
+  }
+
+  /** Whether its picture will do for the size it was last drawn at. */
+  fits(pose: CameraPose | undefined): boolean {
+    return this.shared === undefined || sharpEnough(this.shared.resolution, this.wanted, pose);
   }
 
   destroy(bakes: SharedBakes): void {
@@ -179,7 +194,8 @@ export class CardView3D {
   private halo?: Piece;
   private flash?: Piece;
   private chrome?: CardChrome;
-  private badges: { badge: Badge; piece: Piece }[] = [];
+  /** `middle` and `size` are where a badge was last drawn on the screen. */
+  private badges: { badge: Badge; piece: Piece; middle?: Point; size?: Size }[] = [];
   private base = 0;
   /** What it was last drawn from. */
   pose: CardPose;
@@ -203,12 +219,40 @@ export class CardView3D {
     for (const piece of this.pieces()) piece.order(base);
   }
 
-  /** Raster what was last drawn again for the size it is on the screen now. Worth it once
-   *  the card and the camera are at rest; until then the old pictures are stretched. */
-  sharpen(world: UprightView): void { this.apply(this.pose, world, true); }
-
-  apply(pose: CardPose, world: UprightView, sharpen = false): void {
+  apply(pose: CardPose, world: UprightView): void {
     this.pose = pose;
+    for (const piece of this.pieces()) piece.sharp = false;
+    this.draw(world);
+  }
+
+  /** The card and the camera are at rest: put right what needs no new picture, and name the
+   *  pictures that have to be made again for the size they are on the screen now. Until
+   *  then the old ones are stretched. At a pose, only those in the window. */
+  soft(world: UprightView): SoftImage[] {
+    for (const piece of this.pieces()) piece.sharp = false;   // so that this makes none again
+    this.draw(world);
+    const { pose, viewport } = world;
+    const soft = [...this.pieces()].filter(piece => piece.tile.visible && !piece.fits(pose));
+    for (const piece of this.pieces()) if (!soft.includes(piece)) piece.sharp = true;
+    this.draw(world);
+
+    const { x, z } = cardTransform3d(this.pose);
+    const reach = this.pose.texture.width + this.pose.texture.height;   // past any halo, and any turn
+    const r = reach * this.pose.scale;
+    const box = { x: x - r, y: z - r, w: 2 * r, h: 2 * r };
+    return soft.flatMap(piece => {
+      const { middle, size } = this.badges.find(b => b.piece === piece) ?? {};
+      const seen = pose === undefined || (middle === undefined || size === undefined ? inWindow(box, pose, viewport)
+        : Math.abs(middle.x - viewport.w / 2) < (viewport.w + size.w) / 2
+          && Math.abs(middle.y - viewport.h / 2) < (viewport.h + size.h) / 2);
+      if (!seen) return [];
+      const raster = (): void => { piece.sharp = true; this.draw(world); };
+      return [{ at: middle ?? world.toScreen({ x, y: z }), raster }];
+    });
+  }
+
+  private draw(world: UprightView): void {
+    const { pose } = this;
     const { texture, alpha, fade, flash } = pose;
     const { material } = this.face;
     if (material.textures.baseColor !== texture) material.textures.baseColor = texture;
@@ -218,9 +262,17 @@ export class CardView3D {
 
     // screen px per texture px, as the 2D view has it
     const scale = pose.scale * world.scaleAt({ x: at.x, y: at.z });
-    const step = rasterStep(scale * world.resolution);
+    if (scale === 0) {   // its middle is behind the eye: whatever else shows is the bare face
+      for (const piece of this.pieces()) show(piece, piece === this.face);
+      return;
+    }
+    const finest = world.pose === undefined ? Infinity
+      : RASTER_MAX_RATIO * pose.scale * world.presetScaleAt({ x: at.x, y: at.z });
+    const exact = Math.min(scale, finest) * world.resolution;
+    const step = rasterStep(exact);
     const around = (piece: Piece, name: string, make: () => Container): void => {
-      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`, step, sharpen, make);
+      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`,
+        { resolution: step, passing: step }, world.pose, make);
       lay(piece.tile, at, w * pose.scale * pose.stretch.x, h * pose.scale * pose.stretch.y);
     };
 
@@ -249,59 +301,48 @@ export class CardView3D {
     }
     show(this.flash, flash > 0);
 
-    this.applyBadges(pose, world, scale, sharpen);
+    this.drawBadges(pose, world, scale, exact);
   }
 
-  private applyBadges(pose: CardPose, world: UprightView, scale: number, sharpen: boolean): void {
+  /** `exact` is the resolution at which a badge's picture is as large as the badge. */
+  private drawBadges(pose: CardPose, world: UprightView, scale: number, exact: number): void {
     // At rest a badge is drawn pixel for pixel, as its text is a few px tall. Cards in one
     // row are at one scale, so they still share.
-    const exact = scale * world.resolution;
-    // A leaning one is resampled in any case, so for that it is drawn at twice the size.
-    const upright = pose.rotation === 0;
-    const fine = upright ? exact : 2 * exact;
-    const resolution = sharpen ? Math.round(fine * 1000) / 1000 : rasterStep(exact);
-    /** The middle of a tile `extent` px long, moved at rest so that an upright one has its
-     *  edges between pixels, and a leaning one its middle in one: they all read alike. */
-    const snap = (middle: number, extent: number): number => {
-      if (!sharpen) return middle;
-      const ratio = world.resolution;
-      return upright
-        ? Math.round((middle - extent / 2) * ratio) / ratio + extent / 2
-        : (Math.floor(middle * ratio) + 0.5) / ratio;
-    };
+    const resolutions = { resolution: Math.round(exact * 1000) / 1000, passing: rasterStep(exact) };
+    /** The middle of a tile `extent` px long, moved at rest so that its edges are between
+     *  pixels. */
+    const snap = (sharp: boolean, middle: number, extent: number): number => (sharp
+      ? Math.round((middle - extent / 2) * world.resolution) / world.resolution + extent / 2 : middle);
     const size = { w: pose.texture.width, h: pose.texture.height };
     if (pose.chrome !== this.chrome) {
       this.chrome = pose.chrome;
       const old = this.badges;
-      this.badges = badges(pose.chrome, size.w, size.h)
+      const all = badges(pose.chrome, size.w, size.h);
+      // Those in the middle go under those at the corners, which they may reach: the tap
+      // glyph does on a card that a low camera sees nearly edge on.
+      const central = (b: Badge): boolean => b.corner.x === 0 && b.corner.y === 0;
+      this.badges = [...all.filter(central), ...all.filter(b => !central(b))]
         .map((badge, i) => ({ badge, piece: old[i]?.piece ?? this.piece(PLACE.badges + i) }));
       for (const { piece } of old.slice(this.badges.length)) piece.destroy(this.bakes);
     }
-    const middle = world.toScreen({ x: pose.x, y: pose.y - pose.lift });
-    const turn = pose.rotation + pose.facing;
-    const lean = Math.min(1, Math.abs(pose.rotation) / TAP_ANGLE);
-    for (const { badge, piece } of this.badges) {
+    const depthScale = world.scaleAt({ x: pose.x, y: pose.y - pose.lift });
+    for (const shown of this.badges) {
+      const { badge, piece } = shown;
       const { corner } = badge;
-      const rect = piece.show(this.bakes, badge.key, resolution, sharpen, badge.make);
+      const rect = piece.show(this.bakes, badge.key, resolutions, world.pose, badge.make);
       piece.paint(0xffffff, pose.alpha * pose.fade);
-      // Its corner of the card on the screen. The 2D table reckons that from the card's
-      // middle, not following the slant of the table, which shows on a tapped card, a few
-      // px off. So the pin goes over to that place as the card turns to its tap.
-      const own = world.toScreen(corner.x === 1 && corner.y === 1
-        ? chromeAnchor(pose, size) : footprintPoint(pose, size, corner));
-      const arm = turned({ x: corner.x * size.w / 2 * scale, y: corner.y * size.h / 2 * scale }, turn);
-      const pin = {
-        x: own.x + (middle.x + arm.x - own.x) * lean,
-        y: own.y + (middle.y + arm.y - own.y) * lean,
-      };
-      // From there into the card, in screen px and in the card's own turn.
-      const off = turned({
-        x: (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale,
-        y: (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale,
-      }, turn);
+      const pin = chromeAnchor(pose, size, corner, world.pose?.yaw ?? 0);
+      if (world.scaleAt(pin) === 0) { show(piece, false); continue; }   // behind the eye
+      const at = world.toScreen(pin);
       const w = rect.w * scale, h = rect.h * scale;
-      const center = { x: snap(pin.x + off.x, w), y: snap(pin.y + off.y, h) };
-      standTile(piece.tile, center, { w, h }, world, pose.rotation);
+      // From there into the card, in screen px.
+      const center = {
+        x: snap(piece.sharp, at.x + (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale, w),
+        y: snap(piece.sharp, at.y + (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale, h),
+      };
+      shown.middle = center;
+      shown.size = { w, h };
+      standTile(piece.tile, center, shown.size, depthScale, world);
     }
   }
 

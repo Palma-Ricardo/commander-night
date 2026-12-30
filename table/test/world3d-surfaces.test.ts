@@ -17,6 +17,16 @@ import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
 import { standInCanvas } from './scene-harness';
 
+// `startWorld3D` paints both itself, which needs a canvas, and fetches the furniture.
+vi.mock('../src/render/world/felt', () => ({ bakeFelt: () => image() }));
+vi.mock('../src/render/world3d/room', async original => ({
+  ...await original<typeof import('../src/render/world3d/room')>(),
+  bakeRoomImages: () => ({ floor: image(), wall: image() }),
+}));
+vi.mock('../src/render/world3d/room-models', async original => ({
+  ...await original<typeof import('../src/render/world3d/room-models')>(), modelFiles: undefined,
+}));
+
 standInCanvas();
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -35,15 +45,16 @@ function mount() {
   const labels: { text: string; texture: Texture }[] = [];
   const world = new World3D({
     bakeFelt: () => felt,
+    roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: (text: Text) => {
       const texture = image(text.text.length * 8, 10);
       labels.push({ text: text.text, texture });
       return texture;
     },
     bake: () => ({ texture: image(8, 8), rect: { x: -4, y: -4, w: 8, h: 8 } }),
-    resolution: () => 1,
+    resolution: () => 1, now: () => 0, lookHeld: () => false,
   }, () => view3d);
-  world.setCamera(camera(TABLE_VIEW, VP), VP);
+  world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
   /** What is drawn, bottom to top. */
   const drawn = (): Mesh3D[] => (view3d.root.children as unknown as Mesh3D[])
     .filter(c => 'renderOrder' in c && c.visible)
@@ -100,8 +111,8 @@ describe('World3D', () => {
   it.each(views.map((p, i) => [i, p] as const))('draws the table on the 2D pixels at preset %i', (_, preset) => {
     const { world, view3d } = mount();
     const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera(preset, VP);
-    world.setCamera(preset, VP);
+    flat.setCamera({ preset }, VP);
+    world.setCamera({ preset }, VP);
     world.frame(0);
     for (const p of [{ x: 0, y: 0 }, { x: WORLD.w, y: 0 }, { x: WORLD.w, y: WORLD.h }, { x: 0, y: WORLD.h }, { x: 700, y: 900 }]) {
       const want = flat.toScreen(p);
@@ -115,7 +126,7 @@ describe('World3D', () => {
   it('draws past every edge of the screen as far as a shake can move it in', () => {
     const { world, view3d } = mount();
     for (const { w, h } of [VP, { w: 900, h: 700 }]) {
-      world.setCamera(camera(TABLE_VIEW, { w, h }), { w, h });
+      world.setCamera({ preset: camera(TABLE_VIEW, { w, h }) }, { w, h });
       world.frame(0);
       const { x, y } = view3d.position;
       expect(Math.max(x, y)).toBeLessThanOrEqual(-SHAKE_MAX);
@@ -139,7 +150,7 @@ describe('World3D', () => {
       [0xffffff, 1, 2, 2, 2, 2, 3, 0xffffff, 4, 0xffffff]);
     expect(meshes[0]!.renderOrder).toBe(ORDER.felt);
     expect(meshes[7]!.renderOrder).toBeLessThan(ORDER.cards);
-    expect(meshes.map(m => m.material.state.depthTest)).toEqual([...Array(8).fill(true), false, false]);
+    expect(meshes.map(m => m.material.state.depthTest)).toEqual(Array(10).fill(true));
   });
 
   it('draws only what the last furniture named', () => {
@@ -180,7 +191,7 @@ describe('World3D', () => {
   it('answers for cards as the 2D world does', () => {
     const { world } = mount();
     const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera(camera(TABLE_VIEW, VP), VP);
+    flat.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
     for (const w of [world, flat]) {
       w.setCardOrder(['under', 'late', 'top']);
       w.putCard('under', pose());
@@ -241,8 +252,10 @@ describe('startApp', () => {
 });
 
 describe('startWorld3D', () => {
-  const renderer = (webGLVersion: number): Renderer =>
-    ({ type: RendererType.WEBGL, context: { webGLVersion }, resolution: 1 }) as unknown as Renderer;
+  const renderer = (webGLVersion: number): Renderer => ({
+    type: RendererType.WEBGL, context: { webGLVersion }, resolution: 1, screen: { width: VP.w, height: VP.h },
+    render: () => {}, gl: { NO_ERROR: 0, getError: () => 0 },
+  }) as unknown as Renderer;
 
   it('makes the 3D world', async () => {
     expect(await startWorld3D(renderer(2))).toBeInstanceOf(World3D);

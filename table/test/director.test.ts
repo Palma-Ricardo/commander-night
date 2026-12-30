@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { GameEvent, GameState } from '@night/core';
 import { Director, BASE_STEP_MS, type DirectorSink } from '../src/scene/Director';
-import { camera, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { acrossSeat, camera, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import {
+  blendPose, CAMERA_SWING_MS, poseOf, seatPose, type CameraPose, type CameraShot,
+} from '../src/camera/pose';
 import { mkCard, mkPlayer, mkState } from './helpers';
 import { WORLD } from '../src/layout/world';
 import type { Size } from '../src/layout/types';
@@ -177,6 +180,16 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     expect(dir.cameraPreset().x).toBeCloseTo(want.x, 1);
   });
 
+  it('hands the sink the preset as a shot with no pose, on every tick', () => {
+    const shots: CameraShot[] = [];
+    const dir = new Director({ applyTransition() {}, frame(_dtMs, shot) { shots.push(shot); } }, { viewport: VP });
+    dir.present(game('a', 'p1'), []);
+    dir.present(game('a', 'p4'), STEP);    // a glide to another seat
+    const presets = Array.from({ length: 40 }, () => { dir.tick(16); return dir.cameraPreset(); });
+    expect(presets[0]).not.toEqual(presets.at(-1));
+    expect(shots).toStrictEqual(presets.map(preset => ({ preset })));
+  });
+
   it('the table makes room for the stack pile, and takes it back (#9)', () => {
     const { dir } = spy();
     const withStack = (id: string): GameState => ({
@@ -335,5 +348,224 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     const mid = dir.cameraPreset().scale;
     expect(mid).not.toBeCloseTo(before, 4);           // it moved…
     expect(mid).not.toBeCloseTo(camera(seatView(1), VP).scale, 4);   // …but hasn't arrived
+  });
+});
+
+/** Seats 1 and 2 are the far ones, as on the 3D table. */
+const FAR_FACE = { facing: (seat: number): number => (seat === 1 || seat === 2 ? Math.PI : 0) };
+const run = (dir: Director, ms: number): void => { for (let t = 0; t < ms; t += 10) dir.tick(10); };
+const FREE: CameraPose = {
+  eye: { x: 900, y: 700, z: 1700 }, yaw: 0.8, pitch: -0.5, fovY: 0.7, viewOffset: { x: 0.02, y: -0.05 },
+};
+const attack = [{ attackerIds: ['atk'], defenderId: 'p3', blockerIds: [], blocked: false }];
+
+describe('Director — the free camera', () => {
+  const start = (opts?: ConstructorParameters<typeof Director>[1]): Director => {
+    const { dir } = spy(opts);
+    dir.present(game('a', 'p1'), []);
+    dir.setViewport(VP);                    // as the page does; until then the table is shown
+    return dir;
+  };
+
+  it('takes over from what is on the screen', () => {
+    const dir = start();
+    expect(dir.lookFrom()).toEqual(poseOf(camera(seatView(0), VP), VP));
+    dir.focusSeat(3);
+    run(dir, 100);                          // on the way there
+    expect(dir.lookFrom()).toEqual(poseOf(dir.cameraPreset(), VP));
+    expect(dir.isFree()).toBe(false);
+  });
+
+  it('shows its own pose, dims nobody and follows no one', () => {
+    const dir = start();
+    dir.setFreePose(FREE);
+    expect(dir.cameraShot()).toEqual({ preset: camera(seatView(0), VP), pose: FREE });
+    expect(dir.lookFrom()).toEqual(FREE);
+    expect([dir.isFree(), dir.isFollowing(), dir.cameraView()]).toEqual([true, false, TABLE_VIEW]);
+  });
+
+  it('stays put whatever the presets do beneath it', () => {
+    const dir = start(FAR_FACE);
+    dir.setFreePose(FREE);
+    const still = (): void => { run(dir, 1000); expect(dir.cameraShot().pose).toEqual(FREE); };
+    dir.present(game('a', 'p4'), STEP);     // to a far seat's turn
+    still();
+    dir.present({ ...game('a', 'p4'), combat: attack }, STEP);
+    still();
+    dir.present(game('a', 'p2'), STEP);
+    still();
+    dir.keepVisible([{ x: 100, y: 100 }]);
+    still();
+    dir.setRightInset(300);
+    dir.setViewport({ w: 1600, h: 900 });
+    still();
+  });
+
+  it('glides back to the live view, though the turn passes on the way', () => {
+    const dir = start();
+    dir.setFreePose(FREE);
+    dir.releaseCamera();
+    expect([dir.isFree(), dir.isFollowing(), dir.cameraShot().pose]).toEqual([false, true, FREE]);
+    run(dir, 130);
+    const before = dir.lookFrom();
+    dir.present(game('a', 'p2'), []);       // seat 3, near like seat 0
+    expect(dir.lookFrom()).toEqual(before);
+    run(dir, 130);
+    expect(dir.cameraShot()).toStrictEqual({ preset: dir.cameraPreset() });
+    run(dir, 340);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(3), VP) });
+  });
+
+  it.each([
+    ['a seat', (d: Director) => d.focusSeat(3), seatView(3)], ['the table', (d: Director) => d.showTable(), TABLE_VIEW],
+  ])('ends when I ask for %s', (_, ask, view) => {
+    const dir = start();
+    dir.setFreePose(FREE);
+    ask(dir);
+    expect([dir.isFree(), dir.cameraView()]).toEqual([false, view]);
+    dir.tick(10);
+    expect(dir.cameraShot().pose).toBeDefined();
+    run(dir, 260);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(view, VP) });
+  });
+
+  it('cuts back under reduced motion, or when the pose is taken away', () => {
+    const dir = start({ reducedMotion: true });
+    dir.setFreePose(FREE);
+    dir.releaseCamera();
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(0), VP) });
+    const other = start();
+    other.focusSeat(3);
+    other.setFreePose(FREE);
+    run(other, 300);
+    other.setFreePose(undefined);
+    expect(other.cameraShot()).toStrictEqual({ preset: camera(seatView(3), VP) });
+    expect(other.cameraView()).toEqual(seatView(3));   // still pinned there
+  });
+
+  it.each([
+    ['free', () => {}], ['gliding back', (d: Director) => { d.releaseCamera(); run(d, 100); }],
+  ])('is over when a new game starts, though it was %s', (_, before) => {
+    const dir = start();
+    dir.setFreePose(FREE);
+    before(dir);
+    dir.present(game('b', 'p1'), []);       // the same seat to view, and no stack in either
+    expect([dir.isFree(), dir.isFollowing()]).toEqual([false, true]);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(0), VP) });
+  });
+
+  it('can take over in the middle of a glide', () => {
+    const dir = start(FAR_FACE);
+    dir.focusSeat(1);
+    run(dir, 200);
+    const from = dir.lookFrom();
+    dir.setFreePose(from);
+    run(dir, 1000);
+    expect(dir.cameraShot().pose).toEqual(from);
+    dir.releaseCamera();
+    run(dir, CAMERA_SWING_MS);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(0), VP) });
+  });
+});
+
+describe('Director — a far seat is seen from its own side', () => {
+  const start = (more = {}): Director => {
+    const { dir } = spy({ ...FAR_FACE, ...more });
+    dir.present(game('a', 'p1'), []);
+    dir.setViewport(VP);
+    return dir;
+  };
+  const sideOf = (seat: number, vp = VP, inset = 0): CameraPose =>
+    seatPose(camera(seatView(acrossSeat(seat)), vp, inset), vp, Math.PI);
+
+  it('swings there when the turn passes, a quarter turn round at half time', () => {
+    const dir = start();
+    const from = dir.lookFrom();
+    dir.present(game('a', 'p4'), []);       // seat 1
+    expect(dir.lookFrom()).toEqual(from);
+    expect(dir.cameraView()).toEqual(seatView(1));
+    // It eases in as well as out, so it has done 5/32 of the turn at a quarter of the time.
+    dir.tick(CAMERA_SWING_MS / 4);
+    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(Math.PI * 5 / 32, 9);
+    dir.tick(CAMERA_SWING_MS / 4);
+    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(dir.cameraShot().pose).toEqual(blendPose(from, sideOf(1), 0.5));
+    dir.tick(CAMERA_SWING_MS / 2 - 1);
+    expect(dir.cameraShot().pose).not.toEqual(sideOf(1));
+    dir.tick(1.001);
+    expect(dir.cameraShot()).toEqual({ preset: camera(seatView(1), VP), pose: sideOf(1) });
+    expect(dir.isFollowing()).toBe(true);
+  });
+
+  it('goes from one far seat to the other without turning', () => {
+    const dir = start();
+    dir.focusSeat(1);
+    run(dir, CAMERA_SWING_MS);
+    dir.focusSeat(2);
+    for (let t = 0; t < 260; t += 20) {
+      const before = dir.lookFrom();
+      dir.tick(20);
+      expect(dir.lookFrom().yaw).toBe(Math.PI);
+      expect(dir.lookFrom()).not.toEqual(before);
+    }
+    expect(dir.cameraShot().pose).toEqual(sideOf(2));
+  });
+
+  it.each([
+    ['the whole table', (d: Director) => d.showTable(), TABLE_VIEW], ['a near seat', (d: Director) => d.focusSeat(3), seatView(3)],
+  ])('swings back to %s, and is a preset again', (_, ask, view) => {
+    const dir = start();
+    dir.focusSeat(2);
+    run(dir, CAMERA_SWING_MS);
+    ask(dir);
+    run(dir, CAMERA_SWING_MS - 20);
+    expect(dir.cameraShot().pose).toBeDefined();
+    run(dir, 20);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(view, VP) });
+  });
+
+  it('turns round in the middle of a swing without a jump', () => {
+    const dir = start();
+    dir.focusSeat(2);
+    run(dir, 150);
+    const mid = dir.lookFrom();
+    dir.present({ ...game('a', 'p1'), combat: attack }, []);
+    dir.releaseCamera();                    // following again, so the attack shows the table
+    expect(dir.cameraView()).toEqual(TABLE_VIEW);
+    expect(dir.lookFrom()).toEqual(mid);
+    run(dir, CAMERA_SWING_MS);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+  });
+
+  it('makes room at the right of the screen as a near seat does', () => {
+    const dir = start();
+    dir.focusSeat(1);
+    run(dir, CAMERA_SWING_MS);
+    dir.setRightInset(300);
+    expect(dir.cameraShot().pose).toEqual(sideOf(1, VP, 300));
+    const small = { w: 1280, h: 720 };
+    dir.setViewport(small);
+    expect(dir.cameraShot().pose).toEqual(sideOf(1, small, 300));
+  });
+
+  it('pulls back for what that view does not show, and only for that', () => {
+    const dir = start();
+    dir.focusSeat(1);
+    run(dir, CAMERA_SWING_MS);
+    expect(dir.keepVisible([{ x: 300, y: 300 }])).toBe(false);
+    expect(dir.keepVisible([{ x: 300, y: 300 }, { x: 2300, y: 1500 }])).toBe(true);
+    run(dir, CAMERA_SWING_MS);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+    dir.keepVisible([]);
+    run(dir, CAMERA_SWING_MS);
+    expect(dir.cameraShot().pose).toEqual(sideOf(1));
+  });
+
+  it('cuts there under reduced motion', () => {
+    const dir = start({ reducedMotion: true });
+    dir.focusSeat(2);
+    expect(dir.cameraShot().pose).toEqual(sideOf(2));
+    dir.showTable();
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
   });
 });

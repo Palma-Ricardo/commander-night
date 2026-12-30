@@ -3,7 +3,8 @@
 
 import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import { camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
+import { camera, lerpPreset, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { poseOf } from '../src/camera/pose';
 import { WORLD } from '../src/layout/world';
 import type { Point, Size } from '../src/layout/types';
 import type { CardPose } from '../src/render/card-pose';
@@ -22,7 +23,7 @@ function mount() {
   let bakes = 0;
   const felt = face();
   const world = new World2D(() => { bakes += 1; return felt; });
-  world.setCamera(camera(TABLE_VIEW, VP), VP);
+  world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
   const { worldActors } = world as unknown as { worldActors: World2D['view'] };
   return { world, felt, cards: worldActors.children, bakes: () => bakes };
 }
@@ -69,11 +70,23 @@ describe('the camera', () => {
 
   it.each(presets.map((p, i) => [i, p] as const))('maps to the screen and back at preset %i', (_, preset) => {
     const { world } = mount();
-    world.setCamera(preset, VP);
+    world.setCamera({ preset }, VP);
     for (const p of points) {
       const back = world.toWorld(world.toScreen(p))!;
       expect(Math.abs(back.x - p.x)).toBeLessThan(1e-6);
       expect(Math.abs(back.y - p.y)).toBeLessThan(1e-6);
+    }
+  });
+
+  it('goes by the preset of a shot, with or without a pose', () => {
+    const { world } = mount();
+    for (const preset of presets) {
+      world.setCamera({ preset }, VP);
+      expect(points.map(p => world.toScreen(p))).toEqual(points.map(p => worldToScreen(preset, p)));
+      // Somewhere else, so that the shot with a pose is not skipped as the same place.
+      world.setCamera({ preset: { ...preset, x: preset.x + 1 } }, VP);
+      world.setCamera({ preset, pose: { ...poseOf(preset, VP), yaw: 0.5 } }, VP);
+      expect(points.map(p => world.toScreen(p))).toEqual(points.map(p => worldToScreen(preset, p)));
     }
   });
 });
@@ -102,9 +115,9 @@ describe('the rest of the table', () => {
     const frames = (): number => { drawn = 0; for (let i = 0; i < 3; i++) world.frame(16); return drawn; };
     world.setFurniture(model);
     expect(frames()).toBe(1);
-    world.setCamera(camera(TABLE_VIEW, VP), VP);   // the same place
+    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);   // the same place
     expect(frames()).toBe(0);
-    world.setCamera(camera(seatView(1), VP), VP);
+    world.setCamera({ preset: camera(seatView(1), VP) }, VP);
     expect(frames()).toBe(1);
   });
 });

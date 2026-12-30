@@ -4,11 +4,12 @@
 import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { camera, lerpPreset, seatView, TABLE_VIEW, worldToScreen, type CameraPreset } from '../src/camera/camera';
+import { poseOf, project } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import { CardActor } from '../src/render/CardActor';
 import { CardView2D } from '../src/render/CardView2D';
-import { camera3d, project3d, tableToWorld3d } from '../src/render/world3d/camera3d';
+import { camera3d, tableToWorld3d } from '../src/render/world3d/camera3d';
 
 const VIEWPORTS: readonly Size[] = [{ w: 1920, h: 1080 }, { w: 1600, h: 900 }, { w: 1280, h: 720 }];
 const VIEWS = [TABLE_VIEW, seatView(0), seatView(1), seatView(2), seatView(3)];
@@ -17,11 +18,11 @@ const STEPS = [0, 0.25, 0.5, 0.75, 1];
 const POINTS: readonly Point[] = STEPS.flatMap(u => STEPS.map(v => ({ x: u * WORLD.w, y: v * WORLD.h })));
 
 const through3d = (preset: CameraPreset, vp: Size, p: Point, height?: number): Point =>
-  project3d(camera3d(preset, vp), vp, tableToWorld3d(p, height));
+  project(poseOf(preset, vp), vp, tableToWorld3d(p, height))!;
 
 const gap = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
 
-describe('camera3d', () => {
+describe('a preset seen in 3D', () => {
   it('projects the whole table and every seat view onto the 2D pixels', () => {
     for (const vp of VIEWPORTS) {
       for (const view of VIEWS) {
@@ -44,15 +45,16 @@ describe('camera3d', () => {
     expect(tableToWorld3d({ x: 10, y: 20 })).toEqual({ x: 10, y: 0, z: 20 });
     expect(tableToWorld3d({ x: 10, y: 20 }, 5)).toEqual({ x: 10, y: 5, z: 20 });
     const vp = VIEWPORTS[0]!;
-    const { position, target } = camera3d(camera(TABLE_VIEW, vp), vp);
-    expect(position.y).toBeGreaterThan(0);
-    expect(position.z).toBeGreaterThan(target.z);
-    expect(Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z)).toBeCloseTo(1500, 6);
+    const { eye } = poseOf(camera(TABLE_VIEW, vp), vp);
+    const target = { x: WORLD.w / 2, y: 0, z: WORLD.h / 2 };
+    expect(eye.y).toBeGreaterThan(0);
+    expect(eye.z).toBeGreaterThan(target.z);
+    expect(Math.hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z)).toBeCloseTo(1500, 6);
   });
 
   it('gives the vertical field of view in radians and the slide in fractions of the viewport', () => {
     const vp = { w: 1600, h: 900 };
-    const { fovY, viewOffset } = camera3d({ x: 100, y: 50, scale: 0.3, tilt: 0.2 }, vp);
+    const { fovY, viewOffset } = poseOf({ x: 100, y: 50, scale: 0.3, tilt: 0.2 }, vp);
     expect(fovY).toBeCloseTo(2 * Math.atan(900 / (2 * 1500 * 0.3)), 10);
     expect(viewOffset.x).toBeCloseTo((WORLD.w / 2 * 0.3 + 100) / 1600 - 0.5, 10);
     expect(viewOffset.y).toBeCloseTo((WORLD.h / 2 * 0.3 + 50) / 900 - 0.5, 10);
@@ -84,5 +86,15 @@ describe('camera3d', () => {
     const raised = through3d(preset, vp, { x: 600, y: 700 }, LIFT);
     expect(gap(raised, worldToScreen(preset, center))).toBeGreaterThan(20);
     view.destroy();
+  });
+});
+
+describe('camera3d', () => {
+  it('is the preset’s pose, aimed at the table center', () => {
+    const vp = VIEWPORTS[1]!;
+    const preset = camera(seatView(1), vp);
+    const { eye, fovY, viewOffset } = poseOf(preset, vp);
+    expect(camera3d(preset, vp))
+      .toEqual({ position: eye, target: { x: WORLD.w / 2, y: 0, z: WORLD.h / 2 }, fovY, viewOffset });
   });
 });

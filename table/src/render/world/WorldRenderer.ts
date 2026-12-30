@@ -4,7 +4,7 @@
 // layers (the hand, the stack pile, the carousel, ScreenEffects), which go on top.
 
 import type { Container, Texture, TextureSource } from 'pixi.js';
-import type { CameraPreset } from '../../camera/camera';
+import type { CameraShot } from '../../camera/pose';
 import type { Point, Size } from '../../layout/types';
 import type { FurnitureModel } from '../../scene/furniture';
 import type { Projector } from '../../scene/interaction';
@@ -31,11 +31,14 @@ export interface WorldRenderer extends Projector {
 
   setFurniture(model: FurnitureModel): void;
   /** Projections and `putCard` go by it at once; the rest is redrawn by `frame`. */
-  setCamera(preset: CameraPreset, viewport: Size): void;
-  /** Where a card's face is on the screen, as last put. */
+  setCamera(shot: CameraShot, viewport: Size): void;
+  /** Where a card's face is on the screen, as last put. Undefined when it is not drawn or
+   *  is behind the eye; for one that reaches past the eye, the box of what is in front. */
   cardQuad(key: string): Quad | undefined;
   /** The topmost card at a screen point, else the table there. Undefined off the table. */
   pick(screen: Point): WorldHit | undefined;
+  /** Every card at a screen point, the top one first. */
+  cardsAt(screen: Point): string[];
   /** The table point under a screen point. Undefined when it is off the table's plane. */
   toWorld(screen: Point): Point | undefined;
 
@@ -43,6 +46,11 @@ export interface WorldRenderer extends Projector {
   texturesInUse(): Iterable<TextureSource>;
   /** Advance the effects and redraw what has changed; 0 only redraws. */
   frame(dtMs: number): void;
+  /** Text is still to be drawn again for the size it now has, so the picture will change
+   *  though nothing moves. For the harness. */
+  readonly sharpening: boolean;
+  /** Something that does not hold up play is still to arrive, and will change the picture. */
+  readonly loading: boolean;
   destroy(): void;
 }
 

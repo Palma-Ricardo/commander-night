@@ -1,5 +1,6 @@
 // Which cards a world renderer is drawing, from the bottom up, and where each one is on
-// the screen. Shared, so that a press finds the same card on the 2D and the 3D table.
+// the screen (World2D) or on the table (World3D). Shared, so that a press finds the same
+// card on both.
 
 import type { Point } from '../../layout/types';
 import { WORLD } from '../../layout/world';
@@ -45,9 +46,20 @@ export class CardOrder {
     return this.keys.slice(this.indexOf(key) + 1).find(k => this.quads.has(k));
   }
 
-  /** See `WorldRenderer.pick`. */
+  /** The topmost card whose quad holds a point, which is in whatever the quads are in. */
+  topAt(p: Point): string | undefined { return pickCard(p, this.keys, this.quads); }
+
+  /** Every card whose quad does, the top one first. */
+  allAt(p: Point): string[] {
+    return this.keys.filter(key => {
+      const quad = this.quads.get(key);
+      return quad !== undefined && pointInQuad(p, quad);
+    }).reverse();
+  }
+
+  /** See `WorldRenderer.pick`. For quads on the screen. */
   pick(screen: Point, world: Pick<WorldRenderer, 'toScreen' | 'toWorld'>): WorldHit | undefined {
-    const key = pickCard(screen, this.keys, this.quads);
+    const key = this.topAt(screen);
     if (key !== undefined) return { kind: 'card', key };
     const at = pointInQuad(screen, feltQuad(world)) ? world.toWorld(screen) : undefined;
     return at === undefined ? undefined : { kind: 'felt', at };

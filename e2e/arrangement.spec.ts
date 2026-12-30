@@ -31,7 +31,7 @@ const onMatOf = (page: Page, seat: string, cardId: string): Promise<boolean> =>
   page.evaluate(async ([name, id]) => {
     interface Seat { player: { name: string }; quadrant: { x: number; y: number; w: number; h: number } }
     const loaded = (path: string) => performance.getEntriesByType('resource').map(e => e.name)
-      .find(url => new URL(url).pathname === path)!;   // as placardPoint does
+      .find(url => new URL(url).pathname === path)!;   // as outlastHoverRest does
     const { latestState } = (await import(/* @vite-ignore */ loaded('/src/scene/TableScene.ts'))).getActiveScene();
     const seats = (await import(/* @vite-ignore */ loaded('/src/layout/world.ts'))).seatLayouts(latestState) as Seat[];
     const q = seats.find(s => s.player.name === name)!.quadrant;

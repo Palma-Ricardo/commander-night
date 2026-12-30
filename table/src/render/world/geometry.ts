@@ -51,8 +51,8 @@ export function pickCard(p: Point, order: readonly string[], quads: ReadonlyMap<
   });
 }
 
-/** The upright box around a quad. */
-export function quadBounds(q: Quad): ScreenAnchor {
+/** The upright box around a quad, or any outline. */
+export function quadBounds(q: readonly Point[]): ScreenAnchor {
   const xs = q.map(p => p.x);
   const ys = q.map(p => p.y);
   const left = Math.min(...xs), top = Math.min(...ys);

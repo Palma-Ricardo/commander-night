@@ -77,9 +77,12 @@ npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers 
                                   # then open http://localhost:5273/?scenario=<name>  (scenarios/*.yaml)
 npm run e2e:scenarios:3d          # the same specs on the 3D table; NIGHT_RENDERER=3d does it for any e2e run,
                                   # and a page that fell back to 2D fails
-npm run e2e:parity                # the same boards shot in 2D and 3D: e2e/artifacts/e4a-parity-*.png
+npm run e2e:parity                # the same boards shot in 2D and 3D: e2e/artifacts/e4a-parity-*.png,
+                                  # and the free camera and a far seat in 3D alone: e4b-*.png
 
 # The 3D table (E4, not the default yet): add ?renderer=3d to any table URL (&renderer=3d after ?scenario=…).
+# Free camera, 3D only: hold the right mouse button to look around; WASD moves and the wheel dollies only
+# while it is held. Letting go leaves the camera there; Esc returns.
 ```
 
 ## Hard constraints

@@ -5,6 +5,11 @@
 // game: the board is played to a state, and the page is loaded again in each renderer,
 // which resumes the game where it was. In 2D too, because a load forgets some things
 // (the log, the arrow from an ability to its source).
+//
+// Not everything in a pair is meant to match. The 3D half has the room around the table and
+// its furniture, text that lies flat on the felt and faces its own seat, and the far seat
+// viewed from that seat's own side. The last test takes 3D pictures alone (`e4b-*`): what
+// only the free camera can see, and a far seat's view.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,8 +22,9 @@ import { WEBGL2 } from '../target';
 
 const STEP_MS = 20_000;
 const MINE = { zone: 'battlefield', seat: 'Hero' } as const;
-const shot = (name: string): string =>
-  path.join(path.dirname(fileURLToPath(import.meta.url)), `../artifacts/e4a-parity-${name}.png`);
+const artifact = (name: string): string =>
+  path.join(path.dirname(fileURLToPath(import.meta.url)), `../artifacts/${name}.png`);
+const shot = (name: string): string => artifact(`e4a-parity-${name}`);
 
 test.use({ viewport: { width: 1600, height: 900 }, launchOptions: { args: WEBGL2 } });
 
@@ -34,37 +40,48 @@ async function farSeat(page: Page): Promise<FarSeat> {
   return { id, name, key: '2' };
 }
 
-/** The whole table and the far seat, each once the picture stops changing. */
-async function shoot(page: Page, board: string, far: FarSeat, renderer: '2d' | '3d'): Promise<void> {
-  await page.mouse.move(2, 450);                         // over no card
-  await page.waitForLoadState('networkidle');            // card art
-  for (const [key, name] of [['0', board], [far.key, `${board}-far`]] as const) {
-    await page.keyboard.press(key);
-    await boardAtRest(page);
-    let last = await page.screenshot();
-    for (let i = 0; i < 20; i++) {                       // a prompt's glow may never rest
-      const next = await page.screenshot({ path: shot(`${name}-${renderer}`) });
-      if (next.equals(last)) break;
-      last = next;
-    }
+/** The page as it is, once the picture stops changing. */
+async function capture(page: Page, file: string): Promise<void> {
+  await boardAtRest(page);
+  let last = await page.screenshot();
+  for (let i = 0; i < 20; i++) {                         // a prompt's glow may never rest
+    const next = await page.screenshot({ path: file });
+    if (next.equals(last)) break;
+    last = next;
   }
 }
 
-async function shootPair(page: Page, board: string, far: FarSeat): Promise<void> {
+const quiet = async (page: Page): Promise<void> => {
+  await page.mouse.move(2, 450);                         // over no card
+  await page.waitForLoadState('networkidle');            // card art
+};
+
+/** The whole table and the far seat. */
+async function shoot(page: Page, board: string, far: FarSeat, renderer: '2d' | '3d'): Promise<void> {
+  await quiet(page);
+  for (const [key, name] of [['0', board], [far.key, `${board}-far`]] as const) {
+    await page.keyboard.press(key);
+    await capture(page, shot(`${name}-${renderer}`));
+  }
+}
+
+/** Load the page again in this renderer, in the same game at the same ask. */
+async function reload(page: Page, renderer: '2d' | '3d'): Promise<void> {
   const { gameId, promptId } = (await snapshot(page))!;
-  const load = async (renderer: '2d' | '3d'): Promise<void> => {
-    await page.evaluate(q => { history.replaceState(null, '', q); }, `/?renderer=${renderer}`);
-    await page.reload();
-    await waitForBoard(page, STEP_MS);
-    await expect.poll(async () => (await snapshot(page))!.promptId, { timeout: STEP_MS }).toBe(promptId);
-    expect((await snapshot(page))!.gameId).toBe(gameId);
-    await expect.poll(() => page.evaluate(() => window.__night!.renderer), { timeout: STEP_MS }).toBe(renderer);
-  };
+  await page.evaluate(q => { history.replaceState(null, '', q); }, `/?renderer=${renderer}`);
+  await page.reload();
+  await waitForBoard(page, STEP_MS);
+  await expect.poll(async () => (await snapshot(page))!.promptId, { timeout: STEP_MS }).toBe(promptId);
+  expect((await snapshot(page))!.gameId).toBe(gameId);
+  await expect.poll(() => page.evaluate(() => window.__night!.renderer), { timeout: STEP_MS }).toBe(renderer);
+}
+
+async function shootPair(page: Page, board: string, far: FarSeat): Promise<void> {
   // The first load may still be sent log lines, the ones after it are not: without this
   // the two pictures would show different logs.
-  await load('2d');
+  await reload(page, '2d');
   for (const renderer of ['2d', '3d'] as const) {
-    await load(renderer);
+    await reload(page, renderer);
     await shoot(page, board, far, renderer);
   }
 }
@@ -146,4 +163,23 @@ test('incoming: the damage warning on an attacked player', async ({ page }) => {
   await expect.poll(() => page.evaluate(id =>
     window.__night!.scene().placards.find(p => p.playerId === id)!.chips, far.id), { timeout: STEP_MS }).toEqual(['⚔ 3']);
   await shootPair(page, 'incoming', far);
+});
+
+/** Where the free camera stands for its two pictures; the angles are in degrees. */
+const FREE = {
+  chair: { eye: { x: 700, y: 1000, z: 2500 }, yaw: -18, pitch: -29 },       // over my own chair
+  corner: { eye: { x: 4400, y: 1500, z: 3800 }, yaw: 46.5, pitch: -19 },    // the room, from a corner of it
+};
+
+test('free: the table and its room from two free poses, and a far seat from its own side', async ({ page }) => {
+  const far = await open(page);
+  await reload(page, '3d');
+  await quiet(page);
+  for (const [name, { eye, yaw, pitch }] of Object.entries(FREE)) {
+    await page.evaluate(pose => { window.__night!.scene().setPose!(pose); },
+      { eye, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, fovY: 50 * Math.PI / 180 });
+    await capture(page, artifact(`e4b-free-${name}`));
+  }
+  await page.keyboard.press(far.key);
+  await capture(page, artifact('e4b-far-seat'));
 });

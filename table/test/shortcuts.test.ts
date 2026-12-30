@@ -138,6 +138,8 @@ describe('key handlers', () => {
       focusSeat: vi.fn(), showTable: vi.fn(), scrollHandBy: vi.fn(),
       beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
       pingTargetAtPointer: vi.fn((): PingTarget | undefined => ({ card: 'c1' })),
+      lookKey: vi.fn((_code: string, _down: boolean) => false),
+      leaveFreeCamera: vi.fn(() => false), releaseCamera: vi.fn(), cancelCardMove: vi.fn(() => false),
     };
     setActiveScene(scene as unknown as TableScene);
     return scene;
@@ -185,16 +187,73 @@ describe('key handlers', () => {
       expect(actions.quickTap.mock.calls).toEqual([[['land1', 'land2']]]);
     });
 
+  it('give the look its keys ahead of every shortcut, but not a text field’s', () => {
+    // An ask where A answers: declare every attacker.
+    appStores.prompt.setState({
+      pending: {
+        t: 'game.prompt', seq: 1, gameId: demoKeyframe.state.gameId, promptId: 7, message: 'm',
+        kind: 'priority', playable: {}, canPass: true,
+        combat: { role: 'attackers', candidates: ['x'], declared: [], special: 'All attack' },
+      } as never,
+    });
+    const scene = stubScene();
+    const keys = createKeyHandlers();
+    const a = (target = BODY) => ev('a', target, { code: 'KeyA' });
+    scene.lookKey.mockReturnValue(true);
+    const taken = a();
+    keys.keydown(taken);
+    keys.keyup(a());
+    keys.keyup(a(INPUT));
+    expect(taken.preventDefault).toHaveBeenCalled();
+    expect(calls()).toEqual([]);
+    expect(scene.lookKey.mock.calls).toEqual([['KeyA', true], ['KeyA', false], ['KeyA', false]]);
+    keys.keydown(a(INPUT));
+    expect(scene.lookKey).toHaveBeenCalledTimes(3);
+
+    scene.lookKey.mockReturnValue(false);
+    keys.keydown(a());
+    expect(actions.answerPrompt).toHaveBeenCalledTimes(1);
+  });
+
   it('undo a card move on Escape before anything else, once', () => {
     const cancelCardMove = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-    const releaseCamera = vi.fn();
-    setActiveScene({ cancelCardMove, releaseCamera } as unknown as TableScene);
+    const { releaseCamera } = Object.assign(stubScene(), { cancelCardMove });
     appStores.prompt.setState({ pending: undefined });
     const keys = createKeyHandlers();
     keys.keydown(ev('Escape', BODY));
     expect(releaseCamera).not.toHaveBeenCalled();
     keys.keydown(ev('Escape', BODY));
     expect(releaseCamera).toHaveBeenCalledTimes(1);
+  });
+
+  it('leave the free camera on Escape and do nothing else, then cancel a payment at the next', () => {
+    const pending = {
+      t: 'game.prompt', seq: 1, gameId: demoKeyframe.state.gameId, promptId: 7, message: 'm',
+      kind: 'payMana', remaining: '{1}', canCancel: true,
+    } as const;
+    appStores.prompt.setState({ pending });
+    const scene = stubScene();
+    scene.leaveFreeCamera.mockReturnValueOnce(true);
+    const keys = createKeyHandlers();
+    const [first, repeat] = [ev('Escape', BODY), ev('Escape', BODY, { repeat: true })];
+    keys.keydown(first);
+    keys.keydown(repeat);   // still down: it does not go on to cancel
+    expect(first.preventDefault).toHaveBeenCalled();
+    expect(calls()).toEqual([]);
+    expect(scene.cancelCardMove).not.toHaveBeenCalled();
+    expect(appStores.prompt.getState().pending).toBe(pending);
+    keys.keydown(ev('Escape', BODY));
+    expect(actions.answerPrompt.mock.calls).toEqual([[7, { type: 'cancel' }]]);
+  });
+
+  it('leave the free camera on Escape before an armed Pass Until Response', () => {
+    appStores.controls.setState({ passUntil: { stackIds: [] } });
+    stubScene().leaveFreeCamera.mockReturnValueOnce(true);
+    const keys = createKeyHandlers();
+    keys.keydown(ev('Escape', BODY));
+    expect(calls()).toEqual([]);
+    keys.keydown(ev('Escape', BODY));
+    expect(actions.passUntilResponse).toHaveBeenCalledTimes(1);
   });
 
   it('ping what is under the pointer on Tab, once per press, keeping it from the browser', () => {
