@@ -443,6 +443,17 @@ describe('Director — the free camera', () => {
     expect(other.cameraView()).toEqual(seatView(3));   // still pinned there
   });
 
+  it.each([
+    ['free', () => {}], ['gliding back', (d: Director) => { d.releaseCamera(); run(d, 100); }],
+  ])('is over when a new game starts, though it was %s', (_, before) => {
+    const dir = start();
+    dir.setFreePose(FREE);
+    before(dir);
+    dir.present(game('b', 'p1'), []);       // the same seat to view, and no stack in either
+    expect([dir.isFree(), dir.isFollowing()]).toEqual([false, true]);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(0), VP) });
+  });
+
   it('can take over in the middle of a glide', () => {
     const dir = start(FAR_FACE);
     dir.focusSeat(1);

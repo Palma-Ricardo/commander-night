@@ -200,6 +200,10 @@ export class Director {
   // ── camera (design §7.3 — camera moves are the director's) ───────────────────
 
   private reframe(state: GameState): void {
+    const newGame = this.presentedState !== undefined && this.presentedState.gameId !== state.gameId;
+    // Where the last game's free camera was left is nothing to this one, whose view may be
+    // the same and so need no move below.
+    if (newGame) this.setFreePose(undefined);
     const before = this.controller.view();
     this.controller.syncActive(seatOfPlayer(state, state.turn.activePlayerId));
     this.boardCombat = (state.combat?.length ?? 0) > 0;   // attacks on the board
@@ -216,9 +220,7 @@ export class Director {
     // (an eventless advisory update, or a snap while a deep backlog catches up). Only
     // a genuine discontinuity cuts the camera too — the first paint, a new game, or
     // reduced motion.
-    const hardCut = this.reducedMotion
-      || this.presentedState === undefined
-      || this.presentedState.gameId !== state.gameId;
+    const hardCut = this.reducedMotion || this.presentedState === undefined || newGame;
     this.moveCameraTo(after, hardCut ? 0 : CAMERA_FOLLOW_MS);
   }
 
