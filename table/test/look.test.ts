@@ -416,6 +416,16 @@ describe('getting going and coming to rest', () => {
     expect(step(look, START, 16, true)).toBeUndefined();
   });
 
+  it('stops dead under reduced motion that was turned on while a key was down', () => {
+    const look = held();
+    look.key('KeyD', true);
+    run(look, PAN_RISE_MS);
+    run(look, 5, { reduced: true });
+    look.key('KeyD', false);
+    expect(look.settling).toBe(false);
+    expect(step(look, START, 16, true)).toBeUndefined();
+  });
+
   it('comes to rest though the button is let go of meanwhile', () => {
     const [kept, let_go] = [going(), going()];
     for (const look of [kept, let_go]) {

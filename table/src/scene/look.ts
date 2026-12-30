@@ -1,7 +1,7 @@
 // Flying the 3D table's camera: while the right mouse button is held, the pointer turns the
-// view about the point of the table it looks at, W A S D move the eye over the ground and the wheel moves it along the view. This
-// is the gesture alone, free of Pixi and of the DOM: the scene tells it what the player
-// does, and asks it once a frame where that takes the camera.
+// view about the point of the table it looks at, W A S D move the eye over the ground and the
+// wheel moves it along the view. This is the gesture alone, free of Pixi and of the DOM: the
+// scene tells it what the player does, and asks it once a frame where that takes the camera.
 
 import {
   basis, eyeSeeing, orbitPivot, sameCamera, see, turnBetween, type CameraPose, type Seen, type Vec3,
@@ -262,7 +262,10 @@ export class LookGesture {
     const speed = LOOK_PAN_PER_S / Math.hypot(right, ahead);
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
     const full = { x: speed * (right * cos - ahead * sin), z: -speed * (right * sin + ahead * cos) };
-    if (reducedMotion) return { x: full.x * dtMs / 1000, z: full.z * dtMs / 1000 };
+    if (reducedMotion) {
+      this.velocity = STILL;
+      return { x: full.x * dtMs / 1000, z: full.z * dtMs / 1000 };
+    }
     // The velocity changes evenly until it is the full one, perhaps within this step.
     const from = this.velocity;
     const change = { x: full.x - from.x, z: full.z - from.z };

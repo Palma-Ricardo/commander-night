@@ -3066,7 +3066,10 @@ export class TableScene implements DirectorSink {
     if (this.look.active) {
       this.hidePreview();
       this.lowerHand();
-    } else if (!this.look.settling || !this.director.isFree()) {   // a new game ends it too
+    } else if (!this.look.settling) {
+      return;
+    } else if (!this.director.isFree()) {
+      this.look.spend();   // a new game ends it too, or the next look would finish it
       return;
     }
     const pose = this.look.step(dtMs, this.director.lookFrom(), {

@@ -340,6 +340,11 @@ describe('the right button', () => {
     over.inner.director.setFreePose(undefined);   // as a new game does
     over.run(100);
     expect(over.inner.director.isFree()).toBe(false);
+    over.press({ x: 5, y: 500 });
+    over.move({ x: 25, y: 500 });
+    const turned = over.pose()!;
+    over.run(500);
+    expect(over.pose()).toEqual(turned);          // the next look does not finish that rest
   });
 
   it('is nothing to a pen or to another button', () => {
