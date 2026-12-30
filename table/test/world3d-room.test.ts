@@ -13,7 +13,6 @@ import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { LAMP, lightAt, Room, TABLE_BODY, type RoomImages } from '../src/render/world3d/room';
 import { EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
-import { CLEAR, ORDER } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
 import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
@@ -266,23 +265,6 @@ describe('World3D in its room', () => {
     const drawn = [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]
       .map(([x, y]) => view3d.worldToScreen(face.toGlobal({ x: x!, y: y!, z: 0 }))!);
     want.forEach((p, k) => { near(quad[k]!, p, 1e-6); near(drawn[k]!, p, 0.5); });
-  });
-
-  it('keeps every standing badge above the table, so that the wood never cuts it', () => {
-    for (const preset of PRESETS) {
-      const { world, view3d } = mount();
-      world.setFurniture(model());
-      world.setCamera({ preset }, VP);
-      world.putCard('a', pose);
-      world.setCardOrder(['a']);
-      for (let i = 0; i < 4; i++) world.frame(16);
-      const badges = (view3d.root.children.filter(c => c instanceof Mesh3D) as Mesh3D[])
-        .filter(m => m.renderOrder >= ORDER.cards + 4 && m.visible);
-      expect(badges.length).toBeGreaterThan(1);
-      for (const tile of badges) for (const y of [-0.5, 0.5]) for (const x of [-0.5, 0.5]) {
-        expect(tile.toGlobal({ x, y, z: 0 }).y).toBeGreaterThan(CLEAR - 0.001);
-      }
-    }
   });
 
   it('tests all that lies on the felt against the room, the placards too', () => {

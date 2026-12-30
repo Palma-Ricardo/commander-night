@@ -1,7 +1,6 @@
 // A CardPose on the 3D table: the face, with its halo and glow under it and a flash over
-// it. On the felt it is turned to its controller, and the badges are an overlay: upright on
-// the screen, at the viewer's corners of the card, however the card or the camera turns. A
-// card in the air has them in its own plane, like all the rest, and may have a back.
+// it. On the felt it is turned to its controller. The badges are in its own plane, like all
+// the rest, and turn with it. A card in the air may have a back.
 // All of it is blended, and drawn in the painter's order (`renderOrder`).
 
 import { FlatMaterial, Mesh3D, Quaternion, Vector3, type Container3D, type PlaneGeometry } from '@pixi/3d';
@@ -13,8 +12,8 @@ import { badges, CAST_GLOW, RING_BANDS, type Badge } from '../card-chrome';
 import type { CardChrome, CardPose, HighlightSpec } from '../card-pose';
 import { FREE_TREE } from '../free';
 import {
-  cameraTurn, faceInWindow, inWindow, labelRect, RASTER_MAX_RATIO, rasterLabel, sharpEnough, standTile,
-  type SoftImage, type UprightView,
+  cameraTurn, faceInWindow, FINE, inWindow, labelRect, RASTER_MAX_RATIO, rasterLabel, sharpEnough,
+  type SoftImage, type TableView,
 } from './surfaces';
 
 /** Where a card's face is: its center, its turn in its own plane (clockwise as it is read,
@@ -50,29 +49,6 @@ function turnOf(pose: CardPose): Quaternion {
 }
 /** To its other side, on top of that. */
 const ABOUT = new Quaternion().setFromAxisAngle({ x: 0, y: 1, z: 0 }, Math.PI);
-
-/** Where on the table a badge is pinned: on the edge of the card, toward its `corner` (−1
- *  or 1 on each axis, 0,0 for the middle) as the viewer sees it, from a camera turned by
- *  `yaw`. The box around the card as it lies says which way that is, so on a card square
- *  to the viewer it is the corner itself, and on a leaning one it is still on the card.
- *  `size` is its texture's. */
-export function chromeAnchor(pose: CardPose, size: Size, corner: Point, yaw: number): Point {
-  const middle = { x: pose.x, y: pose.y - pose.lift };
-  if (corner.x === 0 && corner.y === 0) return middle;
-  const w = size.w * pose.scale * pose.stretch.x / 2, h = size.h * pose.scale * pose.stretch.y / 2;
-  const turn = pose.rotation + pose.facing + yaw;
-  const cos = Math.abs(Math.cos(turn)), sin = Math.abs(Math.sin(turn));
-  const toward = { x: corner.x * (w * cos + h * sin), y: corner.y * (w * sin + h * cos) };
-  const own = turned(toward, -turn);
-  const reach = Math.min(w / Math.abs(own.x), h / Math.abs(own.y));
-  const off = turned({ x: toward.x * reach, y: toward.y * reach }, -yaw);
-  return { x: middle.x + off.x, y: middle.y + off.y };
-}
-
-function turned({ x, y }: Point, angle: number): Point {
-  const cos = Math.cos(angle), sin = Math.sin(angle);
-  return { x: x * cos - y * sin, y: x * sin + y * cos };
-}
 
 // ── pictures shared between cards ────────────────────────────────────────────
 
@@ -166,7 +142,7 @@ class Piece {
   private shared?: Shared;
   /** The resolution its picture is right at, where it was last drawn. */
   private wanted = 0;
-  /** Drawn at rest: with the picture for its size, and a badge on whole pixels. */
+  /** Drawn at rest, with the picture for its size. */
   sharp = false;
 
   constructor(parent: Container3D, geometry: PlaneGeometry, private readonly place: number, texture: Texture = Texture.WHITE) {
@@ -182,16 +158,14 @@ class Piece {
   }
 
   /** `name` tells the pictures apart. One already shown is only made again, for a new
-   *  size, once the piece is `sharp`. `resolution` is the one for it then, and `passing`
-   *  the one for a picture first needed on the move. */
+   *  size, once the piece is `sharp`. */
   show(
-    bakes: SharedBakes, name: string, { resolution, passing }: { resolution: number; passing: number },
-    pose: CameraPose | undefined, make: () => Container,
+    bakes: SharedBakes, name: string, resolution: number, pose: CameraPose | undefined, make: () => Container,
   ): Rect {
     this.wanted = resolution;
     const old = this.shared;
     if (old?.name === name && (!this.sharp || this.fits(pose))) return old.rect;
-    this.shared = bakes.take(name, this.sharp ? resolution : passing, make);
+    this.shared = bakes.take(name, resolution, make);
     this.material.textures.baseColor = this.shared.texture;
     if (old !== undefined) bakes.release(old);
     return this.shared.rect;
@@ -217,9 +191,7 @@ export class CardView3D {
   private flash?: Piece;
   private back?: Piece;
   private chrome?: CardChrome;
-  /** `middle` and `size` are where a badge was last drawn on the screen; one in the card's
-   *  own plane has none. */
-  private badges: { badge: Badge; piece: Piece; middle?: Point | undefined; size?: Size | undefined }[] = [];
+  private badges: { badge: Badge; piece: Piece }[] = [];
   private base = 0;
   /** What it was last drawn from. */
   pose: CardPose;
@@ -246,7 +218,7 @@ export class CardView3D {
     for (const piece of this.pieces()) piece.order(base);
   }
 
-  apply(pose: CardPose, world: UprightView): void {
+  apply(pose: CardPose, world: TableView): void {
     this.pose = pose;
     for (const piece of this.pieces()) piece.sharp = false;
     this.draw(world);
@@ -255,7 +227,7 @@ export class CardView3D {
   /** The card and the camera are at rest: put right what needs no new picture, and name the
    *  pictures that have to be made again for the size they are on the screen now. Until
    *  then the old ones are stretched. At a pose, only those in the window. */
-  soft(world: UprightView): SoftImage[] {
+  soft(world: TableView): SoftImage[] {
     for (const piece of this.pieces()) piece.sharp = false;   // so that this makes none again
     this.draw(world);
     const { pose, viewport } = world;
@@ -267,22 +239,15 @@ export class CardView3D {
     const reach = this.pose.texture.width + this.pose.texture.height;   // past any halo, and any turn
     const r = reach * this.pose.scale;
     const air = floating(this.pose);
-    const around = (from: CameraPose): boolean => (air
-      ? faceInWindow(corners({ ...placed(this.pose), w: 2 * r, h: 2 * r }), from, viewport)
-      : inWindow({ x: x - r, y: z - r, w: 2 * r, h: 2 * r }, from, viewport));
-    const center = (): Point => (air ? inSpace(this.pose, world) : undefined) ?? world.toScreen({ x, y: z });
-    return soft.flatMap(piece => {
-      const { middle, size } = this.badges.find(b => b.piece === piece) ?? {};
-      const seen = pose === undefined || (middle === undefined || size === undefined ? around(pose)
-        : Math.abs(middle.x - viewport.w / 2) < (viewport.w + size.w) / 2
-          && Math.abs(middle.y - viewport.h / 2) < (viewport.h + size.h) / 2);
-      if (!seen) return [];
-      const raster = (): void => { piece.sharp = true; this.draw(world); };
-      return [{ at: middle ?? center(), raster }];
-    });
+    const seen = pose === undefined || (air
+      ? faceInWindow(corners({ ...placed(this.pose), w: 2 * r, h: 2 * r }), pose, viewport)
+      : inWindow({ x: x - r, y: z - r, w: 2 * r, h: 2 * r }, pose, viewport));
+    if (!seen) return [];
+    const at = (air ? inSpace(this.pose, world) : undefined) ?? world.toScreen({ x, y: z });
+    return soft.map(piece => ({ at, raster: () => { piece.sharp = true; this.draw(world); } }));
   }
 
-  private draw(world: UprightView): void {
+  private draw(world: TableView): void {
     const { pose } = this;
     const { texture, alpha, fade, flash } = pose;
     const { material } = this.face;
@@ -306,8 +271,7 @@ export class CardView3D {
     const exact = Math.min(scale, finest) * world.resolution;
     const step = rasterStep(exact);
     const around = (piece: Piece, name: string, make: () => Container): void => {
-      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`,
-        { resolution: step, passing: step }, world.pose, make);
+      const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`, step, world.pose, make);
       lay(piece.tile, at, w * pose.scale * pose.stretch.x, h * pose.scale * pose.stretch.y);
     };
 
@@ -336,7 +300,7 @@ export class CardView3D {
     }
     show(this.flash, flash > 0);
 
-    this.drawBadges(pose, at, world, scale, exact);
+    this.drawBadges(pose, at, world, rasterStep(FINE * exact));
   }
 
   private drawBack({ back, tint, alpha, fade }: CardPose, at: At): void {
@@ -352,51 +316,20 @@ export class CardView3D {
     lay(this.back.tile, { ...at, turn: at.turn.clone().multiply(ABOUT) }, at.sx, at.sz);
   }
 
-  /** `exact` is the resolution at which a badge's picture is as large as the badge. */
-  private drawBadges(pose: CardPose, card: At, world: UprightView, scale: number, exact: number): void {
-    // At rest a badge is drawn pixel for pixel, as its text is a few px tall. Cards in one
-    // row are at one scale, so they still share.
-    const resolutions = { resolution: Math.round(exact * 1000) / 1000, passing: rasterStep(exact) };
-    /** The middle of a tile `extent` px long, moved at rest so that its edges are between
-     *  pixels. */
-    const snap = (sharp: boolean, middle: number, extent: number): number => (sharp
-      ? Math.round((middle - extent / 2) * world.resolution) / world.resolution + extent / 2 : middle);
-    const size = { w: pose.texture.width, h: pose.texture.height };
+  /** At `resolution`: they lie as the furniture's labels do, so they are drawn as fine. */
+  private drawBadges(pose: CardPose, card: At, world: TableView, resolution: number): void {
     if (pose.chrome !== this.chrome) {
       this.chrome = pose.chrome;
       const old = this.badges;
-      const all = badges(pose.chrome, size.w, size.h);
-      // Those in the middle go under those at the corners, which they may reach: the tap
-      // glyph does on a card that a low camera sees nearly edge on.
-      const central = (b: Badge): boolean => b.corner.x === 0 && b.corner.y === 0;
-      this.badges = [...all.filter(central), ...all.filter(b => !central(b))]
+      this.badges = badges(pose.chrome, pose.texture.width, pose.texture.height)
         .map((badge, i) => ({ badge, piece: old[i]?.piece ?? this.piece(PLACE.badges + i) }));
       for (const { piece } of old.slice(this.badges.length)) piece.destroy(this.bakes);
     }
-    const depthScale = world.scaleAt({ x: pose.x, y: pose.y - pose.lift });
-    for (const shown of this.badges) {
-      const { badge, piece } = shown;
-      const { corner } = badge;
-      const rect = piece.show(this.bakes, badge.key, resolutions, world.pose, badge.make);
+    for (const { badge, piece } of this.badges) {
+      const rect = piece.show(this.bakes, badge.key, resolution, world.pose, badge.make);
       piece.paint(0xffffff, pose.alpha * pose.fade);
-      if (floating(pose)) {
-        shown.middle = shown.size = undefined;
-        show(piece, true);
-        layBadge(piece.tile, card, rect, corner, pose);
-        continue;
-      }
-      const pin = chromeAnchor(pose, size, corner, world.pose?.yaw ?? 0);
-      if (world.scaleAt(pin) === 0) { show(piece, false); continue; }   // behind the eye
-      const at = world.toScreen(pin);
-      const w = rect.w * scale, h = rect.h * scale;
-      // From there into the card, in screen px.
-      const center = {
-        x: snap(piece.sharp, at.x + (rect.x + rect.w / 2 - corner.x * size.w / 2) * scale, w),
-        y: snap(piece.sharp, at.y + (rect.y + rect.h / 2 - corner.y * size.h / 2) * scale, h),
-      };
-      shown.middle = center;
-      shown.size = { w, h };
-      standTile(piece.tile, center, shown.size, depthScale, world);
+      show(piece, true);
+      layBadge(piece.tile, card, rect, badge.corner, pose);
     }
   }
 
@@ -418,7 +351,7 @@ export class CardView3D {
 }
 
 /** A card's middle on the screen, wherever in space it is; nothing behind the eye. */
-const inSpace = (pose: CardPose, { standing, viewport }: UprightView): Projected | undefined =>
+const inSpace = (pose: CardPose, { standing, viewport }: TableView): Projected | undefined =>
   project(standing, viewport, { x: pose.x, y: pose.height, z: pose.y - pose.lift });
 
 type At = ReturnType<typeof cardTransform3d> & { turn: Quaternion };

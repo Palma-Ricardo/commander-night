@@ -11,6 +11,7 @@ import { poseOf, type CameraPose } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
+import { rasterStep } from '../src/render/world3d/cards';
 import { RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
 import { RASTER_BUDGET_MS, SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import { standInCanvas } from './scene-harness';
@@ -192,7 +193,7 @@ describe('text at a pose', () => {
     const made = t.taken();
     const finest = (what: string): number => Math.max(...made.filter(m => m.what === what).map(m => m.resolution));
     expect(finest('label')).toBeCloseTo(2 * RASTER_MAX_RATIO * t.world.presetScaleAt(badge), 9);   // drawn twice as fine as shown
-    expect(finest('badge')).toBeCloseTo(0.5 * RASTER_MAX_RATIO * t.world.presetScaleAt(at), 3);
+    expect(finest('badge')).toBe(rasterStep(2 * 0.5 * RASTER_MAX_RATIO * t.world.presetScaleAt(at)));   // so is a badge, in steps
   });
 
   it('on cards takes turns with the labels', () => {
@@ -297,7 +298,9 @@ describe('text at a preset', () => {
     t.aim();
     t.put({ here: { x: 1258, y: 818 }, there: { x: 60, y: 818 } });
     t.card('there', 60, '1/1');
-    for (let i = 0; i < 5; i++) t.frame();
+    for (let i = 0; i < 5; i++) t.world.frame(FRAME);
+    const badgeOf = (made: { what: string; resolution: number }[]) => made.find(m => m.what === 'badge')?.resolution;
+    let badge = badgeOf(t.taken());
     for (const preset of [near, { ...near, x: near.x - 1500 }, { ...PRESET, x: PRESET.x - 1500 }]) {
       t.world.setCamera({ preset }, VP);
       t.card('there', 60, '1/1');
@@ -307,7 +310,8 @@ describe('text at a preset', () => {
       const finest = (what: string): number | undefined => made.find(m => m.what === what)?.resolution;
       expect(finest('here')).toBe(2 * t.world.scaleAt({ x: 1258, y: 818 }));
       expect(finest('there')).toBe(2 * t.world.scaleAt({ x: 60, y: 818 }));
-      expect(finest('badge')).toBeCloseTo(0.5 * t.world.scaleAt({ x: 60, y: 700 }), 3);
+      badge = badgeOf(made) ?? badge;   // its sizes come in steps
+      expect(badge).toBe(rasterStep(2 * 0.5 * t.world.scaleAt({ x: 60, y: 700 })));
     }
   });
 });

@@ -26,7 +26,7 @@ import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
 import { CARD_STRIDE, CardView3D, floating, placed, SharedBakes, type Bake } from './cards';
 import { Room, type RoomImages } from './room';
 import type { ModelFiles } from './room-models';
-import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type UprightView } from './surfaces';
+import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type TableView } from './surfaces';
 
 /** Screen px drawn past every edge. The 3D view shows nothing outside its own rectangle,
  *  and a screen shake moves that with the stage. Whole px at the usual pixel ratios. */
@@ -68,7 +68,7 @@ export interface World3DTextures {
 
 const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
 
-export class World3D implements WorldRenderer, UprightView {
+export class World3D implements WorldRenderer, TableView {
   readonly view = new Container();
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
   readonly effects = new Effects();
@@ -127,7 +127,7 @@ export class World3D implements WorldRenderer, UprightView {
     this.order.put(key, floating(pose) ? undefined : footprint(pose));
     let card = this.cards.get(key);
     // The scene puts every card when any of them moves. One that looks as it did is left
-    // alone: drawing it again would take its badges off their whole pixels.
+    // alone, and stays sharp.
     if (card !== undefined && this.drawnIn.get(key) === this.viewId && samePose(pose, card.pose)) return;
     if (card === undefined) {
       card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);

@@ -1,12 +1,11 @@
 // The tiles the 3D table is made of. The felt lies in one plane, and the furniture in it:
-// its shapes and its text, which reads from its own seat's side of the table. Only the
-// badges of the cards on it stand up to the camera (`standTile`). The painter's order
-// (`ORDER`, through `renderOrder`) decides what covers what, as blended surfaces write no depth.
-// They are tested against the room's (room.ts), which is solid and drawn first.
+// its shapes and its text, which reads from its own seat's side of the table. The painter's
+// order (`ORDER`, through `renderOrder`) decides what covers what, as blended surfaces write no
+// depth. They are tested against the room's (room.ts), which is solid and drawn first.
 
 import { FlatMaterial, Mesh3D, PlaneGeometry, Quaternion, type Container3D } from '@pixi/3d';
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
-import { basis, focalOf, projectFace, rayThrough, type CameraPose, type Vec3 } from '../../camera/pose';
+import { projectFace, type CameraPose, type Vec3 } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
 import type { FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels, type HalfTurn, type KeyedLabelSpec } from '../../scene/FurnitureLabels';
@@ -20,10 +19,6 @@ export const ORDER = {
 } as const;
 
 export const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
-
-/** How far above the felt an upright tile's lowest edge stays, so that the table never cuts
- *  it. */
-export const CLEAR = 1;
 
 /** Where a shape's rect lies on the table: its center and its extent. */
 export function shapeTransform(
@@ -89,8 +84,8 @@ export function rasterLabel(text: Text, resolution: number): Texture {
   return new Texture({ source: new CanvasSource({ resource: canvas }) });
 }
 
-/** The camera as standing tiles need it. */
-export interface UprightView extends Projector {
+/** The camera as the tiles need it. */
+export interface TableView extends Projector {
   /** The camera as a pose, at a preset too. */
   readonly standing: CameraPose;
   /** The free camera's, which then replaces the preset. */
@@ -109,27 +104,6 @@ export function cameraTurn({ yaw, pitch }: Pick<CameraPose, 'yaw' | 'pitch'>): Q
     .multiply(new Quaternion().setFromAxisAngle({ x: 1, y: 0, z: 0 }, pitch));
 }
 
-/** Stand a tile up square to the camera, `size` screen px large around `center` on the
- *  screen. A tile parallel to the picture plane is drawn at one scale all over, so it can
- *  stand anywhere on the ray through `center`: as deep as a table point drawn at `scale`,
- *  or nearer. */
-export function standTile(tile: Mesh3D, center: Point, size: Size, scale: number, view: UprightView): void {
-  tile.visible = true;
-  const { standing: pose, viewport } = view;
-  const { eye } = pose;
-  const ray = rayThrough(pose, viewport, center);
-  const focal = focalOf(pose, viewport);
-  let depth = focal / scale;
-  // Slid toward the eye, shrinking to cover the same pixels, until the lowest edge is
-  // clear of the table.
-  const drop = basis(pose).up.y * size.h / 2 / scale;
-  const fall = drop - depth * ray.y;   // from the eye down to that edge
-  if (eye.y > CLEAR && fall > eye.y - CLEAR) depth *= (eye.y - CLEAR) / fall;
-  tile.position.set(eye.x + depth * ray.x, eye.y + depth * ray.y, eye.z + depth * ray.z);
-  tile.quaternion = cameraTurn(pose);
-  tile.scale.set(size.w * depth / focal, size.h * depth / focal, 1);
-}
-
 /** One picture or color lying on the table. Every tile shares the unit `geometry`. */
 export function layTile(
   parent: Container3D, geometry: PlaneGeometry, material: FlatMaterial, rect: Rect, renderOrder: number,
@@ -142,7 +116,7 @@ export function layTile(
 // Text on the table is seen at a slant and between pixels. Drawn at its size on the screen
 // it blurs; twice as large, "Marta" can be read at the whole-table view. Mipmaps blur it
 // again. Chosen by eye.
-const FINE = 2;
+export const FINE = 2;
 
 /** At a pose the eye can be next to a label or a badge. It is drawn at most this many times
  *  as fine as the preset would have it, */
@@ -238,14 +212,14 @@ export class SurfaceLayer {
 
   /** Draw it all for the camera `view` stands for. A label is rastered when its text is
    *  new; for a new size its image is stretched, until `soft` names it. */
-  draw(view: UprightView): void {
+  draw(view: TableView): void {
     this.drawShapes(view);
     for (const { spec, node } of this.specs) this.drawLabel(spec, node, view, false);
   }
 
   /** The labels whose image is no longer right for their size. At a pose, only those in
    *  the window; at a preset all, so that a view at rest is the same however it came about. */
-  soft(view: UprightView): SoftImage[] {
+  soft(view: TableView): SoftImage[] {
     return this.specs.flatMap(({ spec, node }) => {
       const label = this.labels.get(node);
       const { at, shown, resolution, seen } = this.aim(spec, node, view);
@@ -256,7 +230,7 @@ export class SurfaceLayer {
 
   /** Where a label is, whether it is shown there, at what resolution its image is right,
    *  and whether the window shows any of it. */
-  private aim(spec: KeyedLabelSpec, node: Text, view: UprightView) {
+  private aim(spec: KeyedLabelSpec, node: Text, view: TableView) {
     const { anchor, ax, ay, turned } = spec;
     const at = turned?.about === undefined ? anchor : across(anchor, turned.about);
     const scale = view.scaleAt(at);   // screen px per text px; 0 behind the eye
@@ -274,7 +248,7 @@ export class SurfaceLayer {
     return { at, shown: node.visible && scale > 0, resolution, place, seen };
   }
 
-  private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean): void {
+  private drawLabel(spec: KeyedLabelSpec, node: Text, view: TableView, sharp: boolean): void {
     let label = this.labels.get(node);
     const { shown, resolution, place, seen } = this.aim(spec, node, view);
     if (label !== undefined) label.tile.visible = shown;

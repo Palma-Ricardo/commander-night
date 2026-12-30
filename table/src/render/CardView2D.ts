@@ -2,8 +2,7 @@
 // glow, the flash and the badges around it. The projector maps the card's four
 // corners to the screen, so a world card keystones with the tilted felt while a
 // screen-space card (an identity projector) stays an upright rectangle. The halo
-// keystones with the face; the P/T, tap and counter chrome billboards upright at the
-// projected center so it stays legible on a leaned card.
+// keystones with the face; the badges turn with it, about its projected center.
 
 import { Container, Graphics, PerspectiveMesh, type Texture } from 'pixi.js';
 import { badges, CAST_GLOW, RING_BANDS } from './card-chrome';
@@ -106,7 +105,7 @@ export class CardView2D {
       }
     }
 
-    // chrome: billboard upright at the projected center, sized + turned with the card
+    // chrome: at the projected center, sized + turned with the card
     const c = proj.toScreen(center);
     this.chromeC.position.set(c.x, c.y);
     this.chromeC.rotation = pose.rotation;

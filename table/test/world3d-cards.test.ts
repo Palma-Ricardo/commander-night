@@ -11,7 +11,7 @@ import { corners, LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { TAP_ANGLE } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
-import { cardTransform3d, chromeAnchor, placed, rasterStep } from '../src/render/world3d/cards';
+import { cardTransform3d, placed, rasterStep } from '../src/render/world3d/cards';
 import { ORDER } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
@@ -63,6 +63,16 @@ const near = (a: Point, b: Point, within = 0.5): void => {
   expect(Math.hypot(a.x - b.x, a.y - b.y), `${JSON.stringify(a)} is at ${JSON.stringify(b)}`).toBeLessThan(within);
 };
 
+/** A tile's corners in space, from the card's top left clockwise. By hand, since the
+ *  library's matrices are of 32-bit floats, which are off by more than is asked here. */
+const inSpace = ({ position: p, scale, quaternion: { x, y, z, w } }: Mesh3D) =>
+  [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => {
+    const c = new Vector3(sx! / 2 * scale.x, sy! / 2 * scale.y, 0).applyQuaternion(new Quaternion(x, y, z, w));
+    return { x: p.x + c.x, y: p.y + c.y, z: p.z + c.z };
+  });
+type Spot = ReturnType<typeof inSpace>[number];
+const apart = (a: Spot, b: Spot): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
 describe('cardTransform3d', () => {
   it('turns the card by its rotation and its facing', () => {
     expect(cardTransform3d(pose({ rotation: TAP_ANGLE, facing: Math.PI })).yaw).toBe(TAP_ANGLE + Math.PI);
@@ -73,42 +83,6 @@ describe('cardTransform3d', () => {
     expect(cardTransform3d(pose({ lift: 90, stretch: { x: 1.1, y: 0.9 } })))
       .toEqual({ x: 600, y: 0, z: 610, yaw: 0, sx: 200 * 0.5 * 1.1, sz: 184 * 0.5 * 0.9 });
   });
-});
-
-describe('chromeAnchor', () => {
-  const PT = { x: 1, y: 1 }, COUNTERS = { x: 1, y: -1 };
-  const at = (over: Partial<CardPose>, corner = PT, yaw = 0): Point => {
-    const { x, y } = chromeAnchor(pose(over), FACE, corner, yaw);
-    return { x: x - 600, y: y - 700 };
-  };
-
-  it('is my bottom right of an upright card, or my top right, whichever way the card faces', () => {
-    expect(chromeAnchor(pose({ lift: 10 }), FACE, PT, 0)).toEqual({ x: 650, y: 736 });
-    expect(chromeAnchor(pose({ lift: 10 }), FACE, COUNTERS, 0)).toEqual({ x: 650, y: 644 });
-    near(at({ facing: Math.PI }), { x: 50, y: 46 }, 1e-9);
-    near(at({ facing: Math.PI }, COUNTERS), { x: 50, y: -46 }, 1e-9);
-  });
-
-  it('has the card’s width and height swapped on a quarter turn, by the card or the camera', () => {
-    near(at({ rotation: Math.PI / 2 }), { x: 46, y: 50 }, 1e-9);
-    // Seen from a camera turned left by a quarter, the table's near edge is on my left.
-    near(at({}, PT, Math.PI / 2), { x: 50, y: -46 }, 1e-9);
-    near(at({}, PT, Math.PI), { x: -50, y: -46 }, 1e-9);
-  });
-
-  it.each([[TAP_ANGLE, 0], [TAP_ANGLE, Math.PI], [0, 0.6], [TAP_ANGLE, 2]])(
-    'is on the edge of a leaning card, toward that corner of the box around it (turned %s, camera %s)', (rotation, yaw) => {
-      for (const corner of [PT, COUNTERS]) {
-        const p = at({ rotation }, corner, yaw);
-        const back = (a: number, { x, y }: Point): Point =>
-          ({ x: x * Math.cos(a) + y * Math.sin(a), y: y * Math.cos(a) - x * Math.sin(a) });
-        const own = back(rotation, p), seen = back(-yaw, p);
-        expect(Math.max(Math.abs(own.x) / 50, Math.abs(own.y) / 46)).toBeCloseTo(1, 9);
-        const c = Math.abs(Math.cos(rotation + yaw)), n = Math.abs(Math.sin(rotation + yaw));
-        expect(seen.x / seen.y).toBeCloseTo(corner.y * (50 * c + 46 * n) / (50 * n + 46 * c), 9);
-        expect(seen.x).toBeGreaterThan(0);
-      }
-    });
 });
 
 describe('a card', () => {
@@ -182,48 +156,48 @@ describe('a card', () => {
     world.putCard('a', pose());
     expect(drawn()).toHaveLength(1);
   });
+});
 
-  it('has the tap glyph under the P/T and the counters', () => {
+describe('the badges of a card', () => {
+  const places: [string, Partial<CardPose>][] = [
+    ['mine', {}], ['tapped', { rotation: TAP_ANGLE }], ['a far seat’s', { facing: Math.PI }],
+    ['a far seat’s, tapped', { rotation: TAP_ANGLE, facing: Math.PI }],
+    ['landing', { stretch: { x: 1.1, y: 0.8 } }],
+    ['in the air', { layer: 3, height: 75, yaw: 0.4, pitch: -Math.PI / 12, rotation: 0.1 }],
+  ];
+
+  it.each(places)('lie on it, the P/T at its own bottom right corner: %s', (_, over) => {
     const { world, drawn } = mount();
-    world.putCard('a', pose({ chrome: { ...bare, pt: '2/2', counters: ['1'], tapped: true } }));
-    const pieces = (world as unknown as { cards: Map<string, { badges: { badge: { key: string }; piece: { tile: Mesh3D } }[] }> })
-      .cards.get('a')!.badges;
-    expect(drawn().flatMap(({ mesh }) => pieces.filter(b => b.piece.tile === mesh).map(b => b.badge.key.split(/[:|]/)[0])))
-      .toEqual(['tap', 'pt', 'counters']);
+    const p = pose({ ...over, chrome: { ...bare, pt: '2/2', tapped: true } });
+    world.putCard('a', p);
+    const own = corners(placed(p));
+    const badges = drawn().slice(1).map(d => inSpace(d.mesh));
+    expect(badges).toHaveLength(2);
+    // The stand-in picture ends in the card's bottom right corner: 40×20 at the card's scale.
+    expect(apart(badges[0]![2]!, own[2])).toBeLessThan(1e-6);
+    const along = (a: Spot, b: Spot, by: number): Spot => {
+      const f = by / apart(a, b);
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f };
+    };
+    expect(apart(badges[0]![3]!, along(own[2], own[3], 40 * p.scale))).toBeLessThan(1e-6);
+    expect(apart(badges[0]![1]!, along(own[2], own[1], 20 * p.scale))).toBeLessThan(1e-6);
+    // The tap mark is pinned by the card's middle, and turned like it.
+    const [tl, tr] = badges[1]!;
+    const dir = (a: Spot, b: Spot) => ({ x: (b.x - a.x) / apart(a, b), y: (b.y - a.y) / apart(a, b), z: (b.z - a.z) / apart(a, b) });
+    expect(apart(dir(tl!, tr!), dir(own[0], own[1]))).toBeLessThan(1e-6);
   });
-
-  it.each([0, TAP_ANGLE].flatMap(rotation => [[rotation, 0], [rotation, Math.PI]]))(
-    'has its P/T at my bottom right, upright (turned %s, facing %s)', (rotation, facing) => {
-      const { world, drawn, corner } = mount();
-      world.frame(0);
-      const p = pose({ rotation: rotation!, facing: facing!, chrome: { ...bare, pt: '2/2' } });
-      world.putCard('a', p);
-      const { mesh } = drawn()[1]!;
-      const tl = corner(mesh, -1, 1), br = corner(mesh, 1, -1);
-      // The stand-in picture ends in the card's bottom right corner.
-      near(br, world.toScreen(chromeAnchor(p, FACE, { x: 1, y: 1 }, 0)), 0.01);
-      // Square to the screen, at the size the 2D badge has: 40×20 at the card's scale.
-      const scale = p.scale * world.scaleAt({ x: p.x, y: p.y });
-      near(tl, { x: br.x - 40 * scale, y: br.y - 20 * scale }, 0.01);
-      near(corner(mesh, 1, 1), { x: br.x, y: tl.y }, 0.01);
-    });
 });
 
 describe('an attachment’s badges', () => {
-  it.each([0, Math.PI])('are at its own top right as I see it, under its host (facing %s)', facing => {
-    const { world, drawn, corner } = mount();
-    world.frame(0);
+  it.each([0, Math.PI])('are at its own corner, under its host (facing %s)', facing => {
+    const { world, drawn } = mount();
     world.setCardOrder(['aura', 'host']);
     // Tucked under the host, its top edge past the host's as seen in their facing.
-    const aura = pose({ y: 700 - 24 * Math.cos(facing), facing, tint: 0xaa, chrome: { ...bare, counters: ['1 lore'] } });
+    const aura = pose({ y: 700 - 24 * Math.cos(facing), facing, tint: 0xaa, chrome: { ...bare, pt: '1/1' } });
     world.putCard('host', pose({ facing, tint: 0xbb }));
     world.putCard('aura', aura);
     expect(drawn().map(d => d.material.baseColor)).toEqual([0xaa, 0xffffff, 0xbb]);
-    // The stand-in picture lies in the bottom right; pinned by the top right, it keeps
-    // that distance from it.
-    const top = world.toScreen({ x: aura.x + 50, y: aura.y - 46 });
-    const scale = 0.5 * world.scaleAt({ x: aura.x, y: aura.y });
-    near(corner(drawn()[1]!.mesh, 0, 0), { x: top.x - 20 * scale, y: top.y + (FACE.h - 10) * scale }, 0.01);
+    expect(apart(inSpace(drawn()[1]!.mesh)[2]!, corners(placed(aura))[2])).toBeLessThan(1e-6);
   });
 });
 
@@ -291,7 +265,7 @@ describe('a badge’s picture', () => {
     tick(3, false);
     tick(3, false);
     expect(baked).toHaveLength(2);
-    expect(baked[1]!.resolution).toBeCloseTo(0.5 * world.scaleAt({ x: 600, y: 700 }), 3);
+    expect(baked[1]!.resolution).toBe(rasterStep(2 * 0.5 * world.scaleAt({ x: 600, y: 700 })));
     expect(baked[0]!.texture.destroyed).toBe(true);
   });
 
@@ -299,24 +273,25 @@ describe('a badge’s picture', () => {
     const { world, baked, ratio } = mount();
     world.putCard('a', pose({ chrome }));
     for (let i = 0; i < 4; i++) world.frame(16);
-    expect(baked).toHaveLength(2);   // in passing, then at rest
+    expect(baked).toHaveLength(1);
     ratio.now = 2;
     world.frame(16);
-    expect(baked).toHaveLength(3);
-    expect(baked[2]!.resolution / baked[1]!.resolution).toBeCloseTo(2, 2);
+    expect(baked).toHaveLength(2);
+    expect(baked[1]!.resolution / baked[0]!.resolution).toBeCloseTo(2, 9);
   });
 
-  it.each([0, TAP_ANGLE])('is drawn pixel for pixel on whole pixels at rest (turned %s)', rotation => {
-    const { world, baked, drawn, corner } = mount();
-    world.putCard('a', pose({ x: 613, rotation, chrome }));
+  it('is twice as fine as it is shown, like a label, in steps that cards at nearly one scale share', () => {
+    const { world, baked } = mount();
+    const ys = [700, 705];
+    ys.forEach((y, i) => world.putCard(`${i}`, pose({ y, chrome })));
     for (let i = 0; i < 3; i++) world.frame(16);
-    const tl = corner(drawn()[1]!.mesh, -1, 1);
-    near(tl, { x: Math.round(tl.x), y: Math.round(tl.y) }, 0.01);
-    expect(baked.at(-1)!.resolution).toBeCloseTo(0.5 * world.scaleAt({ x: 613, y: 700 }), 3);
+    const [a, b] = ys.map(y => world.scaleAt({ x: 600, y }));
+    expect(a).not.toBe(b);
+    expect(baked.map(m => m.resolution)).toEqual([rasterStep(2 * 0.5 * a!)]);
   });
 
   it('of a resting card stays put and sharp while another card moves', () => {
-    const { world, baked, drawn, corner } = mount();
+    const { world, baked, drawn } = mount();
     const put = (x: number): void => {
       // As the scene does: new pose objects for every card, whichever of them moved.
       world.putCard('a', pose({ x: 613, texture, glow: { color: 1, amount: 1 }, chrome }));
@@ -331,8 +306,6 @@ describe('a badge’s picture', () => {
     };
     for (let i = 0; i < 3; i++) put(900 + i);   // `a` comes to rest though `b` does not
     const before = badge(), made = baked.length;
-    const tl = corner(drawn()[2]!.mesh, -1, 1);
-    near(tl, { x: Math.round(tl.x), y: Math.round(tl.y) }, 0.01);
     for (let i = 3; i < 9; i++) {
       put(900 + i);
       expect(badge()).toEqual(before);
@@ -395,26 +368,8 @@ describe('a badge’s picture', () => {
   });
 });
 
-describe('at a seat view', () => {
-  it('a far card’s badge still ends at my bottom right of it', () => {
-    const { world, drawn, corner } = mount();
-    world.setCamera({ preset: camera(seatView(2), VP) }, VP);
-    world.frame(0);
-    world.putCard('a', pose({ x: 1800, y: 300, facing: Math.PI, chrome: { ...bare, pt: '2/2' } }));
-    near(corner(drawn()[1]!.mesh, 1, -1), world.toScreen({ x: 1850, y: 346 }), 0.01);
-  });
-});
-
 describe('a card off the table', () => {
   const STANDING: Partial<CardPose> = { height: 75, yaw: 0.4, pitch: -Math.PI / 12, rotation: 0.1, lift: 10, layer: 2 };
-  /** A tile's corners in space, from the card's top left clockwise. By hand, since the
-   *  library's matrices are of 32-bit floats, which are off by more than is asked here. */
-  const inSpace = ({ position: p, scale, quaternion: { x, y, z, w } }: Mesh3D) =>
-    [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => {
-      const c = new Vector3(sx! / 2 * scale.x, sy! / 2 * scale.y, 0).applyQuaternion(new Quaternion(x, y, z, w));
-      return { x: p.x + c.x, y: p.y + c.y, z: p.z + c.z };
-    });
-
   it.each([0, 0.1, Math.PI / 2].flatMap(rotation => [[rotation, 0], [rotation, Math.PI]]))(
     'lies exactly as it did when it was turned by Euler angles (turned %s, facing %s)', (rotation, facing) => {
       const { world, drawn } = mount();
@@ -491,8 +446,7 @@ describe('a card off the table', () => {
       }
     }
     // The stand-in picture of a badge ends in the card's bottom right corner.
-    const br = inSpace(drawn()[2]!.mesh)[2]!, badge = inSpace(drawn()[4]!.mesh)[2]!;
-    expect(Math.hypot(br.x - badge.x, br.y - badge.y, br.z - badge.z)).toBeLessThan(1e-6);
+    expect(apart(inSpace(drawn()[2]!.mesh)[2]!, inSpace(drawn()[4]!.mesh)[2]!)).toBeLessThan(1e-6);
   });
 
   it('has a back, if given one, that is seen only from behind and reads the right way round', () => {

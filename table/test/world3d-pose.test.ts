@@ -1,6 +1,5 @@
 // The 3D world from a camera no preset reaches: everything is still drawn, and found,
-// where the pose math (camera/pose.ts) says, upright tiles stand clear of the table, and
-// what is behind the eye is nowhere.
+// where the pose math (camera/pose.ts) says, and what is behind the eye is nowhere.
 
 import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
 import type { PromptStoreState } from '@night/core';
@@ -12,8 +11,7 @@ import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { seatLayouts, TAP_ANGLE, WORLD } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
-import { chromeAnchor } from '../src/render/world3d/cards';
-import { CLEAR, RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
+import { RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
 import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import { buildFurniture, CommanderMemo, type BuiltFurniture, type FurnitureModel } from '../src/scene/furniture';
 import { FROZEN, seenFrom } from './frozen-view';
@@ -81,9 +79,7 @@ function mount(pose?: CameraPose) {
   const corners = (mesh: Mesh3D): Point[] =>
     [corner(mesh, -1, 1), corner(mesh, 1, 1), corner(mesh, 1, -1), corner(mesh, -1, -1)];
   const spots = (mesh: Mesh3D) => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => spot(mesh, x!, y!));
-  const lowest = (mesh: Mesh3D): number =>
-    Math.min(...spots(mesh).map(s => s.y));
-  return { world, view3d, labels, look, drawn, showing, corner, corners, spots, lowest };
+  return { world, view3d, labels, look, drawn, showing, corner, corners, spots };
 }
 
 const near = (a: Point, b: Point, within = 0.01): void => {
@@ -365,33 +361,6 @@ describe('text furniture', () => {
     expect(tile.visible).toBe(true);
     look(INSIDE);
     expect(tile.visible).toBe(false);
-  });
-});
-
-describe('a badge at a pose', () => {
-  const PT = { x: 1, y: 1 };
-  const views: [string, CameraPose][] = [
-    ['ahead', around(0, -0.8)], ['turned an eighth', around(Math.PI / 4, -0.8)], ['from the side, steep', around(Math.PI / 2, -1.2)],
-    ['from the side, shallow', around(Math.PI / 2, -0.4)], ['from behind', around(Math.PI, -0.8)],
-  ];
-
-  it.each(views)('is upright at my bottom right of the card, however either is turned: %s', (_, pose) => {
-    for (const rotation of [0, TAP_ANGLE]) for (const facing of [0, Math.PI]) {
-      const { world, drawn, corners, lowest } = mount(pose);
-      const p = card({ x: 1500, y: 500, rotation, facing, chrome: { ...bare, pt: '2/2' } });
-      world.putCard('a', p);
-      const badge = drawn()[1]!;
-      const [tl, tr, br, bl] = corners(badge) as [Point, Point, Point, Point];
-      near(br, onFelt(pose, chromeAnchor(p, FACE, PT, pose.yaw)));
-      const middle = onFelt(pose, p);
-      expect(br.x).toBeGreaterThan(middle.x);
-      expect(br.y).toBeGreaterThan(middle.y);
-      const scale = 0.5 * middle.scale;
-      near(tl, { x: br.x - 40 * scale, y: br.y - 20 * scale });
-      near(tr, { x: br.x, y: tl.y });
-      near(bl, { x: tl.x, y: br.y });
-      expect(lowest(badge)).toBeGreaterThanOrEqual(CLEAR - 1e-3);
-    }
   });
 });
 
