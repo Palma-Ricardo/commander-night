@@ -980,7 +980,9 @@ export class TableScene implements DirectorSink {
           break;
         }
         case 'damage': {
-          const p = this.worldPointOf(e.targetId) ?? this.seatPoint(e.targetId, to);
+          // A number stays where it begins, so on a placard that is where the placard is
+          // going: the last spell to resolve lets it slide home.
+          const p = this.worldPointOf(e.targetId) ?? this.seatPoint(e.targetId, to, this.slideTarget());
           // Combat damage is delivered by a lunge (§9): whoever is punching the
           // target strikes there-and-back, and the flash/number/shake land at the
           // moment of the hit, not at takeoff. 0 ⇒ nobody lunged, fire at once.
@@ -996,7 +998,7 @@ export class TableScene implements DirectorSink {
           break;
         }
         case 'life': {
-          const p = this.seatPoint(e.playerId, to);
+          const p = this.seatPoint(e.playerId, to, this.slideTarget());
           const delta = e.to - e.from;
           if (p !== undefined && delta !== 0) {
             this.world.effects.pip(p, `${delta > 0 ? '+' : ''}${delta}`, delta >= 0 ? 0x7bd88f : 0xff8a6a);
@@ -1149,10 +1151,11 @@ export class TableScene implements DirectorSink {
   }
 
   /** A seat's world anchor (its placard's centre) — the target for life/damage
-   *  numbers, mana pips, and combat arrows aimed at a player. */
-  private seatPoint(playerId: Id | undefined, state: GameState): Point | undefined {
+   *  numbers, mana pips, and combat arrows aimed at a player. `slide` is how far the
+   *  placards have made room for the pile: as now, unless told otherwise. */
+  private seatPoint(playerId: Id | undefined, state: GameState, slide = this.slide.now): Point | undefined {
     if (playerId === undefined) return undefined;
-    const seat = this.seatsNow(state).find(s => s.player.id === playerId);
+    const seat = slideSeats(seatLayouts(state), slide).find(s => s.player.id === playerId);
     if (seat === undefined) return undefined;
     return { x: seat.placard.x + PLACARD.w / 2, y: seat.placard.y + PLACARD.h / 2 };
   }

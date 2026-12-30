@@ -352,6 +352,18 @@ describe('the placards make room for the pile', () => {
     expect(labelTexture).toHaveBeenCalledTimes(count);
   });
 
+  it('with the damage and life numbers where they will rest, when the spell that dealt it was the last', () => {
+    const t = setup(table(spells(1)));
+    const fx = t.inner.world.effects;
+    const number = vi.spyOn(fx, 'damageNumber'), pip = vi.spyOn(fx, 'pip');
+    t.scene.present(table(), [
+      ...gone('c0'), { k: 'damage', targetId: 'p2', amount: 3, combat: false }, { k: 'life', playerId: 'p2', from: 40, to: 37 },
+    ] as GameEvent[]);
+    t.run(1000);
+    const { rect: r } = t.scene.scene().placards.find(p => p.playerId === 'p2')!;
+    for (const spy of [number, pip]) expect(spy.mock.calls[0]![0]).toEqual({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+  });
+
   it('with all that belongs to them: the plate, clicks, damage, life, pings and arrows', () => {
     const t = setup(table([spell('c0', { targets: ['p2'] })]));
     const { rect: r } = t.scene.scene().placards.find(p => p.playerId === 'p2')!;
