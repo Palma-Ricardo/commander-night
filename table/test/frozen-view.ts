@@ -44,6 +44,10 @@ export const FROZEN = {
   ],
 } as const satisfies Record<string, readonly Felt[]>;
 
+/** The same corners as points on the screen, from the felt's top left clockwise. */
+export const cornersOf = ([farL, farR, farY, nearL, nearR, nearY]: Felt): [number, number][] =>
+  [[farL, farY], [farR, farY], [nearR, nearY], [nearL, nearY]];
+
 /** The table points a lying card covers: its top left, top right, bottom right and bottom
  *  left as it is read by someone it faces. */
 export function lyingCorners(card: CardPose): Point[] {

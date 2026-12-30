@@ -62,8 +62,8 @@ function Tile({ o, busy, pick, pinned }: { o: Opt; busy: boolean; pick: (k: stri
 function SearchableOptions({ options, busy, pick }: { options: Opt[]; busy: boolean; pick: (k: string) => void }) {
   const [filter, setFilter] = useState('');
   const { pinned, rest } = groupOptions(options, filter);
-  // Focus the box only with a real pointer: on a phone, autofocus raises the
-  // on-screen keyboard over the very list it is filtering.
+  // Focus the box only where the main pointer is a mouse or the like: with a touch screen
+  // as the main one, focus can raise an on-screen keyboard over the list being filtered.
   const [autoFocus] = useState(() => window.matchMedia?.('(pointer: fine)').matches ?? false);
 
   return (

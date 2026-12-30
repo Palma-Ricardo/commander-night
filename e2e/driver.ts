@@ -520,9 +520,24 @@ export const outlastHoverRest = (page: Page): Promise<void> =>
     });
   });
 
+/** Two frames drawn: the table has read the pointer, which it does once per frame. */
+export const nextFrames = (page: Page): Promise<void> => page.evaluate(() =>
+  new Promise<void>(done => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+
+/** Press where the mouse is, at `from`, and move to `to` with a frame for each step. The
+ *  button stays down. */
+export async function pressAndMove(
+  page: Page, from: { x: number; y: number }, to: { x: number; y: number }, steps: number,
+): Promise<void> {
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps);
+    await nextFrames(page);
+  }
+}
+
 /** Drag a card by its center, `by` CSS px from where it lies, with the real mouse.
- *  `drop: false` leaves the button down. Each step gets a frame of its own, because
- *  the table reads the pointer once per frame. Fails if the press would not reach the
+ *  `drop: false` leaves the button down. Fails if the press would not reach the
  *  card, so a drag that does nothing was refused, not missed. */
 export async function dragActor(
   page: Page, objectId: Id, by: { x: number; y: number }, { drop = true, steps = 12 } = {},
@@ -534,15 +549,10 @@ export async function dragActor(
     return { ...at, over: document.elementFromPoint(at.x, at.y)?.tagName };
   }, objectId);
   expect(from.over, 'the card to drag is on screen, under no panel').toBe('CANVAS');
-  const frame = () => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   await page.mouse.move(from.x, from.y);
-  await frame();
+  await nextFrames(page);
   expect(await cardUnder(page, from), 'the press reaches the card to drag').toBe(objectId);
-  await page.mouse.down();
-  for (let i = 1; i <= steps; i++) {
-    await page.mouse.move(from.x + by.x * i / steps, from.y + by.y * i / steps);
-    await frame();
-  }
+  await pressAndMove(page, from, { x: from.x + by.x, y: from.y + by.y }, steps);
   if (drop) await page.mouse.up();
 }
 

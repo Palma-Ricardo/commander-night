@@ -132,9 +132,8 @@ export function TidyItem({ state }: { state: GameState }) {
   );
 }
 
-/** Fullscreen (mobile §M2): on a phone the browser's URL bar eats a fifth of a
- *  landscape screen. Hidden where the API is missing (iPhone Safari — there, Add
- *  to Home Screen opens the table fullscreen via the web manifest instead). */
+/** Fullscreen gives the table the space of the browser's own bars. Hidden where the page
+ *  may not go fullscreen. */
 function FullscreenItem() {
   if (typeof document === 'undefined' || document.fullscreenEnabled !== true) return null;
   const on = document.fullscreenElement !== null;

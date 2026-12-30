@@ -413,8 +413,8 @@ export class TableScene implements DirectorSink {
   private async start(parent: HTMLElement, resolver: ScryfallResolver): Promise<StartFailure | undefined> {
     const app = await startApp({
       background: ROOM, antialias: true, resizeTo: parent,
-      // Capped at 2×: phones report 3×, which nearly doubles the fill cost of an
-      // already-heavy perspective scene for a difference no one sees at arm's length.
+      // Capped at 2×: a denser or zoomed-in display reports more, and the fill cost grows
+      // with the square of it for a difference no one sees at arm's length.
       resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
     });
     // Closed while the renderer was starting: destroy() had no app to release yet.

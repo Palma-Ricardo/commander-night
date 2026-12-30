@@ -574,7 +574,7 @@ describe('under a moving camera', () => {
     t.scene.focusSeat(2);
     t.run(CAMERA_SWING_MS + 100, () => t.expectHeld('b', { x: 640, y: 420 }));
     t.glue.endDrag({ clientX: 640, clientY: -20 });
-    expect(t.onObjectClick.mock.calls).toEqual([['b']]);   // as in 2D: over the edge is above the line
+    expect(t.onObjectClick.mock.calls).toEqual([['b']]);   // over the edge is above the line
     t.expectHome('b');
   });
 

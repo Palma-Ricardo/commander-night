@@ -158,7 +158,7 @@ export function LogText({ entry, state }: { entry: LogEntry; state: GameState })
           hoverCard(card, { left: r.left, top: r.top, width: r.width, height: r.height });
         } : undefined}
         onMouseLeave={card !== undefined ? () => hideHover('dom') : undefined}
-        // A tap has no hover: open the card in the inspect sheet instead (mobile §4).
+        // The hover shows the card alone; the inspect sheet has its buttons too.
         onClick={card !== undefined ? () => { hideHover('dom'); inspectCard(card.id, card); } : undefined}
       >
         {m.name}

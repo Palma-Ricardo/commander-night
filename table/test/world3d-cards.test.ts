@@ -371,6 +371,22 @@ describe('a badge’s picture', () => {
     expect(look()).not.toBe(before);
   });
 
+  it('is not made on a canvas that has no height yet, but once it has one', () => {
+    const { world, drawn, baked } = mount();
+    const flat = { w: VP.w, h: 0 };
+    world.setCamera({ preset: camera(TABLE_VIEW, flat) }, flat);
+    world.putCard('a', pose({ chrome: { ...bare, pt: '2/2' } }));
+    world.frame(0);
+    expect(world.scaleAt({ x: 600, y: 700 })).toBeNaN();
+    expect(baked).toEqual([]);
+    expect(drawn()).toHaveLength(1);   // the bare card
+    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
+    for (let i = 0; i < 3; i++) world.frame(16);
+    expect(drawn()).toHaveLength(2);
+    expect(baked.length).toBeGreaterThan(0);
+    for (const { resolution } of baked) expect(resolution).toBeGreaterThan(0);
+  });
+
   it('on the move is never coarser than the screen, nor much finer', () => {
     for (const s of [0.13, 0.2, 0.5, 0.77, 1, 2.3]) {
       expect(rasterStep(s) / s).toBeGreaterThan(0.9999);
