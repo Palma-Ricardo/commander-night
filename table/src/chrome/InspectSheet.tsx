@@ -63,7 +63,8 @@ export function InspectSheet() {
       onPointerDownCapture={e => { armed.current = true; downOnBackdrop.current = e.target === e.currentTarget; }}
       onClickCapture={e => { if (!armed.current) { e.stopPropagation(); e.preventDefault(); } }}
       onClick={e => { if (downOnBackdrop.current && e.target === e.currentTarget) closeInspect(); }}>
-      <div className="inspect-sheet" role="dialog" aria-label={card.name} onClick={e => e.stopPropagation()}>
+      <div className="inspect-sheet" role="dialog" aria-label={card.name} data-object-id={id}
+        onClick={e => e.stopPropagation()}>
         <div className="inspect-card">
           {image?.status === 'ok'
             ? <img src={image.url} alt={card.name} draggable={false} />

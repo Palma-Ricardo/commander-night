@@ -5,8 +5,10 @@
 // What makes it deterministic: the hero holds priority on their own turn and never answers,
 // so no card moves and the camera has no reason to. Their seat is a near one, which the
 // followed view shows by a preset: no pose, and a yaw of 0. Who sits where differs from run
-// to run, so every card is found by name and every point is read from the scene. Nothing waits for a time: a moved camera is polled for, a
-// finished move is the scene's own rest signal, and "nothing happens" is given frames.
+// to run, so every card is found by name and every point is read from the scene. The seats
+// hold cards of the same names, so what a right-click opened is told by the card's id. Nothing
+// waits for a time: a moved camera is polled for, a finished move is the scene's own rest
+// signal, and "nothing happens" is given frames.
 
 import { expect, test, type Page } from '@playwright/test';
 import type { NightScene, ScenePose } from '@night/core/harness';
@@ -75,10 +77,14 @@ async function middleOf(page: Page, objectId: string): Promise<{ x: number; y: n
 
 const sheet = (page: Page) => page.getByTestId('inspect-sheet');
 
-/** Right-click without moving, with the real mouse: the sheet of that card opens. */
-async function inspectAt(page: Page, at: { x: number; y: number }, name: string): Promise<void> {
+/** Right-click a card without moving, with the real mouse: the sheet of that very card opens,
+ *  not of another by its name. */
+async function inspect(page: Page, { id, name }: { id: string; name: string }): Promise<void> {
+  const at = await middleOf(page, id);
   await page.mouse.click(at.x, at.y, { button: 'right' });
-  await expect(sheet(page).getByRole('dialog', { name })).toBeVisible();
+  const dialog = sheet(page).getByRole('dialog', { name });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('data-object-id', id);
 }
 
 test('the right button held turns the camera, cards are picked where they are drawn, and Esc glides home', async ({ page }) => {
@@ -102,8 +108,8 @@ test('the right button held turns the camera, cards are picked where they are dr
 
 test('a right-click that does not move inspects the card, at home and from a free pose', async ({ page }) => {
   const before = await home(page);
-  const { id } = await card(page, 'Hill Giant', { zone: 'battlefield', seat: 'Hero' });
-  await inspectAt(page, await middleOf(page, id), 'Hill Giant');
+  const giant = await card(page, 'Hill Giant', { zone: 'battlefield', seat: 'Hero' });
+  await inspect(page, giant);
   await page.keyboard.press('Escape');   // the sheet's own
   await expect(sheet(page)).toHaveCount(0);
   expect(await cameraOf(page), 'the camera was left alone').toEqual(before);
@@ -111,7 +117,7 @@ test('a right-click that does not move inspects the card, at home and from a fre
   await lookAcross(page, 200);
   await page.mouse.up({ button: 'right' });
   await boardAtRest(page);
-  await inspectAt(page, await middleOf(page, id), 'Hill Giant');
+  await inspect(page, giant);
 });
 
 test('Esc with the button still down ends the free camera, whatever the pointer does next', async ({ page }) => {
@@ -166,6 +172,5 @@ test('a far seat is viewed from its own side, and its cards are picked where the
   for (const name of ['Hill Giant', 'Sol Ring', 'Grizzly Bears', 'Clockwork Beetle', 'Forest']) {
     await middleOf(page, (await card(page, name, { zone: 'battlefield', seat: far })).id);
   }
-  const giant = await card(page, 'Hill Giant', { zone: 'battlefield', seat: far });
-  await inspectAt(page, await middleOf(page, giant.id), 'Hill Giant');
+  await inspect(page, await card(page, 'Hill Giant', { zone: 'battlefield', seat: far }));
 });
