@@ -200,11 +200,27 @@ test('a far seat is viewed from its own side, and its cards are picked where the
     const names = window.__night!.seats().map(s => s.name);
     return names[(names.indexOf('Hero') + names.length - 1) % names.length]!;
   });
+  // Every frame's yaw on the way there. How many there are depends on the machine.
+  await page.evaluate(() => {
+    const w = window as unknown as { swingYaws: number[] };
+    w.swingYaws = [];
+    const note = (): void => {
+      const yaw = window.__night!.scene().camera!.pose?.yaw ?? 0;
+      w.swingYaws.push(yaw);
+      if (yaw !== Math.PI) requestAnimationFrame(note);
+    };
+    note();
+  });
   await page.keyboard.press('2');
   await expect.poll(async () => (await cameraOf(page)).view, { timeout: STEP_MS }).toBe('seat:1');
   await boardAtRest(page);
   const { pose, free } = await cameraOf(page);
   expect(pose!.yaw).toBeCloseTo(Math.PI, 9);
+  const swing = (await page.evaluate(() => (window as unknown as { swingYaws: number[] }).swingYaws))
+    .filter(yaw => yaw !== 0 && yaw !== Math.PI);
+  test.info().annotations.push({ type: 'coverage', description: `${swing.length} frames seen in the swing` });
+  expect(swing, 'it goes there clockwise: the yaw only falls').toEqual([...swing].sort((a, b) => b - a));
+  expect(swing.filter(yaw => yaw > 0 || yaw < -Math.PI)).toEqual([]);
   expect(free, 'a view, not the free camera').toBeUndefined();
   for (const name of ['Hill Giant', 'Sol Ring', 'Grizzly Bears', 'Clockwork Beetle', 'Forest']) {
     await middleOf(page, (await card(page, name, { zone: 'battlefield', seat: far })).id);

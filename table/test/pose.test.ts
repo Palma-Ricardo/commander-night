@@ -6,7 +6,7 @@ import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
 import { acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
-  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, tableToWorld3d, unproject,
+  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, swingBetween, tableToWorld3d, unproject,
   type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
@@ -242,10 +242,31 @@ describe('blendPose', () => {
     expect(Math.abs(blendPose(b, a, 0.5).yaw)).toBeCloseTo(Math.PI, 12);
   });
 
-  it('goes half around and back by the same side', () => {
+  it('goes to the other side clockwise, whichever side that is', () => {
     const here = { ...a, yaw: 0 }, there = { ...a, yaw: Math.PI };
-    expect(blendPose(here, there, 0.25).yaw).toBeCloseTo(Math.PI / 4, 12);
-    expect(blendPose(there, here, 0.75).yaw).toBeCloseTo(Math.PI / 4, 12);
+    expect(blendPose(here, there, 0.25).yaw).toBeCloseTo(-Math.PI / 4, 12);
+    expect(blendPose(there, here, 0.25).yaw).toBeCloseTo(Math.PI * 3 / 4, 12);
+    // From above, z runs down the page: from the near side the eye's view turns to the right first.
+    const { forward } = basis(blendPose(here, there, 0.5));
+    expect(forward.x).toBeGreaterThan(0);
+  });
+});
+
+describe('swingBetween', () => {
+  const quarter = Math.PI / 2;
+
+  it.each([
+    [0, Math.PI, -Math.PI], [Math.PI, 0, -Math.PI], [0, -Math.PI, -Math.PI],
+    [0, 2, 2 - 2 * Math.PI], [2, 0, -2], [-2.8, 0, 2.8 - 2 * Math.PI], [9 * Math.PI, 0, -Math.PI],
+  ])('turns more than a quarter turn clockwise: from %f to %f', (from, to, by) => {
+    expect(swingBetween(from, to)).toBeCloseTo(by, 9);
+  });
+
+  it('turns a quarter turn or less the short way', () => {
+    expect(swingBetween(0, quarter)).toBe(quarter);
+    expect(swingBetween(quarter, 0)).toBe(-quarter);
+    expect(swingBetween(3, -3)).toBeCloseTo(2 * Math.PI - 6, 12);
+    expect(swingBetween(1, 1)).toBe(0);
   });
 });
 

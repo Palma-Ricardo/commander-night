@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameEvent, GameState } from '@night/core';
 import { Director, BASE_STEP_MS, type DirectorSink } from '../src/scene/Director';
-import { acrossSeat, camera, seatView, TABLE_VIEW } from '../src/camera/camera';
+import { acrossSeat, camera, seatView, TABLE_VIEW, type CameraView } from '../src/camera/camera';
 import {
   blendPose, CAMERA_SWING_MS, poseOf, project, seatPose, type CameraPose, type CameraShot,
 } from '../src/camera/pose';
@@ -382,6 +382,8 @@ const run = (dir: Director, ms: number): void => { for (let t = 0; t < ms; t += 
 const FREE: CameraPose = {
   eye: { x: 900, y: 700, z: 1700 }, yaw: 0.8, pitch: -0.5, fovY: 0.7, viewOffset: { x: 0.02, y: -0.05 },
 };
+/** The whole table from the far side. */
+const TABLE_FROM_FAR = seatPose(camera(TABLE_VIEW, VP), VP, Math.PI);
 const attack = [{ attackerIds: ['atk'], defenderId: 'p3', blockerIds: [], blocked: false }];
 
 describe('Director — the free camera', () => {
@@ -511,9 +513,9 @@ describe('Director — a far seat is seen from its own side', () => {
     expect(dir.cameraView()).toEqual(seatView(1));
     // It eases in as well as out, so it has done 5/32 of the turn at a quarter of the time.
     dir.tick(CAMERA_SWING_MS / 4);
-    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(Math.PI * 5 / 32, 9);
+    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(-Math.PI * 5 / 32, 9);
     dir.tick(CAMERA_SWING_MS / 4);
-    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(dir.cameraShot().pose!.yaw).toBeCloseTo(-Math.PI / 2, 9);
     expect(dir.cameraShot().pose).toEqual(blendPose(from, sideOf(1), 0.5));
     dir.tick(CAMERA_SWING_MS / 2 - 1);
     expect(dir.cameraShot().pose).not.toEqual(sideOf(1));
@@ -612,7 +614,8 @@ describe('Director — a far seat is seen from its own side', () => {
     expect(dir.keepVisible([{ x: 300, y: 300 }])).toBe(false);
     expect(dir.keepVisible([{ x: 300, y: 300 }, { x: 2300, y: 1500 }])).toBe(true);
     run(dir, CAMERA_SWING_MS);
-    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+    expect(dir.cameraView()).toEqual(TABLE_VIEW);
+    expect(dir.cameraShot().pose).toEqual(TABLE_FROM_FAR);   // from the side it was on
     dir.keepVisible([]);
     run(dir, CAMERA_SWING_MS);
     expect(dir.cameraShot().pose).toEqual(sideOf(1));
@@ -624,5 +627,111 @@ describe('Director — a far seat is seen from its own side', () => {
     expect(dir.cameraShot().pose).toEqual(sideOf(2));
     dir.showTable();
     expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+  });
+});
+
+describe('Director — one swing a turn, and clockwise', () => {
+  const BOTH_ENDS = [{ x: 300, y: 300 }, { x: 2300, y: 1500 }];   // no seat's view shows both
+  const start = (active: string): Director => {
+    const { dir } = spy(FAR_FACE);
+    dir.present(game('a', active), []);
+    dir.setViewport(VP);
+    return dir;
+  };
+  const wrapped = (by: number): number => Math.atan2(Math.sin(by), Math.cos(by));
+  /** How far the camera turns while `ms` go by: left is positive, clockwise from above negative. */
+  const turns = (dir: Director, ms = 1000): { left: number; right: number } => {
+    const sum = { left: 0, right: 0 };
+    for (let t = 0, last = dir.lookFrom().yaw; t < ms; t += 10) {
+      dir.tick(10);
+      const { yaw } = dir.lookFrom();
+      const by = wrapped(yaw - last);
+      if (by > 0) sum.left += by; else sum.right -= by;
+      last = yaw;
+    }
+    return sum;
+  };
+  const expectClockwise = (dir: Director): void => {
+    const { left, right } = turns(dir);
+    expect(left).toBeCloseTo(0, 9);
+    expect(right).toBeCloseTo(Math.PI, 9);
+  };
+
+  it('keeps a far seat’s side through its turn, while the framing changes', () => {
+    const dir = start('p4');                // seat 1
+    const seat = dir.lookFrom();
+    expect(seat.yaw).toBe(Math.PI);
+    const reframes = (change: () => void, view: CameraView, pose: CameraPose): void => {
+      change();
+      for (let t = 0; t < 1000; t += 10) { dir.tick(10); expect(dir.lookFrom().yaw).toBe(Math.PI); }
+      expect(dir.cameraView()).toEqual(view);
+      expect(dir.cameraShot().pose).toEqual(pose);
+    };
+    const toTable = (change: () => void): void => reframes(change, TABLE_VIEW, TABLE_FROM_FAR);
+    const toSeat = (change: () => void): void => reframes(change, seatView(1), seat);
+    toTable(() => { dir.present({ ...game('a', 'p4'), combat: attack }, STEP); });
+    toSeat(() => { dir.present(game('a', 'p4'), STEP); });
+    toTable(() => { dir.setDeclaringCombat(true); });     // I am asked to block
+    toSeat(() => { dir.setDeclaringCombat(false); });
+    toTable(() => { dir.keepVisible(BOTH_ENDS); });       // a stack target or a payment out of the frame
+    toSeat(() => { dir.keepVisible([]); });
+  });
+
+  it.each([
+    ['a near seat', 'p4', 'p2', seatView(3), 0], ['a far seat', 'p1', 'p3', seatView(2), Math.PI],
+  ])('swings once, clockwise, when the turn passes to %s', (_, from, to, view, yaw) => {
+    const dir = start(from);
+    dir.present(game('a', to), STEP);
+    expectClockwise(dir);
+    expect(dir.cameraView()).toEqual(view);
+    expect(dir.lookFrom().yaw).toBe(yaw);
+    expect(turns(dir)).toEqual({ left: 0, right: 0 });
+  });
+
+  it('changes sides with the turn though the whole table is shown before and after', () => {
+    const dir = start('p4');
+    dir.keepVisible(BOTH_ENDS);
+    run(dir, 1000);
+    dir.present(game('a', 'p1'), []);
+    expect(dir.cameraView()).toEqual(TABLE_VIEW);
+    expectClockwise(dir);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+  });
+
+  it('shows the table from my side when I ask for it, and from theirs again when I let go', () => {
+    const dir = start('p4');
+    dir.present({ ...game('a', 'p4'), combat: attack }, []);
+    run(dir, 1000);
+    dir.showTable();
+    expectClockwise(dir);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+    dir.releaseCamera();
+    expectClockwise(dir);
+    expect(dir.cameraShot().pose).toEqual(TABLE_FROM_FAR);
+  });
+
+  it('goes on around when it is sent back past the middle of a swing', () => {
+    const dir = start('p1');
+    dir.focusSeat(1);
+    run(dir, 550);
+    dir.focusSeat(0);
+    const { left, right } = turns(dir);
+    expect(left).toBeCloseTo(0, 9);
+    expect(right).toBeGreaterThan(Math.PI);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(0), VP) });
+  });
+
+  it('glides from the free camera clockwise if that is more than a quarter turn, else the short way', () => {
+    const dir = start('p1');
+    dir.setFreePose({ ...FREE, yaw: -2 });
+    dir.releaseCamera();
+    const far = turns(dir);
+    expect(far.left).toBeCloseTo(0, 9);
+    expect(far.right).toBeCloseTo(2 * Math.PI - 2, 9);
+    dir.setFreePose({ ...FREE, yaw: -0.8 });
+    dir.releaseCamera();
+    const near = turns(dir);
+    expect(near.left).toBeCloseTo(0.8, 9);
+    expect(near.right).toBeCloseTo(0, 9);
   });
 });

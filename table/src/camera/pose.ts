@@ -207,7 +207,15 @@ export function turnBetween(from: number, to: number): number {
   return Math.abs(by) <= Math.PI ? by : ((((by + Math.PI) % turn) + turn) % turn) - Math.PI;
 }
 
-/** The pose `t` of the way from `a` to `b`, turning the short way round. */
+/** The turn of a camera glide from one yaw to another. More than a quarter turn goes to the
+ *  other side of the table, and that is always clockwise as seen from above: the yaw falls.
+ *  The others go the short way round. */
+export function swingBetween(from: number, to: number): number {
+  const by = turnBetween(from, to);
+  return by > Math.PI / 2 ? by - Math.PI * 2 : by;
+}
+
+/** The pose `t` of the way from `a` to `b`, turning as `swingBetween` says. */
 export function blendPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
   // The ends exactly: the arithmetic below can miss `b` by a rounding, or by a turn.
   if (t === 0) return a;
@@ -215,7 +223,7 @@ export function blendPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
   const mix = (from: number, to: number): number => from + (to - from) * t;
   return {
     eye: { x: mix(a.eye.x, b.eye.x), y: mix(a.eye.y, b.eye.y), z: mix(a.eye.z, b.eye.z) },
-    yaw: a.yaw + turnBetween(a.yaw, b.yaw) * t,
+    yaw: a.yaw + swingBetween(a.yaw, b.yaw) * t,
     pitch: mix(a.pitch, b.pitch),
     fovY: mix(a.fovY, b.fovY),
     viewOffset: { x: mix(a.viewOffset.x, b.viewOffset.x), y: mix(a.viewOffset.y, b.viewOffset.y) },

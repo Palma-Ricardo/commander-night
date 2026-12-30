@@ -27,7 +27,7 @@ import {
   acrossSeat, camera, isLeftSeat, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import {
-  blendPose, CAMERA_SWING_MS, poseOf, seatPose, turnBetween, type CameraPose, type CameraShot,
+  blendPose, CAMERA_SWING_MS, poseOf, seatPose, swingBetween, type CameraPose, type CameraShot,
 } from '../camera/pose';
 import { CameraController } from '../camera/controller';
 import { stackGutterWidth } from '../layout/screen';
@@ -78,7 +78,6 @@ const easeInOut = (t: number): number => t * t * (3 - 2 * t);
 
 export class Director {
   private readonly controller: CameraController;
-  private readonly facing: (seat: number) => number;
   // The two independent reasons to frame the whole table for combat (§7.3): attacks
   // standing on the board, and a declaration this seat is being asked to make. Kept
   // apart so neither can clear the other's hold.
@@ -112,18 +111,17 @@ export class Director {
   // ── poses: what the 3D table shows in place of the preset ──
   /** The free camera. The presets go on being retargeted beneath it, unseen. */
   private free?: CameraPose;
-  /** The view of a far seat from its own side, framed as the near seat across from it, and
-   *  easing on the preset tween's clock. */
+  /** The view from the far side of the table, easing on the preset tween's clock: a seat there
+   *  framed as the near seat across from it, or the whole table. */
   private turned?: { from: CameraPreset; to: CameraPreset; facing: number };
   /** A glide from a pose to the live view, whatever that is by then: back from the free
-   *  camera, or around the table to or from a far seat. */
+   *  camera, or around the table to its other side. */
   private glide?: { from: CameraPose; elapsed: number; duration: number; ease: (t: number) => number };
 
   constructor(private readonly sink: DirectorSink, opts: DirectorOpts = {}) {
     this.viewport = opts.viewport ?? { w: 1920, h: 1080 };
     this.reducedMotion = opts.reducedMotion ?? false;
-    this.facing = opts.facing ?? (() => 0);
-    this.controller = new CameraController(this.facing);
+    this.controller = new CameraController(opts.facing);
     this.camFrom = camera(TABLE_VIEW, this.viewport, this.cameraInset());
     this.camTo = this.camFrom;
   }
@@ -207,7 +205,7 @@ export class Director {
     // Where the last game's free camera was left is nothing to this one, whose view may be
     // the same and so need no move below.
     if (newGame) this.setFreePose(undefined);
-    const before = this.controller.view();
+    const before = this.controller.view(), side = this.controller.side();
     this.controller.syncActive(seatOfPlayer(state, state.turn.activePlayerId));
     this.boardCombat = (state.combat?.length ?? 0) > 0;   // attacks on the board
     this.controller.setCombat(this.boardCombat || this.declaringCombat);
@@ -217,7 +215,8 @@ export class Director {
     const inset = this.cameraInset() + this.placardRoom();
     this.stackSize = state.stack.length;
     const gutterMoved = this.cameraInset() + this.placardRoom() !== inset;
-    if (sameView(before, after) && !gutterMoved) return;
+    // The whole table can change sides: the turn may pass while it is shown.
+    if (sameView(before, after) && this.controller.side() === side && !gutterMoved) return;
     // The camera glides on its own clock (§7.3, CAMERA_FOLLOW_MS), decoupled from the
     // step animation: a turn change eases in even when the state step itself is a cut
     // (an eventless advisory update, or a snap while a deep backlog catches up). Only
@@ -271,17 +270,17 @@ export class Director {
     if (this.free === undefined && wasTurned !== (this.turned !== undefined)) this.glideFrom(shown, durationMs);
   }
 
-  /** The framing of `view` if it is seen from its own side: eased to from the one now, or
+  /** The framing of `view` if it is seen from the far side: eased to from the one now, or
    *  at once when there is none. */
   private turnedTo(view: CameraView, cut: boolean): Director['turned'] {
-    const facing = view.kind === 'seat' ? this.facing(view.seat) : 0;
-    if (view.kind === 'table' || facing === 0) return undefined;
-    const to = this.framed(seatView(acrossSeat(view.seat)));
+    const facing = this.controller.side();
+    if (facing === 0) return undefined;
+    const to = this.framed(view.kind === 'seat' ? seatView(acrossSeat(view.seat)) : view);
     return { from: cut || this.turned === undefined ? to : this.eased(this.turned), to, facing };
   }
 
   private glideFrom(from: CameraPose, durationMs: number): void {
-    const turn = turnBetween(from.yaw, this.turned?.facing ?? 0);
+    const turn = swingBetween(from.yaw, this.turned?.facing ?? 0);
     this.glide = Math.abs(turn) > Math.PI / 2
       ? { from, elapsed: 0, duration: CAMERA_SWING_MS, ease: easeInOut }
       : { from, elapsed: 0, duration: durationMs, ease };
@@ -339,7 +338,8 @@ export class Director {
    *  board flag alone can't cover this, because at the moment you are *choosing*
    *  attackers nothing is declared yet and `state.combat` is still empty. Your own
    *  combat therefore opened with the lens on your own quadrant, hiding the very
-   *  players you were picking between (Issues.txt #7). */
+   *  players you were picking between (Issues.txt #7). On a far seat's turn it is the
+   *  table from their side, also when I am asked to block. */
   setDeclaringCombat(active: boolean): void {
     if (active === this.declaringCombat) return;
     this.declaringCombat = active;

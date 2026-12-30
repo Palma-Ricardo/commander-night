@@ -418,7 +418,10 @@ the text above and below, or was settled while building:
   whatever the card's turn or the camera's. The tap glyph is upright too, under both.
 - *A far seat is viewed from its own side* **(Ricardo)**, by the follow camera and by the seat keys
   and the compass alike. A camera move that turns by more than a quarter turn is a swing of 700 ms
-  that eases in and out; the others keep their timing.
+  that eases in and out; the others keep their timing. A swing always goes clockwise as seen from
+  above, there and back. The follow camera stays on a far seat's side for its whole turn: when it
+  shows the whole table (combat, my blocks, a pull-back), it does so from that side. A pull-back
+  from a pinned far seat does the same. The whole table asked for by hand is from my side.
 - *The free camera* turns about the point of the table in the middle of the window while the right
   mouse button is held on the table. That point is never more than a little off the table's edge,
   and is kept until the button is up. W, A, S and D move the eye level with the floor; it gets

@@ -13,6 +13,9 @@
 //    in shot (or the prompt clears), restoring the pin (or the followed seat) you
 //    were on. There is no saved state to leak: it is recomputed from the intended
 //    view on every `keepVisible`, so it can never outlive its reason.
+//  • The whole table is shown from the side of the seat it stands in for (`side`), so the
+//    camera never swings around the table and back within one player's turn. Asked for by
+//    hand, it is the table from my side.
 
 import type { Point, Size } from '../layout/types';
 import {
@@ -57,6 +60,12 @@ export class CameraController {
    *  sits on top of this in `view()`. */
   private effectiveIntent(): CameraView {
     return this.following && this.combat ? TABLE_VIEW : this.intent;
+  }
+
+  /** The turn `view()` is seen with, in radians: that of the pinned or followed seat, also
+   *  while combat or a pull-back holds the whole table in its place. */
+  side(): number {
+    return this.intent.kind === 'seat' ? this.facing(this.intent.seat) : 0;
   }
 
   isFollowing(): boolean {

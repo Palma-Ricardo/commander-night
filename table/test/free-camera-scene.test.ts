@@ -1,9 +1,10 @@
 // Flying the camera over the 3D table, from the mouse and the keys to the pose, on a scene
 // in node. What `mount` listens for is reported here by calling what it calls.
 
-import type { GameState } from '@night/core';
+import type { GameState, StackItem } from '@night/core';
+import type { PromptStoreState } from '@night/core/stores/prompt';
 import { describe, expect, it, vi } from 'vitest';
-import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
+import { camera, seatView, TABLE_VIEW, type CameraView } from '../src/camera/camera';
 import { basis, CAMERA_SWING_MS, poseOf, project, unproject, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import { seatLayouts } from '../src/layout/world';
@@ -46,7 +47,7 @@ function fly() {
   const glue = t.scene as unknown as Glue;
   t.scene.present(board());
   t.scene.showTable();
-  const run = (ms: number): void => { for (let i = 0; i < ms; i += 16) glue.tick(16); };
+  const run = (ms: number, each = (): void => {}): void => { for (let i = 0; i < ms; i += 16) { glue.tick(16); each(); } };
   run(1000);
   const actor = (id: string): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
   const middle = (id: string): Point => {
@@ -411,6 +412,35 @@ describe('the camera’s state', () => {
     expect(t.pose()?.yaw).toBe(Math.PI);
     expect(t.inner.director.cameraView()).toEqual(seatView(2));
     expect(t.onCameraView).toHaveBeenLastCalledWith(seatView(2), true, false);
+  });
+
+  it('stays on a far seat’s side for its attack, its target, my blocks and my payment', () => {
+    const t = fly();
+    const ask = (pending?: object): void =>
+      t.scene.setPrompt({ selected: [], inflight: false, cantPay: [], pending } as unknown as PromptStoreState);
+    const bolt: StackItem = {
+      id: 's', kind: 'spell', controllerId: 'p3', text: [], card: mkCard('Bolt', ['INSTANT'], { id: 'bolt' }), targets: ['p1-bear'],
+    };
+    t.scene.present(board('p3'));
+    t.scene.releaseCamera();
+    t.run(1000);
+    const expectView = (view: CameraView): void => {
+      t.run(1000, () => { expect(t.pose()?.yaw).toBe(Math.PI); });
+      expect(t.inner.director.cameraView()).toEqual(view);
+    };
+    for (const [begin, end] of [
+      [() => t.scene.present({ ...board('p3'), combat: [{ attackerIds: ['p3-bear'], defenderId: 'p1', blockerIds: [], blocked: false }] }),
+        () => t.scene.present(board('p3'))],
+      [() => t.scene.present({ ...board('p3'), stack: [bolt] }), () => t.scene.present(board('p3'))],
+      [() => ask({ kind: 'priority', promptId: 1, message: '', canPass: true, playable: {}, combat: { role: 'blockers', candidates: ['p1-bear'], declared: [] } }),
+        () => ask()],
+      [() => ask({ kind: 'payMana', promptId: 2, message: '', remaining: '{G}', sources: ['p1-bear'], canCancel: true }), () => ask()],
+    ] as const) {
+      begin();
+      expectView(TABLE_VIEW);
+      end();
+      expectView(seatView(2));
+    }
   });
 
   it('is still once a swing is over, and not before', () => {
