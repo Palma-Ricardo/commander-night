@@ -166,6 +166,25 @@ describe('resting on a card', () => {
     expect(t.seen).not.toHaveBeenCalled();
   });
 
+  it('is for the mouse alone: a pen raises and opens nothing', () => {
+    const t = setup();
+    const restOn = (id: Id, pointerType: string): void => {
+      const a = t.actor(id);
+      const event = { button: 0, buttons: 0, pointerType, global: t.center(a) };
+      t.inScene.pointer = event.global;
+      t.emit(a, 'pointerover', event);
+      t.run(HOVER_DWELL_MS);
+      expect(t.inScene.hoveredKey).toBe(id === 'held' && pointerType === 'mouse' ? 'held' : undefined);
+      t.emit(a, 'pointerout', event);
+    };
+    restOn('held', 'pen');
+    restOn('bear', 'pen');
+    expect(t.seen).not.toHaveBeenCalled();
+    restOn('held', 'mouse');
+    restOn('bear', 'mouse');
+    expect(t.open()).toBe('bear');
+  });
+
   it('never opens while a button is down', () => {
     const t = setup();
     t.moveTo('bear');

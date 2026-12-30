@@ -1,8 +1,7 @@
-// The camera (design §7.3): one transform over the fixed world container, driven
-// by discrete presets only — the whole table, plus one per seat. There is no free
-// pan or zoom: the user's problem is "show me that player", not navigation, so the
-// presets interpolate predictably (T2) and unit-test trivially. All pure geometry
-// here; the follow/override state machine is in controller.ts.
+// The camera's presets (design §7.3): how each view frames the table. There are few: the
+// whole table, plus one per seat. They answer "show me that player", interpolate
+// predictably (T2) and unit-test trivially. All pure geometry here; the follow/override
+// state machine is in controller.ts, and the free camera in pose.ts and stance.ts.
 //
 // Framing rules made concrete:
 //  • The world is fitted into the viewport *above* the hand band, so every seat
@@ -13,32 +12,25 @@
 //  • The zoom stops short of filling the window, so neighbours bleed in at the
 //    edges — that bleed is what proves it is one table (§7.3).
 //
-// Perspective (T4): the felt leans back like a real table. This is a genuine
-// one-point projection about the table's horizontal centre-line — a *homography*,
-// not the affine container squash the earlier code punted on (an affine squash
-// keeps the felt a rectangle, which reads as flat). The warp is pure world-space
-// (`warp`/`unwarp` below), a function of the preset's `tilt` alone; the preset's
-// `scale`/`x`/`y` place the warped felt in the viewport afterwards. Because the
-// warp is pre-scale, the framing math fits the *warped* bounds and pins the
-// *warped* anchor, so the near (bottom) edge's perspective bulge never overflows
-// the hand band. The render layer (CardActor / TableScene) rebuilds each card as a
-// PerspectiveMesh from its four projected corners, so cards keystone with the felt.
+// Perspective (T4): the felt leans back like a real table. A preset says how far it leans
+// and where the picture of it goes; pose.ts turns that into a camera, and is the only
+// place that projects. The framing fits and pins the felt as it looks once leaned back, so
+// the near (bottom) edge, which perspective makes wider, never overflows the hand band.
 
 import type { Point, Rect, Size } from '../layout/types';
 import { handBandHeight, isCompactViewport } from '../layout/screen';
 import { WORLD } from '../layout/world';
-import { sameCamera, type CameraShot } from './pose';
+import { poseOf, project, sameCamera, tableToWorld3d, type CameraShot } from './pose';
 
 export type CameraView = { kind: 'table' } | { kind: 'seat'; seat: number };
 export const TABLE_VIEW: CameraView = { kind: 'table' };
 export const seatView = (seat: number): CameraView => ({ kind: 'seat', seat });
 
-/** The world→screen transform plus the presentational tilt (§7.3). `scale`, `x`,
- *  `y` place the (already perspective-warped) world container; `tilt` is the lean
- *  angle of the felt, easing flatter as the lens comes in (~15° whole-table, 10°
- *  on a far seat, 6° on a near one — you look more steeply down at your own board).
- *  It rides through `lerpPreset` so a camera move interpolates it, and every
- *  projection (`worldToScreen`, `depthScaleAt`) reads it. */
+/** A view of the table (§7.3). `tilt` is the lean angle of the felt, easing flatter as
+ *  the lens comes in (~15° whole-table, 10° on a far seat, 6° on a near one — you look
+ *  more steeply down at your own board). `scale` is the screen px per table px along the
+ *  line the felt leans about, its horizontal center line, and `x`, `y` are where the
+ *  table's origin would be if it did not lean. `poseOf` makes a camera of it. */
 export interface CameraPreset { x: number; y: number; scale: number; tilt: number }
 
 /** Whether two presets project every point identically. */
@@ -61,9 +53,9 @@ const SAFE_MARGIN = 16;          // inset from the window edges
 // those views (see camera()); the whole-table view and the left seats keep the
 // full felt width, where the compass merely clips an empty far corner.
 export const HUD_RIGHT_OVERHANG = 180;  // compass width + its margin + a small gap
-// On a phone the compass folds to one small button (mobile §M2), so a right seat
-// only has to clear that — reserving the desktop 180px on an 844px screen threw
-// away a fifth of the felt, and on a 390px portrait screen all of it.
+// In a small window the compass folds to one small button, so a right seat only has
+// to clear that — reserving the full 180px of an 844px window threw away a fifth of
+// the felt.
 export const HUD_RIGHT_OVERHANG_COMPACT = 56;
 const SAFE_MARGIN_COMPACT = 6;
 const TABLE_FILL = 0.98;         // whole-table zoom leaves a thin rail
@@ -80,58 +72,21 @@ const BLEED_Y = 120;
 const TILT_TABLE = 15 * Math.PI / 180;
 const TILT_SEAT_FAR = 10 * Math.PI / 180;   // the two far seats (top row)
 const TILT_SEAT_NEAR = 6 * Math.PI / 180;   // your seat + its neighbour (bottom row)
-// Eye distance for the perspective divide, in world px. Larger ⇒ gentler tilt.
-// Tuned at the table (docs: T4 is reviewed by screenshot, not by assertion); this
-// mirrors the mockup's `perspective: 1500px` in the world's own units.
-const PERSP_D = 1500;
-
-// ── the perspective warp (T4) ─────────────────────────────────────────────────
-
-const TABLE_CX = WORLD.w / 2;
-const TABLE_CY = WORLD.h / 2;
-
-/** Warp a world point about the table's horizontal centre-line by `tilt`, in pure
- *  world units. `tilt > 0` leans the far (top, small-y) edge away, so it recedes
- *  (`f < 1`, converging inward and foreshortened); the near (bottom) edge
- *  approaches (`f > 1`). `f` is the depth scale a card at that point renders at. */
-function warp(tilt: number, p: Point): { x: number; y: number; f: number } {
-  if (tilt === 0) return { x: p.x, y: p.y, f: 1 };
-  const dx = p.x - TABLE_CX;
-  const dy = p.y - TABLE_CY;
-  const z = dy * Math.sin(tilt);
-  const f = PERSP_D / (PERSP_D - z);
-  return { x: TABLE_CX + dx * f, y: TABLE_CY + dy * Math.cos(tilt) * f, f };
+/** The box on the screen around `rect` of the table, seen at `preset`. Its corners are its
+ *  extremes there. A preset has the whole table well ahead of its eye. */
+function seenBounds(preset: CameraPreset, viewport: Size, { x, y, w, h }: Rect) {
+  const pose = poseOf(preset, viewport);
+  const corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    .map(([px, py]) => project(pose, viewport, tableToWorld3d({ x: px!, y: py! }))!);
+  const xs = corners.map(c => c.x), ys = corners.map(c => c.y);
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
 }
 
-/** Inverse of `warp` — recover the world point from its warped position. Closed
- *  form (the warp is a homography), so `unwarp ∘ warp` is exact to float error. */
-function unwarp(tilt: number, q: Point): Point {
-  if (tilt === 0) return { x: q.x, y: q.y };
-  const sx = q.x - TABLE_CX;
-  const sy = q.y - TABLE_CY;
-  const cos = Math.cos(tilt);
-  const sin = Math.sin(tilt);
-  const dy = (sy * PERSP_D) / (cos * PERSP_D + sy * sin);
-  const f = PERSP_D / (PERSP_D - dy * sin);
-  return { x: TABLE_CX + sx / f, y: TABLE_CY + dy };
-}
-
-/** The axis-aligned bounds of `rect` after the warp. The warp maps a rectangle's
- *  four corners to the bounding extremes (x-extremes on the near/bottom edge,
- *  y-extremes on the top/bottom edges — both monotonic in y), so the corners
- *  suffice: no need to sample the interior. */
-function warpedBounds(rect: Rect, tilt: number): Rect {
-  const cs = [
-    warp(tilt, { x: rect.x, y: rect.y }),
-    warp(tilt, { x: rect.x + rect.w, y: rect.y }),
-    warp(tilt, { x: rect.x + rect.w, y: rect.y + rect.h }),
-    warp(tilt, { x: rect.x, y: rect.y + rect.h }),
-  ];
-  const xs = cs.map(c => c.x);
-  const ys = cs.map(c => c.y);
-  const minX = Math.min(...xs), maxX = Math.max(...xs);
-  const minY = Math.min(...ys), maxY = Math.max(...ys);
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+/** Where the lean alone puts `rect`, before it is scaled and placed: in table px, the
+ *  table's center staying where it is. The viewport cancels out, so any will do. */
+function leanedBounds(rect: Rect, tilt: number): Rect {
+  const { left, right, top, bottom } = seenBounds({ x: 0, y: 0, scale: 1, tilt }, { w: 1, h: 1 }, rect);
+  return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
 /** The region the world is framed into: the viewport minus the hand band, a
@@ -196,8 +151,8 @@ export function seatFocusRect(seat: number): Rect {
 
 /** The preset for a view at a viewport — the whole camera rig's core (design §7.3).
  *  `rightInset` reserves the open log's gutter so nothing frames under it (§8). The
- *  fit is against the *warped* bounds and the pin is on the *warped* anchor, so the
- *  perspective bulge of the near edge stays inside the safe area (T4). */
+ *  fit and the pin are on the *leaned* bounds, so the perspective bulge of the near
+ *  edge stays inside the safe area (T4). */
 export function camera(view: CameraView, viewport: Size, rightInset = 0): CameraPreset {
   // Reserve the compass overhang only for a right-column seat, whose pile column
   // runs under it; the whole-table view and left seats keep the full felt width.
@@ -205,8 +160,8 @@ export function camera(view: CameraView, viewport: Size, rightInset = 0): Camera
   const overhang = isCompactViewport(viewport) ? HUD_RIGHT_OVERHANG_COMPACT : HUD_RIGHT_OVERHANG;
   const area = safeArea(viewport, rightInset + (clearCompass ? overhang : 0));
   if (view.kind === 'table') {
-    // Whole world, warped, centred in the safe area.
-    const b = warpedBounds({ x: 0, y: 0, w: WORLD.w, h: WORLD.h }, TILT_TABLE);
+    // Whole world, leaned, centred in the safe area.
+    const b = leanedBounds({ x: 0, y: 0, w: WORLD.w, h: WORLD.h }, TILT_TABLE);
     const scale = Math.min(area.w / b.w, area.h / b.h) * TABLE_FILL;
     return {
       scale,
@@ -219,11 +174,11 @@ export function camera(view: CameraView, viewport: Size, rightInset = 0): Camera
   const c = seatCorner(view.seat);
   const tilt = seatTilt(view.seat);
   const focus = seatFocusRect(view.seat);
-  const b = warpedBounds(focus, tilt);
+  const b = leanedBounds(focus, tilt);
   const scale = Math.min(area.w / b.w, area.h / b.h) * SEAT_FILL;
-  // Sit the warped focus flush against the seat's outer side of the safe area, so
+  // Sit the leaned focus flush against the seat's outer side of the safe area, so
   // the seat hugs the window edge and the centre opens toward the middle (§7.3).
-  // For a near (bottom) seat the outer corner *is* the warped extreme, so this
+  // For a near (bottom) seat the outer corner *is* the leaned extreme, so this
   // reduces to pinning that corner exactly; for a far (top) seat the near edge
   // magnifies past the receded outer corner, so flushing the bounds (not the raw
   // corner) is what keeps that bulge inside the frame — the outer corner then sits
@@ -248,43 +203,11 @@ export function lerpPreset(a: CameraPreset, b: CameraPreset, t: number): CameraP
   };
 }
 
-// ── projection ───────────────────────────────────────────────────────────────
-
-/** World point → screen point through the full camera: warp about the table's
- *  centre-line, then place by the preset's scale/offset. */
-export function worldToScreen(preset: CameraPreset, p: Point): Point {
-  const w = warp(preset.tilt, p);
-  return { x: w.x * preset.scale + preset.x, y: w.y * preset.scale + preset.y };
-}
-
-/** Screen point → world point — the exact inverse of `worldToScreen`. */
-export function screenToWorld(preset: CameraPreset, p: Point): Point {
-  return unwarp(preset.tilt, { x: (p.x - preset.x) / preset.scale, y: (p.y - preset.y) / preset.scale });
-}
-
-/** The extra size factor a card at world point `p` renders at, from the
- *  perspective divide alone (1 at the tilt axis, <1 far, >1 near). Multiply into
- *  `preset.scale` for the on-screen card size; the render layer uses it to size
- *  chrome and hover anchors that don't go through a full four-corner projection. */
-export function depthScaleAt(preset: CameraPreset, p: Point): number {
-  return warp(preset.tilt, p).f;
-}
-
 /** Does the whole world rect `r` project inside the viewport (and above the hand)?
  *  Used to assert framing and to decide the §14 pull-back when a prompt names an
- *  object the lens cannot see. Projects all four corners — under perspective the
- *  bounding extremes are at the (magnified) near corners, not tl/br alone. */
+ *  object the lens cannot see. */
 export function rectVisible(preset: CameraPreset, r: Rect, viewport: Size, rightInset = 0): boolean {
-  const band = handBandHeight(viewport);
-  const cs = [
-    worldToScreen(preset, { x: r.x, y: r.y }),
-    worldToScreen(preset, { x: r.x + r.w, y: r.y }),
-    worldToScreen(preset, { x: r.x + r.w, y: r.y + r.h }),
-    worldToScreen(preset, { x: r.x, y: r.y + r.h }),
-  ];
-  const minX = Math.min(...cs.map(c => c.x));
-  const maxX = Math.max(...cs.map(c => c.x));
-  const minY = Math.min(...cs.map(c => c.y));
-  const maxY = Math.max(...cs.map(c => c.y));
-  return minX >= 0 && minY >= 0 && maxX <= viewport.w - Math.max(0, rightInset) && maxY <= viewport.h - band;
+  const { left, right, top, bottom } = seenBounds(preset, viewport, r);
+  return left >= 0 && top >= 0 && right <= viewport.w - Math.max(0, rightInset)
+    && bottom <= viewport.h - handBandHeight(viewport);
 }

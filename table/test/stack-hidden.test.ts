@@ -1,11 +1,14 @@
-// The stack pile tucked away past the right edge: its cards still exist and still fly
-// there, and it comes back whenever a prompt needs something on it picked.
+// The stack pile on the screen, which mirrors the one on the table, tucked away past the
+// right edge: its cards still exist, and it comes back whenever a prompt needs something on
+// it picked.
 
 import type { FederatedPointerEvent } from 'pixi.js';
 import type { Card, GameState, Id, PromptStoreState } from '@night/core';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { stackAnchor, stackGutterWidth } from '../src/layout/screen';
+import type { CardActor } from '../src/render/CardActor';
+import type { Point } from '../src/layout/types';
 import { HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
@@ -14,6 +17,8 @@ standInCanvas();
 
 const VP = { w: 1920, h: 1080 };
 const HIDDEN = stackAnchor(VP, 0, false);
+/** Where the pile lies on the table, shown or hidden on the screen. */
+const CENTER = { x: 1258, y: 818 };
 const wolf = mkPerm('p2', { ...mkCreature('Wolf'), id: 'wolf' });
 const shock = mkCard('Shock', ['INSTANT'], { id: 'shock' });
 const growth = mkCard('Growth', ['INSTANT'], { id: 'growth' });
@@ -43,14 +48,23 @@ function setup(state: GameState, hidden = true) {
   t.scene.showTable();
   t.settle();
   const inner = t.scene as unknown as {
-    stackTethers: { bounds: { width: number } }; reducedMotion: boolean;
+    tether(g: unknown, from: Point, to: Point, color: number, arrowAtTo: boolean): void; reducedMotion: boolean;
+    stackTethers: { bounds: { width: number } };
+    stackMirrors: Map<string, CardActor>;
     pointer?: { x: number; y: number }; handlePointerDown(): void;
   };
   const card = (id: Id) => [...t.inner.actors.values()].find(a => a.objectId === id)!;
-  /** Where the stack's cards are now, bottom first. */
-  const pile = (): number[] => t.scene.scene().actors.filter(a => a.zone === 'stack').map(a => a.x);
+  /** A stack card's drawing in the pile on the screen. */
+  const mirror = (id: Id) => inner.stackMirrors.get(card(id).key)!;
+  /** Where that pile's cards are now, bottom first. */
+  const pile = (): number[] => t.scene.scene().actors.filter(a => a.zone === 'stack')
+    .map(a => inner.stackMirrors.get(a.key)!.pos.x);
   const arrows = (): boolean => inner.stackTethers.bounds.width > 0;
-  return { ...t, view: inner, card, pile, arrows, shown: () => t.scene.scene().stackShown };
+  const centre = (a: CardActor): Point => {
+    const { left, top, width, height } = t.boundsOf(a);
+    return { x: left + width / 2, y: top + height / 2 };
+  };
+  return { ...t, view: inner, card, mirror, pile, arrows, centre, shown: () => t.scene.scene().stackShown };
 }
 
 describe('hiding the stack pile', () => {
@@ -81,23 +95,30 @@ describe('hiding the stack pile', () => {
     expect(t.pile()).toEqual([HIDDEN.x]);
   });
 
-  it('draws the top item\'s arrows only while shown', () => {
+  it('draws the top item\'s arrows from the pile that is seen: on the table while hidden', () => {
     const t = setup(table([shock]));
-    expect(t.arrows()).toBe(false);
-    t.scene.setStackHidden(false);
-    t.settle();
     expect(t.arrows()).toBe(true);
-    t.scene.setStackHidden(true);
-    t.settle();
-    expect(t.arrows()).toBe(false);
+    const tether = vi.spyOn(t.view, 'tether');
+    for (const hidden of [false, true]) {
+      t.scene.setStackHidden(hidden);
+      t.settle();
+      expect(t.arrows()).toBe(true);
+      const [, from, to] = tether.mock.lastCall!;
+      expect(from).toEqual(t.centre(hidden ? t.card('shock') : t.mirror('shock')));
+      expect(from.x).toBeLessThan(VP.w);
+      expect(to).toEqual(t.centre(t.card('wolf')));
+    }
   });
 
-  it('gives DOM panels nothing off screen to stand beside', () => {
+  it('gives DOM panels the card on the table to stand beside, never the one off screen', () => {
     const t = setup(table([shock]));
-    expect(t.scene.anchorFor('shock')).toBeUndefined();
-    expect(t.scene.anchorFor('wolf')).toBeDefined();
+    expect(t.scene.anchorFor('shock')).toEqual(t.boundsOf(t.card('shock')));
+    expect(t.scene.anchorFor('shock')!.left).toBeLessThan(VP.w);
+    expect(t.scene.anchorFor('wolf')).toEqual(t.boundsOf(t.card('wolf')));
     t.scene.setStackHidden(false);
     expect(t.scene.anchorFor('shock')).toBeDefined();
+    t.settle();
+    expect(t.scene.anchorFor('shock')).toEqual(t.boundsOf(t.mirror('shock')));
   });
 });
 
@@ -167,17 +188,21 @@ describe('a spell cast while the stack is hidden', () => {
     { k: 'stackLink', stackId: 'stk-shock', objectId: 'shock' },
   ]);
 
-  it('flies from the hand to the hidden point', () => {
+  it('flies from the hand to the pile on the table, and is mirrored at the hidden point', () => {
     const t = setup(table([], [shock]));
     const actor = t.card('shock');
-    const from = actor.pos.x;
+    const from = t.centre(actor);
     cast(t);
     t.inner.director.tick(16);
     expect(t.card('shock')).toBe(actor);
-    expect(actor.pos.x).toBeGreaterThan(from);
-    expect(actor.pos.x).toBeLessThan(HIDDEN.x);
+    const onTheWay = t.centre(actor);
+    expect(t.mirror('shock').pos).toMatchObject(HIDDEN);
     t.settle();
-    expect(actor.pos).toMatchObject(HIDDEN);
+    expect(actor.pos).toMatchObject(CENTER);
+    const there = t.centre(actor);
+    expect(onTheWay.y).toBeLessThan(from.y);
+    expect(onTheWay.y).toBeGreaterThan(there.y);
+    expect(t.mirror('shock').pos).toMatchObject(HIDDEN);
   });
 
   it('still reaches the pile when it is shown mid-flight', () => {
@@ -186,7 +211,8 @@ describe('a spell cast while the stack is hidden', () => {
     t.inner.director.tick(16);
     t.scene.setStackHidden(false);
     t.settle();
-    expect(t.card('shock').pos).toMatchObject(stackAnchor(VP));
+    expect(t.mirror('shock').pos).toMatchObject(stackAnchor(VP));
+    expect(t.card('shock').pos).toMatchObject(CENTER);
   });
 });
 
@@ -194,10 +220,10 @@ it('closes the preview of a stack card when the pile hides, even with the pointe
   const t = setup(table([shock]), false);
   const seen = vi.fn();
   t.scene.onObjectHover = seen;
-  const { left, top, width, height } = t.card('shock').bounds();
+  const { left, top, width, height } = t.boundsOf(t.mirror('shock'));
   t.view.pointer = { x: left + width / 2, y: top + height / 2 };
   t.scene.getPreviewRect = () => ({ left, top, width, height });
-  t.card('shock').view.emit('pointerover', { buttons: 0, pointerType: 'mouse' } as FederatedPointerEvent);
+  t.mirror('shock').view.emit('pointerover', { buttons: 0, pointerType: 'mouse' } as FederatedPointerEvent);
   for (let ms = 0; ms < HOVER_DWELL_MS; ms += 10) t.inner.director.tick(10);
   expect(seen.mock.lastCall?.[0]).toBe('shock');
 

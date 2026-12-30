@@ -1,8 +1,6 @@
 // The hand and the stack on the 3D table (docs/plans/2026-12-28-expanded-client-design.md
 // §6.4, E4c) against the real rules server: scenarios/dressing.yaml. The hero holds two Opts
-// and a Counterspell, with four Islands to pay for all three. It is about the 3D table only,
-// so the project configuration leaves this file out of a 2D run; `npm run e2e:scenarios:3d`
-// has it.
+// and a Counterspell, with four Islands to pay for all three.
 //
 // The presses, drags and clicks are the real mouse. A card of the stack is drawn twice, in the
 // pile at the table's center (`world`) and on the screen (`screen`); so is one of my hand while
@@ -15,7 +13,7 @@ import type { SceneActor, ScenePose } from '@night/core/harness';
 import {
   card, cards, castFromHand, expectCards, openScenario, passUntil, waitForPrompt,
 } from '../scenario';
-import { boardAtRest, cardUnder, snapshot } from '../driver';
+import { boardAtRest, cardUnder, nextFrames, pressAndMove, snapshot } from '../driver';
 
 const STEP_MS = 20_000;
 const VIEW = { width: 1600, height: 900 };
@@ -76,9 +74,6 @@ async function pointOn(page: Page, id: string, drawing: 'screen' | 'world'): Pro
   return at!;
 }
 
-const frame = (page: Page): Promise<void> => page.evaluate(() =>
-  new Promise<void>(done => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
-
 /** Take the free camera here, looking at the far side and `pitch` degrees up. */
 const stand = (page: Page, eye: ScenePose['eye'], pitch: number): Promise<void> =>
   page.evaluate(pose => { window.__night!.scene().setPose!(pose); }, { eye, yaw: 0, pitch: pitch * Math.PI / 180, fovY: 1.247 });
@@ -86,12 +81,8 @@ const stand = (page: Page, eye: ScenePose['eye'], pitch: number): Promise<void> 
 /** Press at `from` and move up or down to `y` in steps. The button stays down. */
 async function dragTo(page: Page, from: Point, y: number): Promise<Point> {
   await page.mouse.move(from.x, from.y);
-  await frame(page);
-  await page.mouse.down();
-  for (let i = 1; i <= 10; i++) {
-    await page.mouse.move(from.x, from.y + (y - from.y) * i / 10);
-    await frame(page);
-  }
+  await nextFrames(page);
+  await pressAndMove(page, from, { x: from.x, y }, 10);
   return { x: from.x, y };
 }
 
@@ -207,7 +198,7 @@ test('the row makes way while the right button looks around, and is back when it
   await expect.poll(() => cardUnder(page, at), { timeout: STEP_MS }).not.toBe(opt);
   // The table is not at rest while the button is down: its text waits for that. So, frames.
   for (let i = 0; i < 10; i++) {
-    await frame(page);
+    await nextFrames(page);
     expect(await cardUnder(page, at), 'for as long as it is held').not.toBe(opt);
   }
   await page.mouse.up({ button: 'right' });

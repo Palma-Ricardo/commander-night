@@ -4,7 +4,9 @@
 
 import type { Texture } from 'pixi.js';
 import type { Stance } from '../camera/stance';
-import type { ActorPlacement } from '../layout/types';
+import type { ActorPlacement, CardLayer } from '../layout/types';
+
+export type { CardLayer };
 
 /** The overlays a card wears. A new object whenever any of it (or the texture size
  *  it is laid out on) changes, so a view may rebuild on identity alone. The one gap:
@@ -38,19 +40,14 @@ export interface HighlightSpec {
   fill: number;
 }
 
-/** What the card is part of, for what is drawn over what on the 3D table: 0 the table,
- *  1 the stack's pile, 2 the hand, 3 the pointer. Over 0 it is in the air: drawn over the
- *  placards, and pointed at in space. */
-export type CardLayer = 0 | 1 | 2 | 3;
-
-/** With the 3D table's `height`, `yaw` and `pitch`, which 2D ignores: there every card lies. */
+/** With the 3D table's `height`, `yaw` and `pitch`, which a sprite on the screen ignores. */
 export interface CardPose extends Stance {
   /** Center in table coordinates (or screen, for a screen-space card), with every
    *  offset folded in except `lift`. */
   x: number; y: number;
   /** Tap, tilt and tip-over, radians. */
   rotation: number;
-  /** 0 or Math.PI: which way the card faces, on top of `rotation`. Ignored in 2D. */
+  /** 0 or Math.PI: which way the card faces, on top of `rotation`. A sprite faces me. */
   facing: number;
   /** Scale the face is drawn at, hover growth included. */
   scale: number;

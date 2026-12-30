@@ -7,16 +7,16 @@ import type { PromptStoreState } from '@night/core';
 import { Texture, TextureSource, type Container, type Text } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
-import { poseOf, project, type CameraPose, type CameraShot } from '../src/camera/pose';
+import { poseOf, project, tableToWorld3d, type CameraPose, type CameraShot } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { seatLayouts, TAP_ANGLE, WORLD } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
-import { tableToWorld3d } from '../src/render/world3d/camera3d';
 import { chromeAnchor } from '../src/render/world3d/cards';
 import { CLEAR, RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
 import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import { buildFurniture, CommanderMemo, type BuiltFurniture, type FurnitureModel } from '../src/scene/furniture';
+import { FROZEN, seenFrom } from './frozen-view';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
@@ -105,6 +105,18 @@ describe('the camera at a pose', () => {
       near(world.toScreen(p), view3d.worldToScreen(tableToWorld3d(p))!);
       expect(world.scaleAt(p)).toBeCloseTo(onFelt(TURNED, p).scale, 12);
       near(world.toWorld(world.toScreen(p))!, p, 1e-6);
+    }
+  });
+
+  it('still has the preset’s scale to give, which caps how fine text is made', () => {
+    const { world, look } = mount(TURNED);
+    const preset = seenFrom(FROZEN['1600x900'][0]);
+    for (const p of [{ x: 0, y: 0 }, { x: 700, y: 900 }, { x: WORLD.w, y: WORLD.h }]) {
+      look(TURNED);
+      expect(world.presetScaleAt(p)).toBeCloseTo(preset.scaleAt(p), 9);
+      expect(Math.abs(world.scaleAt(p) - preset.scaleAt(p))).toBeGreaterThan(1e-3);
+      look(undefined);
+      expect(world.presetScaleAt(p)).toBeCloseTo(preset.scaleAt(p), 9);
     }
   });
 
@@ -408,7 +420,7 @@ describe('the scene at a pose', () => {
     })), 'p1', {
       stack: [{ id: 'howl', controllerId: 'p1', kind: 'ability', text: ['Howl'], card: { ...mkCreature(), id: 'p1-bear' }, targets: ['p3-bear', 'p1'] }],
     });
-    const t = mountScene(cardFace(), { renderer: '3d', world: mount().world });
+    const t = mountScene(cardFace(), { world: mount().world });
     t.scene.present(state, [{ k: 'stackLink', stackId: 'howl', objectId: 'p1-bear' }]);
     t.scene.showTable();
     t.settle();
@@ -469,7 +481,7 @@ describe('the pointer at a pose', () => {
     const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, {
       human: id === 'p1', battlefield: id === 'p1' ? [creature('left'), creature('right')] : [],
     })), 'p1');
-    const t = mountScene(cardFace(), { renderer: '3d', world: mount().world });
+    const t = mountScene(cardFace(), { world: mount().world });
     t.scene.setSpots(SPOTS, 0);
     t.scene.present(state);
     t.scene.showTable();
@@ -549,12 +561,6 @@ describe('the pointer at a pose', () => {
     t.scene.scene().setPose!(around(Math.PI, -0.8, -4000));   // looking away from the table
     t.inner.director.tick(16);
     expect(t.scene.anchorFor('left')).toBeUndefined();
-  });
-
-  it('is the harness’s pose only on the 3D table', () => {
-    const t = mountScene(cardFace());
-    t.scene.scene().setPose!(INSIDE);
-    expect(t.scene.scene().camera!.pose).toBeUndefined();
   });
 });
 

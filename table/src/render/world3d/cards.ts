@@ -292,10 +292,12 @@ export class CardView3D {
     lay(this.face.tile, at, at.sx, at.sz);
     this.drawBack(pose, at);
 
-    // screen px per texture px, as the 2D view has it
+    // screen px per texture px
     const scale = pose.scale * (floating(pose)
       ? inSpace(pose, world)?.scale ?? 0 : world.scaleAt({ x: at.x, y: at.z }));
-    if (scale === 0) {   // its middle is behind the eye: whatever else shows is the bare card
+    // Its middle is behind the eye, or the canvas has no height yet (NaN): whatever else
+    // shows is the bare card.
+    if (!(scale > 0)) {
       for (const piece of this.pieces()) if (piece !== this.back) show(piece, piece === this.face);
       return;
     }

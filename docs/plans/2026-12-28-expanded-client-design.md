@@ -320,7 +320,8 @@ cards at the center. No bridge or protocol work.
 - **One switch at the end.** The 3D table is built behind a URL switch (`?renderer=3d`) and 2D
   stays the default until the room, camera, hand and stack are all there. Then the default flips
   once and the 2D world is deleted. The stages below merge behind the switch as they finish, so the
-  3D table can be tried in real games before the flip **(call)**.
+  3D table can be tried in real games before the flip **(call)**. *(E4d, 2026-12-30: flipped; the switch and the
+  2D world are gone.)*
 - **The room is a dim den at night**, furnished with found CC0 models (as the sounds were).
 - **Holding and moving the right mouse button drives the camera.** A right-click that does not
   move still inspects.
@@ -362,6 +363,8 @@ where facing does (the attachment offset). Layout already works in flat table co
 Effects (arrows, pings, numbers) stay a 2D layer drawn over the 3D world and projected through
 its camera **(call)**. Until the free camera arrives, the 3D camera is set up to reproduce
 today's projection exactly, so projection and picking are shared math that both worlds use.
+*(E4d, 2026-12-30: the 2D world is deleted. The interface stays, with the 3D world as its one
+implementation and stand-ins in the tests.)*
 
 **Four stages**, each its own plan and PR, stacked:
 
@@ -377,7 +380,9 @@ differs from the text above and below, or was settled while building:
 - Effects are the 2D overlay, projected through the 3D camera; ghosts and fly-ins turn with their
   card.
 - If the 3D table cannot start (no WebGL 2, or a chunk that does not load), the page draws the 2D
-  one and logs one `[3d]` warning. `window.__night.renderer` says which one is drawn.
+  one and logs one `[3d]` warning. `window.__night.renderer` says which one is drawn. *(E4d, 2026-12-30: there
+  is no 2D table to draw. The page says why the table cannot start, and the field is
+  `window.__night.table`: `loading`, `ready` or `failed`.)*
 - Mipmaps make small card text and thin borders smoother and softer than in 2D, in the hand and
   the stack too.
 
@@ -450,7 +455,8 @@ the text above and below, or was settled while building:
   is accepted. If that throws, or WebGL reports an invalid operation (Pixi only logs a shader that
   does not compile, and its draws are then refused), an invalid framebuffer operation or no memory,
   the page draws the 2D table and logs one `[3d]` warning. Any other WebGL error leaves the 3D table
-  and logs one warning with its code. Errors from before that frame are ignored.
+  and logs one warning with its code. Errors from before that frame are ignored. *(E4d, 2026-12-30: in place
+  of the 2D table the page shows the failure message.)*
 
 Known gaps, accepted for now:
 
@@ -592,38 +598,133 @@ Carried into E4c from E4b, all closed or moved on:
 - ~~Untested: the harness's `toScreen` on the 3D world (its test uses the 2D one), the wheel's `deltaMode` on its way through the scene, and the line in `mount` that tells the 3D world whether the look is held.~~ All three have tests.
 - ~~A model request that never ends keeps `scene().animating` true, so the harness waits for it. Play is not affected.~~ It stops counting after 15 s.
 
-**E4d — the flip.** 3D becomes the default. The 2D world implementation, the hand-built
-perspective projection, the phone and touch code, and the switch are deleted; there is one
-renderer to maintain. A last pass on Firefox and on integrated graphics at 60 fps (§3).
+**E4d — the flip.** *Built (2026-12-30).* The 3D table is the only table. What was deleted and kept, and what
+was settled while building:
+
+- *Deleted:* the 2D world and every branch on the renderer; the switch (`?renderer=`, `NIGHT_RENDERER`, the
+  `*:3d` npm scripts); the projection made by hand for the 2D table; the touch gestures, the hint to turn a
+  phone, their specs and scenario, and the `touch` job of the nightly run. The app's source lost about 470
+  lines on balance.
+- *Kept, though it looks like a leftover:*
+  - `camera/camera.ts`, which still frames the presets. It now projects through `camera/pose.ts`, the
+    camera math the 3D world uses, so there is one projection.
+  - The compact layout, which is for small windows and not for phones.
+  - The inspect sheet, which a right-click and a click on a name in the log open.
+  - `CardView2D` and both texture caches: the hand row, the screen pile and drag ghosts are still Pixi
+    sprites, and they need pictures without mipmaps.
+  - `FurnitureLabels`, `offersHand`, `sharpening` and `loading`, which the 3D world uses itself.
+  - The record of a pressed card, which Quick Tap needs to swallow a press that began before Q.
+  - The `WorldRenderer` interface, for the stand-ins in the tests.
+  - "No pose" never meant 2D. It means that the camera is at a preset, and those branches all stay.
+- *The framing did not move.* Where the presets put the felt was written down as numbers from the 2D table's
+  own projection, at four window sizes, before that was deleted. The one that is left lands on them within
+  1e-6 px.
+- *A table that cannot start says so.* A small panel names the cause and has a Reload button; the rest of the
+  page (home, lobby, chat, prompts) stays usable, and the console gets one `[3d]` warning. It is at the
+  bottom center at home and in the lobby, and under the instruction line in a game.
+
+  | Cause | When | Text |
+  |---|---|---|
+  | `download` | A chunk does not load, as in a tab left open over a deploy | Couldn't download the 3D table. Reloading usually fixes this. |
+  | `unsupported` | The browser has neither WebGL 2 nor WebGPU, or the renderer it gives cannot draw 3D | This browser can't draw the table: it needs WebGL 2 or WebGPU. |
+  | `start` | Anything else, the first frame's test included | The table couldn't start. |
+
+  Unit tests cover each cause, and that a failed start leaves nothing behind. There is no live spec: the
+  panel was checked by hand, with one chunk's request blocked, at home, in a lobby and in a game.
+- *The 3D code is still loaded apart from the page's own*, and all of it is asked for as the page opens.
+  Gzipped, the entry chunk is 148 kB (296 kB with what it imports up front) and the 3D table adds 219 kB, or
+  251 kB if both of `@pixi/3d`'s GPU backends are counted.
+- *The fan's cards ask for their own pictures only while the fan is seen.* At a preset view they borrow the
+  row's.
+- *A view is judged by its own frame.* The camera pulls back to the whole table for a point that a seat view
+  does not show; it now counts the room beside the log as that view has it, the 72 px of E4c included.
+- *Tests.* The scenes in the unit tests stand on the real 3D world, without a GPU. Where they used to be held
+  against the 2D table they are held against numbers written down from it. Core 557 as before, table 1279 →
+  1293. `npm run e2e:parity` now takes review shots: `e4-review-*.png` for the boards that were shot as
+  2D/3D pairs, and `e4b-*` and `e4c-*` as before.
+
+Decisions made on the way, each cheap to change:
+
+- A pen or a finger on a desktop acts as a mouse without a right button. Two guards stay for it, so that no
+  card stays raised after it lifts and none rises under it.
+- The harness's `renderer` field became `table`: `loading`, `ready` or `failed`. A live spec fails at once on
+  `failed`.
+- No live spec for the failure message, as above. If the panel is ever wired up wrong, only a person sees it.
+- CI limits: the scenario job went from 30 to 60 minutes and the job of each live spec from 90 to 150. The 32
+  scenario specs take 10.5 minutes on Ricardo's desktop and 13.4 on 4 threads (2 cores) of it. A runner's
+  cores are slower, by a guess of up to two times, and that job also needs about 3 minutes of setup and
+  bridge tests. The longest live spec, `resilience`, took 8.6 minutes here, but its two games depend on
+  chance: 20 minutes on a runner and 46 in a container of a runner's size, both on the 2D table. 150 is over
+  the spec's own limit of 110. **No CI job has ever drawn the 3D table**, so the first nightly run is the
+  real test.
+- Left alone on purpose: the sizes of the texture caches, `lift` beside `height`, a lost graphics context,
+  and the phone tags in `index.html`.
+- The touch code went first, then the tests moved to the 3D world, and only then was the 2D world deleted, so
+  that `npm test` passed after every step. One step's review fixes were made along with the next step, as a
+  commit of their own.
+- A check that keeps the end of a drag from counting as a click on the held card may be impossible to reach
+  now. It stays, as proving that is not worth the risk.
+
+Known gaps, accepted for now:
+
+- If the browser drops the graphics context while the table is up, nothing handles it. Reload.
+- The first frame's test draws only the felt and the room, so a shader that fails for cards or labels alone is
+  not caught. On WebGPU a shader that does not compile is reported too late for the test.
+- If Pixi fails to start for some other reason than a missing chunk, in a browser that can draw 3D, the page
+  still says "Couldn't download".
+- The failure panel cannot be dismissed. In a short window it can cover part of a prompt or of the log.
+- A pen or a finger on a desktop has no right button, so it cannot inspect or look around. It opens no hover
+  preview either.
+- Each portrait is still held twice for the cards on the screen, with and without mipmaps. The fan no longer
+  adds the second copy while it is hidden. What that saves was not measured.
+- When the camera goes free, the hand's second pictures are decoded at that moment. Nobody has measured
+  whether a full hand makes that a visible hitch.
+- A deliberate change of the framing means writing down new numbers in `table/test/`: `framing.test.ts`,
+  `frozen-view.ts`, `pose.test.ts` and `world-pick.test.ts`.
+
+For Ricardo to check, in a real browser on a real GPU, as everything here was drawn by software:
+
+- **Firefox.** Textures built on a canvas swap red and blue there. Nobody has looked at the 3D table in a real
+  Firefox; a headless one only drew the demo table (E4b).
+- **60 fps on integrated graphics** (§3).
+- **The failure message:** block one 3D chunk in the browser's developer tools, reload, and see the panel and
+  its button.
+- **A pen or a touch screen on a desktop:** cast by dragging, and no card stays raised afterward.
+- **The fan with a full hand:** it appears without a hitch when the camera goes free.
+- The lists from E4b and E4c, below and above, which nobody has gone through yet.
+
+The design as it was: 3D becomes the default. The 2D world implementation, the hand-built perspective
+projection, the phone and touch code, and the switch are deleted; there is one renderer to maintain. A last
+pass on Firefox and on integrated graphics at 60 fps (§3).
 
 Carried into E4d from E4a's review:
 
-- The scene asks `this.renderer === '3d'` in many places instead of asking the world; they go with the 2D world.
+- ~~The scene asks `this.renderer === '3d'` in many places instead of asking the world; they go with the 2D world.~~ Gone.
 
-Carried into E4d from E4b:
+Carried into E4d from E4b. What is not struck out is still open:
 
-- The first-frame check falls back to the 2D table, which the flip deletes. Decide what the page shows instead. On WebGPU a shader that does not compile is reported too late for the check.
+- ~~The first-frame check falls back to the 2D table, which the flip deletes. Decide what the page shows instead.~~ The failure message. On WebGPU a shader that does not compile is still reported too late for the check.
 - `World3D` starts and draws the demo table in headless Firefox (162), with no fallback. Nobody has played on it there, and its frame rate was not measured.
 - Not measured on a discrete GPU or at 4K, where the room costs the most fill.
 - Model URLs are absolute from the root (`/models/…`), so a deploy under a sub-path would not find them.
 - The first-frame check draws only the felt and the room. A shader that fails only for cards or labels
   is not caught, and neither is a failure on WebGPU.
-- The 2D page's eager JavaScript grew by about 12 kB gzipped: the pose, look and director code, plus
+- The eager JavaScript grew by about 12 kB gzipped with E4b: the pose, look and director code, plus
   Pixi's bitmap-text modules, which the models' `Assets` import pulled into a shared chunk. A manual
-  chunk rule can undo part of it.
+  chunk rule can undo part of it. *(It matters less now: every page loads the 3D code too.)*
 - For Ricardo's judgment, on a real monitor, in Chromium and Firefox: how the camera feels (its speed,
   the pitch limits, the wheel's step, how often it swings during a far player's turn), whether the flat
   text can be read, and the look of the room.
 - Not tried on Windows: there the context menu comes after the right button is released, which only a unit test covers.
-- Furniture outlines thin out with distance in 3D; 2D keeps them at 1 px or more. *(From E4a.)*
+- Furniture outlines thin out with distance. The 2D table kept them at 1 px or more. *(From E4a.)*
 
-Carried into E4d from E4c:
+Carried into E4d from E4c. What is not struck out is still open:
 
-- `lift` is still a slide on the table plane beside the real `height`. They can be merged when the 2D world goes.
+- `lift` is still a slide on the table plane beside the real `height`. *(Left on purpose: a wide change that nobody would see.)*
 - The first pass over the images after a camera move is outside the raster budget, and new or changed text is rastered at once. *(From E4b.)*
-- Each portrait is held twice, with and without mipmaps. Look at the memory again when 2D goes.
-- Phone support is dropped, but the touch code and its specs are still there. They go with the flip.
-- A drag's end does not look at the pointer's id, which only matters for touch.
+- Each portrait is held twice, with and without mipmaps. *(Less often now, see above.)*
+- ~~Phone support is dropped, but the touch code and its specs are still there. They go with the flip.~~ Gone.
+- A drag's end does not look at the pointer's id. *(Left on purpose: it only mattered for touch.)*
 - A hand sprite on its way back to the row does not count in `scene().animating`.
 - The list above for Ricardo's judgment.
 

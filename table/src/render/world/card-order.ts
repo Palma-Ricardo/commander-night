@@ -1,11 +1,8 @@
-// Which cards a world renderer is drawing, from the bottom up, and where each one is on
-// the screen (World2D) or on the table (World3D). Shared, so that a press finds the same
-// card on both.
+// Which cards the world renderer is drawing, from the bottom up, and where each one that
+// lies on the table is.
 
 import type { Point } from '../../layout/types';
-import { WORLD } from '../../layout/world';
 import { pickCard, pointInQuad, type Quad } from './geometry';
-import type { WorldHit, WorldRenderer } from './WorldRenderer';
 
 export class CardOrder {
   /** Bottom to top: every card put, and any the scene has ordered but not put yet. */
@@ -43,11 +40,6 @@ export class CardOrder {
   /** Its place from the bottom, counting cards not put yet. */
   indexOf(key: string): number { return this.places.get(key) ?? -1; }
 
-  /** The next card above it that has been put. */
-  above(key: string): string | undefined {
-    return this.keys.slice(this.indexOf(key) + 1).find(k => this.quads.has(k));
-  }
-
   /** The topmost card whose quad holds a point, which is in whatever the quads are in. */
   topAt(p: Point): string | undefined { return pickCard(p, this.keys, this.quads); }
 
@@ -58,21 +50,4 @@ export class CardOrder {
       return quad !== undefined && pointInQuad(p, quad);
     }).reverse();
   }
-
-  /** See `WorldRenderer.pick`. For quads on the screen. */
-  pick(screen: Point, world: Pick<WorldRenderer, 'toScreen' | 'toWorld'>): WorldHit | undefined {
-    const key = this.topAt(screen);
-    if (key !== undefined) return { kind: 'card', key };
-    const at = pointInQuad(screen, feltQuad(world)) ? world.toWorld(screen) : undefined;
-    return at === undefined ? undefined : { kind: 'felt', at };
-  }
-}
-
-/** The table's four corners on the screen: the trapezoid that makes it read as leaning
- *  back (T4). */
-export function feltQuad(world: Pick<WorldRenderer, 'toScreen'>): Quad {
-  return [
-    world.toScreen({ x: 0, y: 0 }), world.toScreen({ x: WORLD.w, y: 0 }),
-    world.toScreen({ x: WORLD.w, y: WORLD.h }), world.toScreen({ x: 0, y: WORLD.h }),
-  ];
 }

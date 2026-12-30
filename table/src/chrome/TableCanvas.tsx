@@ -9,16 +9,17 @@
 //  • prompt store → scene.setPrompt(...)             (T3 board affordances + §6.4/§14)
 //  • scene click  → interact.objectClick(prompt, id) (the same router the DOM uses)
 //  • scene hover  → the hover store, anchored to the live actor (§9/§10)
+//  • a failed start → the start store, and TableFailed in the canvas's place
 //
 // The scene is imperative Pixi; React only mounts and tears it down. Keyboard
 // (camera + game shortcuts) is owned by chrome/shortcuts.ts, mounted by the game
 // overlay — not here — so it exists only where a game does.
 
-import { useEffect, useRef, useState } from 'react';
-import { appActions, appRenderer, appScryfall, appStores } from '../app';
+import { useEffect, useRef } from 'react';
+import { useStore } from 'zustand';
+import { appActions, appScryfall, appStores } from '../app';
 import { pendingTaps } from '@night/core/state/quicktap';
 import { findObject } from '@night/core/state/selectors';
-import type { RendererKind } from '../render/world3d/load';
 import { TableScene } from '../scene/TableScene';
 import { toggleBrowse } from '../scene/carousel-store';
 import { objectClick } from './interact';
@@ -26,22 +27,14 @@ import { hoverCard, hideHover, hoverStore, zoomPreview } from './hover';
 import { setCameraHud } from './camera-store';
 import { closeInspect, inspectCard } from './inspect-store';
 import { followPings } from './pings';
+import { startStore } from './start-store';
+import { TableFailed } from './TableFailed';
 import { followTable } from './table-feed';
 import { pixiPlayer } from '../audio/pixi-player';
 import { createSoundBoard, paintCues } from '../audio/sound-board';
 
 export function TableCanvas(): React.JSX.Element {
-  // Known at once in 2D; in 3D, once the library has loaded.
-  const [renderer, setRenderer] = useState(typeof appRenderer === 'string' ? appRenderer : undefined);
-  useEffect(() => {
-    if (typeof appRenderer !== 'string') void appRenderer.then(setRenderer);
-  }, []);
-
-  if (renderer === undefined) return <div className="table-canvas" />;
-  return <SceneCanvas renderer={renderer} />;
-}
-
-function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Element {
+  const failed = useStore(startStore, s => s.failed);
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,8 +46,9 @@ function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Elemen
     const unsubs: (() => void)[] = [];
     let observer: ResizeObserver | undefined;
 
-    void scene.mount(host, appScryfall, renderer).then(() => {
+    void scene.mount(host, appScryfall).then(result => {
       if (disposed) return;   // the cleanup below already destroyed the scene
+      if (!result.ok) { startStore.setState({ failed: result.cause }); return; }
 
       // Clicks route through the pending prompt's affordance, exactly as a DOM
       // card click does — the felt and a modal grid mean the same thing (§7).
@@ -80,8 +74,7 @@ function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Elemen
       // §4.4 browse fan on that pile.
       scene.onPileOpen = (playerId, zone) => toggleBrowse({ playerId, zone });
 
-      // Touch tap / long-press / right-click opens the inspect sheet (mobile plan
-      // §3) — the phone's way to read a card and its deliberate Cast step.
+      // A right-click opens the inspect sheet.
       scene.onInspect = (id, card) => inspectCard(id, card);
 
       // Hover previews any face-up card, anchored beside the live actor (§9/§10).
@@ -149,8 +142,14 @@ function SceneCanvas({ renderer }: { renderer: RendererKind }): React.JSX.Elemen
       for (const u of unsubs) u();
       observer?.disconnect();
       scene.destroy();
+      startStore.setState({ failed: undefined });
     };
   }, []);
 
-  return <div className="table-canvas" ref={hostRef} />;
+  return (
+    <>
+      <div className="table-canvas" ref={hostRef} />
+      {failed !== undefined && <TableFailed cause={failed} />}
+    </>
+  );
 }

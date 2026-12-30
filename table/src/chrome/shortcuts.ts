@@ -21,7 +21,7 @@
 // press sequences (chrome/modifier-keys.ts). While Full Control is held (Shift+Ctrl
 // down) all the keys above still work, unshifted.
 //
-// Esc precedence: the free camera (3D only: leaving it must not cost a cast) → a card
+// Esc precedence: the free camera (leaving it must not cost a cast) → a card
 // being moved → an open browse fan (the thing visually on top) → an armed Pass Until
 // Response → a declinable pending prompt (declining is the more consequential intent,
 // and the game shortcut already fences it on promptId) → the camera pin. Digits,

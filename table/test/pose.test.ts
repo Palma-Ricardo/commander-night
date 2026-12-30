@@ -1,15 +1,17 @@
-// The camera pose (camera/pose.ts): a preset seen through it must land on the 2D
-// projection's pixels, and at any other yaw and pitch it must stay a real camera —
+// The camera pose (camera/pose.ts): a preset seen through it must land on the
+// pixels it always has, and at any other yaw and pitch it must stay a real camera —
 // invertible, with a horizon, and agreeing with @pixi/3d's own.
 
 import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
-import { acrossSeat, camera, depthScaleAt, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
+import { acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
-  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, unproject, type CameraPose, type Vec3,
+  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, tableToWorld3d, unproject,
+  type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { seatLayouts, WORLD } from '../src/layout/world';
+import { FROZEN, seenFrom } from './frozen-view';
 import { mkPlayer, mkState } from './helpers';
 
 const VIEWPORTS: readonly Size[] = [{ w: 1600, h: 900 }, { w: 1280, h: 720 }];
@@ -29,20 +31,65 @@ const TURNED: CameraPose = {
 /** Straight ahead and level, so the horizon is the screen's middle row. */
 const LEVEL: CameraPose = { ...TURNED, yaw: 0, pitch: 0, viewOffset: { x: 0, y: 0 } };
 
+it('table x is x, table y is z and height is y', () => {
+  expect(tableToWorld3d({ x: 10, y: 20 })).toEqual({ x: 10, y: 0, z: 20 });
+  expect(tableToWorld3d({ x: 10, y: 20 }, 5)).toEqual({ x: 10, y: 5, z: 20 });
+});
+
 describe('poseOf', () => {
-  it('projects every preset onto the 2D pixels, at the 2D sizes', () => {
+  it('projects every preset onto the frozen pixels, at the frozen sizes', () => {
     for (const vp of VIEWPORTS) {
-      for (const view of VIEWS) {
-        const preset = camera(view, vp);
-        const pose = poseOf(preset, vp);
+      const frozen = FROZEN[`${vp.w}x${vp.h}` as keyof typeof FROZEN];
+      for (const [i, view] of VIEWS.entries()) {
+        const seen = seenFrom(frozen[i]!);
+        const pose = poseOf(camera(view, vp), vp);
         for (const p of POINTS) {
           const where = `${JSON.stringify(view)} @ ${vp.w}x${vp.h}, (${p.x}, ${p.y})`;
           const got = project(pose, vp, onFelt(p))!;
-          expect(gap(got, worldToScreen(preset, p)), where).toBeLessThan(1e-9);
-          expect(Math.abs(got.scale - preset.scale * depthScaleAt(preset, p)), where).toBeLessThan(1e-12);
+          expect(gap(got, seen.toScreen(p)), where).toBeLessThan(1e-9);
+          expect(Math.abs(got.scale - seen.scaleAt(p)), where).toBeLessThan(1e-12);
         }
       }
     }
+  });
+
+  it('stays on them partway through a camera move', () => {
+    const vp = { w: 1920, h: 1080 };
+    const pose = poseOf(lerpPreset(camera(TABLE_VIEW, vp), camera(seatView(2), vp), 0.4), vp);
+    const seen = seenFrom([
+      21.36396952989078, 1544.4165890319005, 25.48800965054989, -191.59877892023752, 1757.3793374820289, 1125.380307384624]);
+    for (const p of POINTS) expect(gap(project(pose, vp, onFelt(p))!, seen.toScreen(p))).toBeLessThan(1e-9);
+  });
+
+  it('has its eye 1500 from the middle of the table, over its near half, looking straight up it', () => {
+    const { eye, yaw, pitch } = poseOf(camera(TABLE_VIEW, VP), VP);
+    expect(eye.x).toBe(1258);
+    expect(eye.y).toBeCloseTo(1448.8887394336025, 9);
+    expect(eye.z).toBeCloseTo(1206.228567653781, 9);
+    expect(Math.hypot(eye.x - 1258, eye.y, eye.z - 818)).toBeCloseTo(1500, 9);
+    expect(yaw).toBe(0);
+    expect(pitch).toBeCloseTo(-1.3089969389957472, 12);   // 15° short of straight down
+  });
+
+  it('has table x to the right, table y toward the viewer and height upward', () => {
+    const pose = poseOf(camera(TABLE_VIEW, VP), VP);
+    const at = (x: number, y: number, z: number) => project(pose, VP, { x, y, z })!;
+    const middle = at(1258, 0, 818), right = at(1358, 0, 818), nearer = at(1258, 0, 918), higher = at(1258, 100, 818);
+    expect(right.x).toBeGreaterThan(middle.x + 1);
+    expect(right.y).toBeCloseTo(middle.y, 9);
+    expect(nearer.x).toBeCloseTo(middle.x, 9);
+    expect(nearer.y).toBeGreaterThan(middle.y + 1);
+    expect(nearer.scale).toBeGreaterThan(middle.scale);
+    expect(higher.x).toBeCloseTo(middle.x, 9);
+    expect(higher.y).toBeLessThan(middle.y - 1);
+    expect(higher.scale).toBeGreaterThan(middle.scale);
+  });
+
+  it('gives the vertical field of view in radians and the slide in fractions of the viewport', () => {
+    const { fovY, viewOffset } = poseOf({ x: 100, y: 50, scale: 0.3, tilt: 0.2 }, VP);
+    expect(fovY).toBeCloseTo(1.5707963267948966, 10);           // 900 px high, 450 px deep
+    expect(viewOffset.x).toBeCloseTo(-0.201625, 10);            // (1258 × 0.3 + 100) / 1600 − ½
+    expect(viewOffset.y).toBeCloseTo(-0.17177777777777778, 10); // (818 × 0.3 + 50) / 900 − ½
   });
 });
 

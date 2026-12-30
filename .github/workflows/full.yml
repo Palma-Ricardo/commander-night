@@ -100,12 +100,14 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    # resilience alone took ~46 min on a runner-sized container.
-    timeout-minutes: 90
+    # resilience took ~46 min on a runner-sized container when the table was 2D. This is
+    # longer than the spec's own limit (110 min), so that a slow game fails there, with its
+    # diagnostics, and is not cut off here.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        spec: [arrangement.spec, autoplayer, resilience, social.spec, touch, two-browser]
+        spec: [arrangement.spec, autoplayer, resilience, social.spec, two-browser]
     steps:
       - uses: actions/checkout@v7
 
@@ -177,7 +179,9 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The specs draw the 3D table in software: 13.4 min on 4 threads of a desktop CPU, whose
+    # cores are faster than a runner's, besides the setup and the bridge tier.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 

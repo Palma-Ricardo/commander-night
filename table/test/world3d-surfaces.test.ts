@@ -1,21 +1,21 @@
 // The 3D world renderer without a GPU: where its flat pieces lie, that its camera puts
-// them on the 2D table's pixels, its card bookkeeping, and the fall back to 2D when it
+// them where each view shows them, its card bookkeeping, and what it answers when it
 // cannot start. What it looks like is checked in a browser (scripts/shoot.mjs).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
-import { RendererType, Text, Texture, TextureSource, type Application, type Renderer } from 'pixi.js';
+import { RendererType, Text, Texture, TextureSource, type Renderer } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { SHAKE_MAX } from '../src/render/ScreenEffects';
-import { World2D } from '../src/render/world/World2D';
-import { startApp, startWorld3D } from '../src/render/world3d/load';
+import { startWorld3D } from '../src/render/world3d/load';
 import { labelRect, ORDER, shapeTransform, strokeStrips } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
+import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
 import { standInCanvas } from './scene-harness';
 
 // `startWorld3D` paints both itself, which needs a canvas, and fetches the furniture.
@@ -43,9 +43,10 @@ const pose = (over: Partial<CardPose> = {}): CardPose => ({
 function mount() {
   const view3d = new View3D({ width: VP.w, height: VP.h });
   const felt = image(WORLD.w, WORLD.h);
+  const bakeFelt = vi.fn(() => felt);
   const labels: { text: string; texture: Texture }[] = [];
   const world = new World3D({
-    bakeFelt: () => felt,
+    bakeFelt,
     roomImages: () => ({ floor: image(), wall: image() }),
     labelTexture: (text: Text) => {
       const texture = image(text.text.length * 8, 10);
@@ -60,7 +61,7 @@ function mount() {
   const drawn = (): Mesh3D[] => (view3d.root.children as unknown as Mesh3D[])
     .filter(c => 'renderOrder' in c && c.visible)
     .sort((a, b) => a.renderOrder - b.renderOrder);
-  return { world, view3d, felt, labels, drawn };
+  return { world, view3d, felt, bakeFelt, labels, drawn };
 }
 
 const plate = { x: 100, y: 200, w: 300, h: 50 };
@@ -109,18 +110,27 @@ describe('labelRect', () => {
 describe('World3D', () => {
   const views = [TABLE_VIEW, ...[0, 1, 2, 3].map(seatView)].map(v => camera(v, VP));
 
-  it.each(views.map((p, i) => [i, p] as const))('draws the table on the 2D pixels at preset %i', (_, preset) => {
-    const { world, view3d } = mount();
-    const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera({ preset }, VP);
+  it.each(views.map((p, i) => [i, p] as const))('draws the table where the view shows it at preset %i', (i, preset) => {
+    const { world, view3d, felt, drawn } = mount();
+    const seen = seenFrom(FROZEN['1600x900'][i]!);
+    world.setFurniture(model());
     world.setCamera({ preset }, VP);
     world.frame(0);
     for (const p of [{ x: 0, y: 0 }, { x: WORLD.w, y: 0 }, { x: WORLD.w, y: WORLD.h }, { x: 0, y: WORLD.h }, { x: 700, y: 900 }]) {
-      const want = flat.toScreen(p);
+      const want = seen.toScreen(p);
       const got = view3d.worldToScreen({ x: p.x, y: 0, z: p.y })!;
       expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5);
-      expect(world.toScreen(p)).toEqual(want);
-      expect(world.scaleAt(p)).toBe(flat.scaleAt(p));
+      const said = world.toScreen(p);
+      expect(said.x).toBeCloseTo(want.x, 6);
+      expect(said.y).toBeCloseTo(want.y, 6);
+      expect(world.scaleAt(p)).toBeCloseTo(seen.scaleAt(p), 9);
+    }
+    const [mesh] = drawn();
+    expect((mesh!.material as FlatMaterial).textures.baseColor).toBe(felt);
+    for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]] as const) {
+      const want = seen.toScreen({ x: x * WORLD.w, y: y * WORLD.h });
+      const got = view3d.worldToScreen(mesh!.toGlobal({ x: x - 0.5, y: 0.5 - y, z: 0 }))!;
+      expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5);
     }
   });
 
@@ -152,6 +162,41 @@ describe('World3D', () => {
     expect(meshes[0]!.renderOrder).toBe(ORDER.felt);
     expect(meshes[7]!.renderOrder).toBeLessThan(ORDER.cards);
     expect(meshes.map(m => m.material.state.depthTest)).toEqual(Array(10).fill(true));
+  });
+
+  it('bakes the felt once, whatever is drawn after', () => {
+    const { world, bakeFelt, felt, drawn } = mount();
+    for (const [i, preset] of views.entries()) {
+      world.setFurniture(model({ shapes: [{ rect: plate, fill: { color: i, alpha: 1 } }] }));
+      world.setCamera({ preset }, VP);
+      world.frame(16);
+    }
+    expect(bakeFelt).toHaveBeenCalledTimes(1);
+    expect(drawn().filter(m => (m.material as FlatMaterial).textures.baseColor === felt)).toHaveLength(1);
+  });
+
+  it('draws a still table once, and again for a new camera or furniture', () => {
+    const { world, view3d, drawn } = mount();
+    const furniture = model({ shapes: [{ rect: plate, fill: { color: 1, alpha: 1 } }] });
+    world.setFurniture(furniture);
+    world.frame(16);
+    const aim = vi.spyOn(view3d, 'setSize');
+    /** Whether the next frame puts a moved tile back, and aims the camera. */
+    const redraws = (): [boolean, boolean] => {
+      const tile = drawn()[1]!;
+      tile.position.x = -1;
+      aim.mockClear();
+      world.frame(16);
+      return [tile.position.x !== -1, aim.mock.calls.length > 0];
+    };
+    expect(redraws()).toEqual([false, false]);
+    world.setCamera({ preset: camera(TABLE_VIEW, VP) }, { ...VP });   // the one it has
+    expect(redraws()).toEqual([false, false]);
+    world.setCamera({ preset: views[1]! }, VP);
+    expect(redraws()).toEqual([true, true]);
+    expect(redraws()).toEqual([false, false]);
+    world.setFurniture(furniture);
+    expect(redraws()).toEqual([true, true]);
   });
 
   it('draws only what the last furniture named', () => {
@@ -189,29 +234,39 @@ describe('World3D', () => {
     expect(labels.map(l => l.text)).toEqual(['Muldrotha']);
   });
 
-  it('answers for cards as the 2D world does', () => {
+  it('answers for the cards on it by where they lie and their order', () => {
     const { world } = mount();
-    const flat = new World2D(() => Texture.WHITE);
-    flat.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
-    for (const w of [world, flat]) {
-      w.setCardOrder(['under', 'late', 'top']);
-      w.putCard('under', pose());
-      w.putCard('top', pose({ x: 640 }));
-      w.putCard('late', pose({ x: 620, rotation: 0.3, lift: 20 }));
+    const table = seenFrom(FROZEN['1600x900'][0]);
+    const cards = { under: pose(), top: pose({ x: 640 }), late: pose({ x: 620, rotation: 0.3, lift: 20 }) };
+    world.setCardOrder(['under', 'late', 'top']);
+    for (const [key, card] of Object.entries(cards)) world.putCard(key, card);
+    for (const [key, card] of Object.entries(cards)) {
+      const quad = world.cardQuad(key)!;
+      expect(quad).toHaveLength(4);
+      lyingCorners(card).map(table.toScreen).forEach((want, i) => {
+        expect(quad[i]!.x).toBeCloseTo(want.x, 6);
+        expect(quad[i]!.y).toBeCloseTo(want.y, 6);
+      });
     }
-    for (const k of ['under', 'late', 'top', 'none']) expect(world.cardQuad(k)).toEqual(flat.cardQuad(k));
-    const answers = (): void => {
-      for (let x = 540; x <= 720; x += 15) {
-        const at = flat.toScreen({ x, y: 700 });
-        expect(world.pick(at)).toEqual(flat.pick(at));
-      }
-      expect(world.pick({ x: -50, y: 0 })).toBeUndefined();
-    };
-    answers();
-    for (const w of [world, flat]) w.setCardOrder(['top', 'under']);
-    answers();
-    for (const w of [world, flat]) w.removeCard('top');
-    answers();
+    expect(world.cardQuad('none')).toBeUndefined();
+    /** What is found along a line across all three, at no card's very edge. */
+    const across = (): string[] => Array.from({ length: 13 }, (_, i) => 542 + 15 * i).map(x => {
+      const hit = world.pick(table.toScreen({ x, y: 700 }));
+      if (hit?.kind === 'card') return hit.key;
+      expect(hit?.kind).toBe('felt');
+      const { at } = hit as { at: Point };
+      expect(at.x).toBeCloseTo(x, 6);
+      expect(at.y).toBeCloseTo(700, 6);
+      return '-';
+    });
+    const row = (...runs: [number, string][]): string[] => runs.flatMap(([n, key]) => Array<string>(n).fill(key));
+    // `under` is at 550–650, `late` at 562–666 and `top` at 590–690.
+    expect(across()).toEqual(row([1, '-'], [1, 'under'], [2, 'late'], [6, 'top'], [3, '-']));
+    expect(world.pick({ x: -50, y: 0 })).toBeUndefined();
+    world.setCardOrder(['top', 'under']);   // one it does not name goes under the rest
+    expect(across()).toEqual(row([1, '-'], [7, 'under'], [2, 'top'], [3, '-']));
+    world.removeCard('top');
+    expect(across()).toEqual(row([1, '-'], [7, 'under'], [1, 'late'], [4, '-']));
     expect([...world.texturesInUse()]).toHaveLength(2);
   });
 
@@ -221,34 +276,6 @@ describe('World3D', () => {
     world.frame(0);
     world.destroy();
     expect([view3d.destroyed, world.view.destroyed, felt.destroyed, labels[0]!.texture.destroyed]).toEqual([true, true, true, true]);
-  });
-});
-
-describe('startApp', () => {
-  /** Apps whose `init` fails while Pixi runs the library's loader, as a lost chunk makes it. */
-  function apps() {
-    const inits: object[] = [];
-    const make = (): Application => ({
-      init: async (options: { skipExtensionImports?: boolean }) => {
-        inits.push(options);
-        if (options.skipExtensionImports !== true) throw new Error('backend chunk missing');
-      },
-    }) as unknown as Application;
-    return { inits, make };
-  }
-
-  it('starts over in 2D, warning once, when the 3D backend cannot be loaded', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { inits, make } = apps();
-    expect((await startApp({ antialias: true }, '3d', make)).renderer).toBe('2d');
-    expect(inits).toEqual([{ antialias: true }, { antialias: true, skipExtensionImports: true }]);
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not hide a failure of the 2D table', async () => {
-    const { inits, make } = apps();
-    await expect(startApp({}, '2d', make)).rejects.toThrow('backend chunk missing');
-    expect(inits).toHaveLength(1);
   });
 });
 
@@ -262,15 +289,15 @@ describe('startWorld3D', () => {
     expect(await startWorld3D(renderer(2))).toBeInstanceOf(World3D);
   });
 
-  it('gives nothing and warns once when the view cannot be made', async () => {
+  it('says it could not start, and warns once, when the view cannot be made', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await startWorld3D(renderer(2), undefined, () => { throw new Error('no 3D today'); })).toBeUndefined();
+    expect(await startWorld3D(renderer(2), undefined, () => { throw new Error('no 3D today'); })).toEqual({ failed: 'start' });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('gives nothing and warns once without WebGL2', async () => {
+  it('says it is unsupported, and warns once, without WebGL 2', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await startWorld3D(renderer(1))).toBeUndefined();
+    expect(await startWorld3D(renderer(1))).toEqual({ failed: 'unsupported' });
     expect(warn).toHaveBeenCalledTimes(1);
   });
 });

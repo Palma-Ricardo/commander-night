@@ -12,17 +12,30 @@ import { hoverCard, hideHover } from './hover';
 import { inspectCard } from './inspect-store';
 import { isCompact, useCompact } from './compact';
 import { ManaText } from './ManaSymbols';
+import { startStore } from './start-store';
 
 const COLLAPSE_KEY = 'night.table.logCollapsed';
 const readCollapsed = (): boolean => {
   try { return localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { return false; }
 };
 
+/** Calls `apply` now, and again each frame until there is a table for it to tell, or it is known
+ *  that there will be none. Returns what stops it. */
+export function untilTableStarts(apply: () => void): () => void {
+  let raf = 0;
+  const tick = (): void => {
+    apply();
+    if (getActiveScene() === null && startStore.getState().failed === undefined) raf = requestAnimationFrame(tick);
+  };
+  tick();
+  return () => cancelAnimationFrame(raf);
+}
+
 export function LogPanel({ state }: { state: GameState }) {
   const entries = useStore(appStores.log, s => s.entries);
   const compact = useCompact();
-  // A phone always opens the game with the log folded — it would cover a third of
-  // the felt — whatever the desktop preference says (mobile §M2).
+  // A small window always opens the game with the log folded — it would cover a third
+  // of the felt — whatever the saved preference says.
   const [collapsed, setCollapsed] = useState(() => isCompact() || readCollapsed());
   const listRef = useRef<HTMLOListElement>(null);
   const asideRef = useRef<HTMLElement>(null);
@@ -30,7 +43,7 @@ export function LogPanel({ state }: { state: GameState }) {
 
   const setCollapsedPersist = (v: boolean): void => {
     setCollapsed(v);
-    if (isCompact()) return;   // a phone's open/close is momentary, not a preference
+    if (isCompact()) return;   // in a small window open/close is momentary, not a preference
     try { localStorage.setItem(COLLAPSE_KEY, v ? '1' : '0'); } catch { /* private mode */ }
   };
 
@@ -42,9 +55,9 @@ export function LogPanel({ state }: { state: GameState }) {
   // tab; --log-inset is the same number for CSS. Re-measured on resize; retries for
   // the async scene mount.
   //
-  // Compact (phone): the open log is an *overlay drawer*, not a rail — it reserves
+  // Compact: the open log is an *overlay drawer*, not a rail — it reserves
   // nothing, so the felt and the chrome stay where they are underneath it and
-  // nothing re-frames when you peek at the log (mobile §M2).
+  // nothing re-frames when you peek at the log.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const root = document.documentElement;
@@ -56,15 +69,11 @@ export function LogPanel({ state }: { state: GameState }) {
       root.style.setProperty('--log-inset', `${inset}px`);
       getActiveScene()?.setLogInset(inset);
     };
-    let raf = 0;
-    const tick = (): void => {
-      apply();
-      if (!collapsed && !compact && getActiveScene() === null) raf = requestAnimationFrame(tick);
-    };
-    tick();
+    let stop = (): void => {};
+    if (collapsed || compact) apply(); else stop = untilTableStarts(apply);
     window.addEventListener('resize', apply);
     return () => {
-      cancelAnimationFrame(raf);
+      stop();
       window.removeEventListener('resize', apply);
       root.style.setProperty('--rail-w', '0px');
       root.style.setProperty('--log-inset', '0px');
@@ -149,7 +158,7 @@ export function LogText({ entry, state }: { entry: LogEntry; state: GameState })
           hoverCard(card, { left: r.left, top: r.top, width: r.width, height: r.height });
         } : undefined}
         onMouseLeave={card !== undefined ? () => hideHover('dom') : undefined}
-        // A tap has no hover: open the card in the inspect sheet instead (mobile §4).
+        // The hover shows the card alone; the inspect sheet has its buttons too.
         onClick={card !== undefined ? () => { hideHover('dom'); inspectCard(card.id, card); } : undefined}
       >
         {m.name}

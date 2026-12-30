@@ -19,10 +19,9 @@
 // surfaces around the board are DOM; the board half is the harness's
 // `highlights()` — the canvas rings.
 
-import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { NightHarness, NightPromptView, NightSnapshot } from '@night/core/harness';
 import type { AnswerValue, Id } from '@night/core/protocol/protocol';
-import { RENDERER } from './target';
 
 const TICK_MS = 200;
 const DEFAULT_STUCK_MS = 60_000;
@@ -130,7 +129,7 @@ export function attachConsole(page: Page, label: string): string[] {
     // Card art is cosmetic by design (§9: an unresolved image falls back to the
     // text frame), and a network that can't reach Scryfall emits one CORS error
     // per card — hundreds of lines that bury the one that matters.
-    // Why the 3D table fell back to 2D names WebGL, but is no image noise.
+    // Why the table could not start may name WebGL, but is no image noise.
     const isNoise = IMAGE_NOISE.test(msg.text()) && !msg.text().startsWith('[3d]');
     if (isNoise || SCRYFALL_URL.test(msg.location().url)) return;
     console.log(`[${label}/console ${type}] ${msg.text()}`);
@@ -148,35 +147,16 @@ const IMAGE_NOISE = /scryfall|ERR_FAILED|ERR_NETWORK_CHANGED|Access to fetch|Web
  *  host, or an error raised in a source file of ours named scryfall would match. */
 const SCRYFALL_URL = /^https?:\/\/([^/]+\.)?scryfall\.(com|io)\//;
 
-const switched = new WeakSet<BrowserContext>();
-
-/** Every page of this context asks for the table under test (NIGHT_RENDERER), unless its
- *  address already names one. The switch goes into the address as each document starts,
- *  before the client reads it, so it is there after a reload or a `history.replaceState`
- *  too. Call before goto. */
-export async function useRenderer(page: Page): Promise<void> {
-  const context = page.context();
-  if (RENDERER === '2d' || switched.has(context)) return;
-  switched.add(context);
-  await context.addInitScript(() => {
-    if (!location.protocol.startsWith('http')) return;     // about:blank
-    const url = new URL(location.href);
-    if (url.searchParams.has('renderer')) return;
-    url.searchParams.set('renderer', '3d');
-    history.replaceState(history.state, '', url);
-  });
-}
-
-/** The board is up: the game store holds a state with all four seats (the board
- *  itself is drawn on the canvas, so there is no DOM to probe). On a page that asks for
- *  3D (its address, else the run) the 3D scene is up too: `renderer` says '2d' before
- *  there is a scene and after a fallback, so a page that fell back fails here. */
+/** The board is up: the game store holds a state with all four seats, and the table is
+ *  drawn (on a canvas, so there is no DOM to probe). A table that could not start never
+ *  will: that fails at once. */
 export async function waitForBoard(page: Page, timeout: number): Promise<void> {
   await expect.poll(async () => (await snapshot(page))?.seats ?? 0, { timeout }).toBe(4);
-  if ((new URL(page.url()).searchParams.get('renderer') ?? RENDERER) !== '3d') return;
-  await expect.poll(() => page.evaluate(() => window.__night!.renderer), {
-    timeout: SCENE_MS, message: 'asked for 3D, but the page is not drawing the 3D table',
-  }).toBe('3d');
+  await expect.poll(async () => {
+    const table = await page.evaluate(() => window.__night!.table);
+    if (table === 'failed') throw new Error('the table could not start: the page\'s [3d] warning says why');
+    return table;
+  }, { timeout: SCENE_MS, message: 'the table is still loading' }).toBe('ready');
 }
 
 // ── the loop ─────────────────────────────────────────────────────────────────
@@ -540,9 +520,24 @@ export const outlastHoverRest = (page: Page): Promise<void> =>
     });
   });
 
+/** Two frames drawn: the table has read the pointer, which it does once per frame. */
+export const nextFrames = (page: Page): Promise<void> => page.evaluate(() =>
+  new Promise<void>(done => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+
+/** Press where the mouse is, at `from`, and move to `to` with a frame for each step. The
+ *  button stays down. */
+export async function pressAndMove(
+  page: Page, from: { x: number; y: number }, to: { x: number; y: number }, steps: number,
+): Promise<void> {
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps);
+    await nextFrames(page);
+  }
+}
+
 /** Drag a card by its center, `by` CSS px from where it lies, with the real mouse.
- *  `drop: false` leaves the button down. Each step gets a frame of its own, because
- *  the table reads the pointer once per frame. Fails if the press would not reach the
+ *  `drop: false` leaves the button down. Fails if the press would not reach the
  *  card, so a drag that does nothing was refused, not missed. */
 export async function dragActor(
   page: Page, objectId: Id, by: { x: number; y: number }, { drop = true, steps = 12 } = {},
@@ -554,15 +549,10 @@ export async function dragActor(
     return { ...at, over: document.elementFromPoint(at.x, at.y)?.tagName };
   }, objectId);
   expect(from.over, 'the card to drag is on screen, under no panel').toBe('CANVAS');
-  const frame = () => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
   await page.mouse.move(from.x, from.y);
-  await frame();
+  await nextFrames(page);
   expect(await cardUnder(page, from), 'the press reaches the card to drag').toBe(objectId);
-  await page.mouse.down();
-  for (let i = 1; i <= steps; i++) {
-    await page.mouse.move(from.x + by.x * i / steps, from.y + by.y * i / steps);
-    await frame();
-  }
+  await pressAndMove(page, from, { x: from.x + by.x, y: from.y + by.y }, steps);
   if (drop) await page.mouse.up();
 }
 

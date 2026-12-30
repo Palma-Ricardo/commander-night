@@ -5,6 +5,7 @@ import type { FederatedPointerEvent } from 'pixi.js';
 import type { Card, GameEvent, GameState, Id, PromptStoreState, StackItem } from '@night/core';
 import { stackObjectId } from '@night/core/state/selectors';
 import { describe, expect, it, vi } from 'vitest';
+import type { CardActor } from '../src/render/CardActor';
 import { layoutKeyed } from '../src/scene/keys';
 import { promptSpreadsStack, promptWantsStack } from '../src/scene/prompt-objects';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
@@ -46,15 +47,22 @@ function setup(state = table()) {
     actorByObject(id: Id): unknown;
     world: { effects: { pingRipple: (...a: unknown[]) => void } };
     tether: (...a: unknown[]) => void;
+    stackMirrors: Map<string, CardActor>;
   };
   const actor = (key: string) => t.inner.actors.get(key)!;
-  const click = (key: string, button = 0) => {
-    const { left, top, width, height } = actor(key).bounds();
-    actor(key).view.emit(button === 2 ? 'rightclick' : 'pointertap',
-      { button, pointerType: 'mouse', global: { x: left + width / 2, y: top + height / 2 } } as FederatedPointerEvent);
+  /** The card of the pile on the screen, which is what a player clicks and points at. */
+  const mirror = (key: string) => inner.stackMirrors.get(key)!;
+  const centre = (a: CardActor) => {
+    const { left, top, width, height } = t.boundsOf(a);
+    return { x: left + width / 2, y: top + height / 2 };
   };
-  const pile = () => t.scene.scene().actors.filter(a => a.zone === 'stack').map(a => a.x);
-  return { ...t, view: inner, actor, click, pile };
+  const click = (key: string, button = 0) => {
+    mirror(key).view.emit(button === 2 ? 'rightclick' : 'pointertap',
+      { button, pointerType: 'mouse', global: centre(mirror(key)) } as FederatedPointerEvent);
+  };
+  /** Where the cards of that pile are, bottom first. */
+  const pile = () => t.scene.scene().actors.filter(a => a.zone === 'stack').map(a => mirror(a.key).pos.x);
+  return { ...t, view: inner, actor, mirror, centre, click, pile };
 }
 
 describe('stackObjectId', () => {
@@ -105,8 +113,9 @@ describe('two abilities of one permanent', () => {
     const t = setup();
     t.scene.setPrompt(wolfUsable);
     t.settle();
-    const on = (key: string) => t.actor(key).view.cursor === 'pointer';
-    expect([on('wolf'), on('howl-1'), on('howl-2')]).toEqual([true, false, false]);
+    const on = (a: CardActor) => a.view.cursor === 'pointer';
+    expect([t.actor('wolf'), t.actor('howl-1'), t.actor('howl-2')].map(on)).toEqual([true, false, false]);
+    expect([t.mirror('howl-1'), t.mirror('howl-2')].map(on)).toEqual([false, false]);
   });
 
   it('stay two actors when their source is gone from the table', () => {
@@ -149,8 +158,7 @@ describe('reading an ability on the stack', () => {
   it('a ping on it goes to its source, which has a place on the felt', () => {
     const t = setup();
     const a = t.actor('howl-2');
-    const { left, top, width, height } = a.bounds();
-    t.view.pointer = { x: left + width / 2, y: top + height / 2 };
+    t.view.pointer = t.centre(t.mirror('howl-2'));
     t.view.handleActorOver(a, { pointerType: 'mouse', buttons: 0 });
     expect(t.scene.pingTargetAtPointer()).toEqual({ card: 'wolf' });
   });
@@ -165,13 +173,9 @@ describe('reading an ability on the stack', () => {
     t.scene.setStackHidden(true);
     t.scene.setStackHidden(false);
     t.settle();
-    const centre = (key: string) => {
-      const b = t.boundsOf(t.actor(key));
-      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
-    };
     const [source, target] = tether.mock.calls.slice(-2);
-    expect(source!.slice(1, 3)).toEqual([centre('wolf'), centre('howl-2')]);
-    expect(target![1]).toEqual(centre('howl-2'));
+    expect(source!.slice(1, 3)).toEqual([t.centre(t.actor('wolf')), t.centre(t.mirror('howl-2'))]);
+    expect(target![1]).toEqual(t.centre(t.mirror('howl-2')));
   });
 
   it('a spell aimed at it points at it, not at its source', () => {
@@ -180,7 +184,6 @@ describe('reading an ability on the stack', () => {
     t.scene.setStackHidden(true);
     t.scene.setStackHidden(false);
     t.settle();
-    const b = t.actor('howl-1').bounds();
-    expect(tether.mock.lastCall![2]).toEqual({ x: b.left + b.width / 2, y: b.top + b.height / 2 });
+    expect(tether.mock.lastCall![2]).toEqual(t.centre(t.mirror('howl-1')));
   });
 });

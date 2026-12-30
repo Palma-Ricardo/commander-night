@@ -2,14 +2,15 @@
 // ones; the renderer and the card textures are stand-ins, and so is text measuring
 // (node has no canvas). `mount` never runs, so its DOM listeners are not attached.
 
+import { View3D } from '@pixi/3d';
 import { beforeAll } from 'vitest';
 import { BrowserAdapter, DOMAdapter, Texture, TextureSource } from 'pixi.js';
 import type { FederatedPointerEvent, ICanvas } from 'pixi.js';
 import type { CardActor } from '../src/render/CardActor';
-import { World2D } from '../src/render/world/World2D';
 import type { WorldRenderer } from '../src/render/world/WorldRenderer';
-import type { RendererKind } from '../src/render/world3d/load';
+import { World3D, type World3DTextures } from '../src/render/world3d/World3D';
 import { BASE_STEP_MS, Director } from '../src/scene/Director';
+import type { FurnitureModel } from '../src/scene/furniture';
 import type { ScreenAnchor } from '../src/scene/interaction';
 import { TableScene } from '../src/scene/TableScene';
 
@@ -39,6 +40,39 @@ export function standInCanvas(em?: number): void {
 /** A card texture of the size the real ones have. The default one is a single pixel. */
 export const cardFace = (): Texture => new Texture({ source: new TextureSource({ width: 200, height: 280 }) });
 
+/** A blank picture for whatever the 3D table would bake. */
+export const image = (width = 8, height = 8): Texture =>
+  new Texture({ source: new TextureSource({ width, height }) });
+
+/** A real 3D table, on a screen of this size, that draws nothing: every picture it would
+ *  bake is blank, and its clock stands still. */
+export function world3d(width = 1920, height = 1080, textures: Partial<World3DTextures> = {}): World3D {
+  return new World3D({
+    bakeFelt: () => image(), roomImages: () => ({ floor: image(), wall: image() }), labelTexture: () => image(),
+    bake: () => ({ texture: image(), rect: { x: 0, y: 0, w: 8, h: 8 } }),
+    resolution: () => 1, now: () => 0, lookHeld: () => false, ...textures,
+  }, () => new View3D({ width, height }));
+}
+
+/** The box around a `cardFace` drawn flat on the screen, turned about its center. */
+export function boxOnScreen({ x, y, rotation, scale }: { x: number; y: number; rotation: number; scale: number }): ScreenAnchor {
+  const w = 200 * scale, h = 280 * scale;
+  const [cos, sin] = [Math.abs(Math.cos(rotation)), Math.abs(Math.sin(rotation))];
+  const width = w * cos + h * sin, height = w * sin + h * cos;
+  return { left: x - width / 2, top: y - height / 2, width, height };
+}
+
+/** Keeps the furniture that `world` is given from now on. Returns what it was given last. */
+export function recordFurniture(world: WorldRenderer): () => FurnitureModel {
+  let last: FurnitureModel | undefined;
+  const set = world.setFurniture.bind(world);
+  world.setFurniture = model => { last = model; set(model); };
+  return () => {
+    if (last === undefined) throw new Error('the world has been given no furniture');
+    return last;
+  };
+}
+
 interface Internals {
   app: unknown;
   textures: unknown;
@@ -51,14 +85,13 @@ interface Internals {
   actors: Map<string, CardActor>;
 }
 
-/** `face` is every card's texture, so it sets their size. With `renderer` '3d' the scene
- *  treats `world` as the 3D table, though it is a 2D one unless you pass another. */
+/** `face` is every card's texture, so it sets their size. The table is a real `World3D`,
+ *  of the usual size unless you pass one. */
 export function mountScene(
   face: Texture = Texture.WHITE,
-  { renderer = '2d' as RendererKind, world = new World2D(() => Texture.WHITE) as WorldRenderer } = {},
+  { world = world3d() as WorldRenderer } = {},
 ) {
   const scene = new TableScene();
-  scene.renderer = renderer;
   const inner = scene as unknown as Internals;
   inner.app = {
     screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },
@@ -67,7 +100,7 @@ export function mountScene(
   inner.textures = inner.screenTextures = { face: () => face, faceDown: () => face };
   inner.world = world;
   inner.listenToWorld();
-  inner.director = new Director(scene, { facing: seat => inner.facingOfSeat(seat), placardsSlide: world.deep });
+  inner.director = new Director(scene, { facing: seat => inner.facingOfSeat(seat) });
   return {
     scene,
     inner,
@@ -79,7 +112,7 @@ export function mountScene(
       const view = actor.space === 'world' ? inner.world.view : actor.view;
       view.emit(type as 'pointerdown', event as FederatedPointerEvent);
     },
-    /** Run the frame loop well past the end of any transition. */
+    /** Run the frame loop, the world's included, well past the end of any transition. */
     settle: () => { for (let t = 0; t < BASE_STEP_MS * 3; t += 16) inner.director.tick(16); },
   };
 }

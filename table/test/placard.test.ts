@@ -3,15 +3,17 @@
 
 import { seatColorNumber, type GameState, type Id, type Player, type PromptStoreState } from '@night/core';
 import 'pixi.js/events';   // the hit-test methods, which the browser build adds by itself
-import { EventBoundary, type Container, type Text, type Texture } from 'pixi.js';
+import type { FlatMaterial, Mesh3D, View3D } from '@pixi/3d';
+import { EventBoundary, type Container, type Texture } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
-import { screenToWorld, worldToScreen } from '../src/camera/camera';
 import { seatLayouts, type SeatLayout } from '../src/layout/world';
 import type { Point, Rect } from '../src/layout/types';
 import type { Effects } from '../src/render/Effects';
 import type { Quad } from '../src/render/world/geometry';
+import type { WorldRenderer } from '../src/render/world/WorldRenderer';
+import type { FurnitureShape } from '../src/scene/furniture';
 import { fourSeats, mkCommander, mkCreature, mkPerm } from './helpers';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { cardFace, image, mountScene, recordFurniture, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas(0.6);   // about what the placard's fonts measure in the browser
 
@@ -19,23 +21,15 @@ const RED = 0xe5484d;
 const DARK_RED = 0x7a2318;
 const DARK_INK = 0x1a1a1a;
 
-interface Shape { rect: Rect; fill?: { color: number }; stroke?: { width: number; color: number; alpha: number } }
-
-interface Labels { view: Container; entries: Map<string, { node: Text; anchor: Point }> }
-
-function table(state: GameState, prompt?: PromptStoreState, face?: Texture) {
-  const t = mountScene(face);
+function table(state: GameState, prompt?: PromptStoreState, face?: Texture, world: WorldRenderer = world3d()) {
+  const t = mountScene(face, { world });
+  const furniture = recordFurniture(world);
   t.scene.present(state, []);
   if (prompt !== undefined) t.scene.setPrompt(prompt);
   t.settle();
   const inner = t.inner as unknown as {
     actors: typeof t.inner.actors; director: typeof t.inner.director;
-    world: {
-      view: Container; effects: Effects; shapeSpecs: Shape[]; placardSpecs: Shape[];
-      furnitureLabels: Labels; placardLabels: Labels;
-      cards: Map<string, { view: Container }>; worldActors: Container;
-      cardQuad(key: string): Quad | undefined; placardLayer: Container; placardShapes: Container;
-    };
+    world: { view: Container; effects: Effects; cardQuad(key: string): Quad | undefined; toScreen(p: Point): Point; toWorld(p: Point): Point | undefined };
     handleActorTap(a: unknown, e: unknown): void;
     handleActorDown(a: unknown, e: unknown, carousel: boolean): void;
     endDrag(e: unknown): void;
@@ -44,18 +38,32 @@ function table(state: GameState, prompt?: PromptStoreState, face?: Texture) {
     dropTargetAt(p: Point, sourceId: Id): Id | undefined;
   };
   const seat = (id: Id): SeatLayout => seatLayouts(state).find(s => s.player.id === id)!;
-  const toScreen = (p: Point): Point => worldToScreen(inner.director.cameraPreset(), p);
+  const toScreen = (p: Point): Point => inner.world.toScreen(p);
   return {
-    ...t, inner, seat, toScreen,
-    label: (key: string) => inner.world.placardLabels.entries.get(key),
+    ...t, inner, seat, toScreen, furniture,
+    label: (key: string) => furniture().placardLabels.find(l => l.key === key),
     placard: (id: Id) => t.scene.scene().placards.find(p => p.playerId === id)!,
     /** The shapes drawn on a seat's placard, the plate itself included. */
     shapesOn: (id: Id) => {
       const p = seat(id).placard;
-      return inner.world.placardSpecs.filter(({ rect: r }) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
+      return furniture().placardShapes.filter(({ rect: r }) => r.x < p.x + p.w && p.x < r.x + r.w && r.y < p.y + p.h && p.y < r.y + r.h);
     },
     tap: (p: Point) => inner.handleFeltTap({ global: toScreen(p) }),
   };
+}
+
+/** A world that remembers which text each of its pictures was made from. */
+function readableWorld() {
+  const texts = new Map<Texture, string>();
+  const world = world3d(1920, 1080, {
+    labelTexture: ({ text }) => { const made = image(); texts.set(made, text); return made; },
+  });
+  /** What is drawn on the table now. */
+  const tiles = (): Mesh3D[] => ((world.view.children[0] as View3D).root.children as unknown as Mesh3D[])
+    .filter(c => 'renderOrder' in c && c.visible);
+  const picture = (m: Mesh3D) => (m.material as FlatMaterial).textures.baseColor as Texture;
+  const reads = (text: string) => (m: Mesh3D): boolean => texts.get(picture(m)) === text;
+  return { world, tiles, picture, reads };
 }
 
 const middle = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
@@ -79,18 +87,19 @@ const targeting = (...candidates: Id[]): PromptStoreState => ({
 describe('the mats', () => {
   it('outline each seat in its color, under the rest of its furniture', () => {
     const state = seated();
-    const { inner, seat } = table(state);
+    const { furniture, seat } = table(state);
+    const { shapes } = furniture();
     const seats = seatLayouts(state);
-    const first = seats.map(s => inner.world.shapeSpecs.findIndex(x => x.rect.x === s.mat.x && x.rect.y === s.mat.y));
+    const first = seats.map(s => shapes.findIndex(x => x.rect.x === s.mat.x && x.rect.y === s.mat.y));
     expect(first[0]).toBe(0);
     for (const [i, { player, mat }] of seats.entries()) {
       const mine = player.id === 'p1';
-      expect(inner.world.shapeSpecs[first[i]!]).toEqual({
+      expect(shapes[first[i]!]).toEqual({
         rect: mat, stroke: { width: mine ? 4 : 3, color: seatColorNumber(state, player.id), alpha: mine ? 1 : 0.75 },
       });
       // every other shape of the seat comes after its mat
       const q = seat(player.id).quadrant;
-      const own = inner.world.shapeSpecs.findIndex(({ rect: r }) =>
+      const own = shapes.findIndex(({ rect: r }) =>
         r.x >= q.x && r.x < q.x + q.w && r.y >= q.y && r.y < q.y + q.h);
       expect(own).toBe(first[i]);
     }
@@ -123,7 +132,7 @@ describe('the placards', () => {
       const id = state.players.find(p => p.id === owner)!.commandZone[0]!.id;
       const victim = owner === 'p1' ? 'p2' : 'p1';
       Object.assign(state.players.find(p => p.id === victim)!, hitBy([id, 3]));
-      const ink = table(state).label(`${victim}:placard:cmdr:${id}`)!.node.style.fill;
+      const ink = table(state).label(`${victim}:placard:cmdr:${id}`)!.style.fill;
       expect(ink === DARK_INK).toBe(dark);
     });
 
@@ -168,7 +177,9 @@ describe('the placards', () => {
     const attackers = Array.from({ length: 5 }, () => mkPerm('p1', mkCreature()));
     state.players[0]!.battlefield.push(...attackers);
     state.combat = attackers.map(a => ({ attackerIds: [a.id], defenderId: 'p2', blockerIds: [], blocked: false }));
-    const t = table(state);
+    const { world, tiles, reads } = readableWorld();
+    const t = table(state, undefined, undefined, world);
+    const poisonDrawn = (): number => tiles().filter(reads('☠ 3')).length;
 
     const { chips } = t.placard('p2');
     expect(chips[0]).toBe('⚔ 10');
@@ -183,13 +194,14 @@ describe('the placards', () => {
       expect(r.y + r.h).toBeLessThanOrEqual(box.y + box.h);
     }
     // the texts on show are life and those chips, each once
-    const texts = [...t.inner.world.placardLabels.entries.values()]
-      .filter(({ node, anchor: a }) => node.visible
+    const texts = t.furniture().placardLabels
+      .filter(({ hidden, anchor: a }) => hidden !== true
         && a.x >= box.x && a.x <= box.x + box.w && a.y >= box.y && a.y <= box.y + box.h)
-      .map(e => e.node.text);
+      .map(l => l.text);
     expect(texts.sort()).toEqual(['140', ...chips].sort());
     // a chip that was left out has no text on the table either
-    expect(t.label('p2:placard:poison')!.node.visible).toBe(false);
+    expect(t.label('p2:placard:poison')!.hidden).toBe(true);
+    expect(poisonDrawn()).toBe(0);
 
     // …and it is back once there is room
     const later = structuredClone(state);
@@ -198,7 +210,15 @@ describe('the placards', () => {
     t.scene.present(later, []);
     t.settle();
     expect(t.placard('p2').chips).toEqual(['☠ 3']);
-    expect(t.label('p2:placard:poison')!.node.visible).toBe(true);
+    expect(t.label('p2:placard:poison')!.hidden).not.toBe(true);
+    expect(poisonDrawn()).toBe(1);
+
+    // …and gone again with it
+    t.scene.present(structuredClone(state), []);
+    t.settle();
+    expect(t.placard('p2').chips).toEqual(chips);
+    expect(t.label('p2:placard:poison')!.hidden).toBe(true);
+    expect(poisonDrawn()).toBe(0);
   });
 
   it.each([
@@ -216,8 +236,8 @@ describe('the placards', () => {
       expect(r.x).toBeGreaterThanOrEqual(box.x);
       expect(r.x + r.w).toBeLessThanOrEqual(box.x + box.w);
     }
-    const shown = [...t.inner.world.placardLabels.entries]
-      .filter(([key, e]) => key.startsWith('p2:') && e.node.visible).map(([, e]) => e.node.text);
+    const shown = t.furniture().placardLabels
+      .filter(l => l.key.startsWith('p2:') && l.hidden !== true).map(l => l.text);
     expect(shown.sort()).toEqual([`${state.players[1]!.life}`, ...expected].sort());
   });
 
@@ -245,7 +265,7 @@ describe('the placards', () => {
       const life = t.label(`${id}:life`)!;
       const chip = t.shapesOn(id)[1]!.rect;
       const seam = corner.left ? box.x + box.w : box.x;
-      expect(life.node.anchor.x).toBe(corner.left ? 1 : 0);
+      expect(life.ax).toBe(corner.left ? 1 : 0);
       expect(Math.abs(seam - life.anchor.x)).toBeLessThan(Math.abs(seam - middle(chip).x));
       expect(Math.abs(seam - life.anchor.x)).toBeLessThan(box.w / 4);
     }
@@ -258,7 +278,7 @@ describe('the placards', () => {
     state.players[0]!.battlefield.push(attacker);
     state.combat = [{ attackerIds: [attacker.id], defenderId: 'p2', blockerIds: [], blocked: false }];
     const t = table(state, targeting('p3'));
-    const plateOf = (id: Id): Shape => t.inner.world.shapeSpecs.filter(s => s.rect.x === t.seat(id).nameplate.x
+    const plateOf = (id: Id): FurnitureShape => t.furniture().shapes.filter(s => s.rect.x === t.seat(id).nameplate.x
       && s.rect.y === t.seat(id).nameplate.y && s.stroke !== undefined).at(-1)!;
     const expectRing = (id: Id, width: number): void => {
       const [plate, seat] = t.shapesOn(id);
@@ -286,15 +306,31 @@ function crowded() {
 
 describe('the placard layer', () => {
   it('is above the cards on the felt and below the effects', () => {
-    const { inner } = table(crowded().state);
-    const order = (c: Container): number => inner.world.view.getChildIndex(c);
-    expect(inner.world.cards.get('diagonal')!.view.parent).toBe(inner.world.worldActors);
-    expect(inner.world.placardShapes.parent).toBe(inner.world.placardLayer);
-    expect(inner.world.placardLabels.view.parent).toBe(inner.world.placardLayer);
-    expect(order(inner.world.placardLayer)).toBeGreaterThan(order(inner.world.worldActors));
-    expect(order(inner.world.placardLayer)).toBeLessThan(order(inner.world.effects.worldFx));
+    const { world, tiles, picture, reads } = readableWorld();
+    const face = cardFace();
+    const { state } = crowded();
+    const t = table(state, undefined, face, world);
+    const [, ...overIt] = world.view.children;
+    const lyingAt = (p: Point) => (m: Mesh3D): boolean =>
+      Math.abs(m.position.x - p.x) < 1e-6 && Math.abs(m.position.z - p.y) < 1e-6;
+    const orders = (which: (m: Mesh3D) => boolean): number[] => {
+      const found = tiles().filter(which).map(m => m.renderOrder);
+      expect(found).not.toEqual([]);
+      return found;
+    };
+
+    const card = orders(m => picture(m) === face && lyingAt(t.inner.actors.get('diagonal')!.pos)(m));
+    for (const { placard, player } of seatLayouts(state)) {
+      const life = t.label(`${player.id}:life`)!;
+      for (const above of [orders(lyingAt(middle(placard))), orders(reads(life.text))]) {
+        expect(Math.min(...above)).toBeGreaterThan(Math.max(...card));
+      }
+    }
+    expect(overIt).toContain(t.inner.world.effects.worldFx);   // over all of the 3D view
     // the other furniture stays under the cards
-    expect(order(inner.world.furnitureLabels.view)).toBeLessThan(order(inner.world.worldActors));
+    for (const { text } of t.furniture().labels.filter(l => l.hidden !== true)) {
+      expect(Math.max(...orders(reads(text)))).toBeLessThan(Math.min(...card));
+    }
   });
 
   it('lets a press through to the card under it, until a prompt wants its player', () => {
@@ -305,7 +341,7 @@ describe('the placard layer', () => {
     const card = t.inner.actors.get('diagonal')!;
     const b = t.boundsOf(card);
     const at = middle({ x: b.left, y: b.top, w: b.width, h: b.height });
-    const world = screenToWorld(t.inner.director.cameraPreset(), at);
+    const world = t.inner.world.toWorld(at)!;
     const under = seatLayouts(state).find(({ placard: r }) =>
       world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
     expect(under).toBeDefined();
@@ -329,9 +365,9 @@ describe('the nameplate', () => {
       p2: { ...hitBy(['cmd-1', 7]), counters: [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }] },
     }));
     const { nameplate: n } = t.seat('p2');
-    const near = [...t.inner.world.furnitureLabels.entries, ...t.inner.world.placardLabels.entries]
-      .filter(([, e]) => e.anchor.x >= n.x && e.anchor.x <= n.x + n.w && Math.abs(e.anchor.y - middle(n).y) < 60)
-      .map(([key, e]) => [key, e.node.text]);
+    const near = [...t.furniture().labels, ...t.furniture().placardLabels]
+      .filter(({ anchor: a }) => a.x >= n.x && a.x <= n.x + n.w && Math.abs(a.y - middle(n).y) < 60)
+      .map(({ key, text }) => [key, text]);
     expect(near.map(([key]) => key)).not.toContain('p2:life');
     expect(near.filter(([key]) => key!.includes(':chip:'))).toEqual([['p2:chip:counter:energy', '⚡ energy 2']]);
     expect(t.placard('p2').chips).toEqual(['7', '☠ 3']);

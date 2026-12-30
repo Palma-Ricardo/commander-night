@@ -68,10 +68,8 @@ const PLACARD_ROOM = 72;
 export interface DirectorOpts {
   viewport?: Size;
   reducedMotion?: boolean;          // prefers-reduced-motion → every move is a cut
-  /** The turn a display seat is viewed with, in radians (3D only); 0 is from my side. */
+  /** The turn a display seat is viewed with, in radians; 0 is from my side. */
   facing?: (seat: number) => number;
-  /** The placards slide apart while a spell is on the stack (3D only). */
-  placardsSlide?: boolean;
 }
 
 const ease = (t: number): number => 1 - (1 - t) ** 3;
@@ -81,7 +79,6 @@ const easeInOut = (t: number): number => t * t * (3 - 2 * t);
 export class Director {
   private readonly controller: CameraController;
   private readonly facing: (seat: number) => number;
-  private readonly placardsSlide: boolean;
   // The two independent reasons to frame the whole table for combat (§7.3): attacks
   // standing on the board, and a declaration this seat is being asked to make. Kept
   // apart so neither can clear the other's hold.
@@ -126,7 +123,6 @@ export class Director {
     this.viewport = opts.viewport ?? { w: 1920, h: 1080 };
     this.reducedMotion = opts.reducedMotion ?? false;
     this.facing = opts.facing ?? (() => 0);
-    this.placardsSlide = opts.placardsSlide ?? false;
     this.controller = new CameraController(this.facing);
     this.camFrom = camera(TABLE_VIEW, this.viewport, this.cameraInset());
     this.camTo = this.camFrom;
@@ -241,13 +237,16 @@ export class Director {
    *  placard that slides toward the viewport panel there. The pile on the screen, while it
    *  is shown, has made more room than this already. */
   private placardRoom(): number {
-    return this.placardsSlide && this.stackSize > 0 && !this.stackShown && this.rightInset > 0 ? PLACARD_ROOM : 0;
+    return this.stackSize > 0 && !this.stackShown && this.rightInset > 0 ? PLACARD_ROOM : 0;
   }
 
-  /** The preset for `view`, framed beside all that. */
+  /** All of that, for `view`. */
+  private insetOf(view: CameraView): number {
+    return this.cameraInset() + (view.kind === 'seat' && isLeftSeat(view.seat) ? this.placardRoom() : 0);
+  }
+
   private framed(view: CameraView): CameraPreset {
-    const room = view.kind === 'seat' && isLeftSeat(view.seat) ? this.placardRoom() : 0;
-    return camera(view, this.viewport, this.cameraInset() + room);
+    return camera(view, this.viewport, this.insetOf(view));
   }
 
   /** Retarget the camera, tweening from its current interpolated preset. A 0
@@ -368,7 +367,7 @@ export class Director {
    *  each interrupts an in-flight move smoothly (moveCameraTo eases from the live
    *  interpolated preset). Returns true if it moved the camera. */
   keepVisible(points: Point[]): boolean {
-    if (!this.controller.keepVisible(points, this.viewport, this.cameraInset())) return false;
+    if (!this.controller.keepVisible(points, this.viewport, view => this.insetOf(view))) return false;
     this.moveCameraTo(this.controller.view(), CAMERA_FOLLOW_MS);
     return true;
   }

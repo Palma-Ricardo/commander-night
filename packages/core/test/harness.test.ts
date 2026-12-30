@@ -246,13 +246,13 @@ describe('installHarness', () => {
   it('assembles the core half with the client-supplied view half', () => {
     const scene: NightScene = { actors: [], placards: [], stackShown: true, animating: true };
     const win = {} as Window;
-    let renderer: '2d' | '3d' = '2d';
-    installHarness(win, night, { scene: () => scene, highlights: () => ['card-9'], get renderer() { return renderer; } });
+    let table: 'loading' | 'ready' = 'loading';
+    installHarness(win, night, { scene: () => scene, highlights: () => ['card-9'], get table() { return table; } });
     expect(win.__night!.snapshot().gameId).toBe(keyframe.state.gameId);
     expect(win.__night!.scene()).toBe(scene);
     expect(win.__night!.highlights()).toEqual(['card-9']);
-    renderer = '3d';
-    expect(win.__night!.renderer).toBe('3d');   // as it is now, not as it was installed
+    table = 'ready';
+    expect(win.__night!.table).toBe('ready');   // as it is now, not as it was installed
   });
 
   it('the state-derived scene covers every zone the trimmed state names', () => {

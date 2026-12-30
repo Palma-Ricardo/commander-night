@@ -5,7 +5,7 @@ import type { FederatedPointerEvent } from 'pixi.js';
 import type { GameState, Id, PromptStoreState } from '@night/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { layoutHandFan } from '../src/layout/screen';
-import { setHandOffset } from '../src/scene/carousel-store';
+import { carouselStore, setHandOffset } from '../src/scene/carousel-store';
 import { CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX } from '../src/tuning';
 import { mkCard, mkPerm, mkPlayer, mkState } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
@@ -43,15 +43,19 @@ function setup(prompt = PRIORITY, start: Id[] = ['a', 'b', 'c', 'd']) {
   t.scene.setPrompt(prompt);
   t.settle();
   const scene = t.scene as unknown as {
-    pointer: { x: number; y: number }; drag?: { mode: string }; endDrag(e: unknown): void; cancelDrag(): void;
+    pointer: { x: number; y: number }; drag?: { key: string; mode: string }; endDrag(e: unknown): void; cancelDrag(): void;
     screenActors: { children: unknown[] };
   };
   const actor = (id: Id) => t.inner.actors.get(id)!;
   const tick = (ms = 16): void => { now += ms; t.inner.director.tick(ms); };
-  const inHand = () => [...t.inner.actors.values()].filter(a => a.space === 'screen' && a.placement.zone === 'hand');
-  /** The hand left to right, by where each card is going. */
-  const shown = (): Id[] => inHand().sort((x, y) => x.placement.x - y.placement.x).map(a => a.key);
-  const stacked = (): Id[] => inHand()
+  const inRow = () => [...t.inner.actors.values()].filter(a => a.space === 'screen' && a.placement.zone === 'hand');
+  /** The hand left to right, by where each card is going, or for one held over the table,
+   *  by the place that is kept for it. Any other card on the table is not in the hand. */
+  const shown = (): Id[] => [...t.inner.actors.values()]
+    .filter(a => a.placement.zone === 'hand' && a.placement.ownerId === 'p1'
+      && (a.space === 'screen' || scene.drag?.key === a.key))
+    .sort((x, y) => x.placement.x - y.placement.x).map(a => a.key);
+  const stacked = (): Id[] => inRow()
     .sort((x, y) => scene.screenActors.children.indexOf(x.view) - scene.screenActors.children.indexOf(y.view))
     .map(a => a.key);
   const slots = start.map(id => actor(id).placement.x);
@@ -107,6 +111,16 @@ describe('dragging a hand card sideways', () => {
     t.expectHome(id);
     expect(t.onObjectClick).not.toHaveBeenCalled();
     expect(t.onMoveCard).not.toHaveBeenCalled();
+  });
+
+  it('sorts a hand too long for the row by a pen as by a mouse, and scrolls nothing', () => {
+    const ids = Array.from({ length: 24 }, (_, i) => `h${i}`);
+    const t = setup(PRIORITY, ids);
+    t.press('h5', 'pen');
+    t.to(t.slots[2]!);
+    expect(carouselStore.getState().handOffset).toBe(0);
+    t.release('h5', 'pen');
+    expect(t.onReorderHand.mock.calls).toEqual([[['h0', 'h1', 'h5', 'h2', 'h3', 'h4', ...ids.slice(6)]]]);
   });
 
   it('shows where the card would land, under the pointer all the while', () => {
@@ -210,13 +224,23 @@ describe('a hand card that stays where it is', () => {
     }
   });
 
-  it('is still inspected by a finger tap that wanders', () => {
+  it('is neither cast nor inspected by a pen that wanders past the slop', () => {
     const t = setup();
-    t.press('b', 'touch');
+    t.press('b', 'pen');
     t.to(t.inScene.pointer.x, t.inScene.pointer.y - DRAG_SLOP_PX - 2);
     expect(t.inScene.drag?.mode).toBe('cast');
-    t.release('b', 'touch');
-    expect(t.onInspect.mock.calls.map(([id]) => id)).toEqual(['b']);
+    t.release('b', 'pen');
+    expect(t.onInspect).not.toHaveBeenCalled();
+    expect(t.onObjectClick).not.toHaveBeenCalled();
+    expectUntouched(t);
+  });
+
+  it.each(['mouse', 'pen'])('does nothing when it is castable and only clicked by a %s', pointerType => {
+    const t = setup();
+    t.press('b', pointerType);
+    t.tick();
+    t.release('b', pointerType);
+    expect(t.onInspect).not.toHaveBeenCalled();
     expect(t.onObjectClick).not.toHaveBeenCalled();
     expectUntouched(t);
   });
@@ -275,17 +299,6 @@ describe('a hand card that stays where it is', () => {
     expect(t.inScene.drag).toBeUndefined();
     expect(t.onReorderHand).not.toHaveBeenCalled();
     expect(t.shown()).toEqual(['a', 'b', 'c']);
-  });
-
-  it('is not reordered by a finger', () => {
-    for (const id of ['b', 'd']) {
-      const t = setup();
-      t.press(id, 'touch');
-      t.to(t.inScene.pointer.x + 5, t.inScene.pointer.y - 40);     // upward, so no scroll claims it
-      t.to(t.slots[0]!);
-      t.release(id, 'touch');
-      expectUntouched(t);
-    }
   });
 });
 

@@ -5,10 +5,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { seatColorNumber, type CombatGroup, type GameState, type PromptStoreState } from '@night/core';
-import type { Rect } from '../src/layout/types';
 import { seatLayouts } from '../src/layout/world';
 import { mkPlayer, mkState } from './helpers';
-import { mountScene, standInCanvas } from './scene-harness';
+import { mountScene, recordFurniture, standInCanvas } from './scene-harness';
 
 standInCanvas();
 
@@ -63,13 +62,13 @@ describe('the incoming damage chip', () => {
   // The groups stay in the state until combat ends, past the damage they warn of.
   const during = (step: GameState['turn']['step']) => {
     const t = mountScene();
+    const furniture = recordFurniture(t.inner.world);
     const state = attacking(1);
     state.turn = { ...state.turn, phase: 'COMBAT', step };
     t.scene.present(state);
     t.settle();
-    const { placardSpecs } = t.inner.world as unknown as { placardSpecs: { rect: Rect; stroke?: { color: number } }[] };
     const { x, y } = seatLayouts(state).find(s => s.player.id === 'p2')!.placard;
-    const edge = placardSpecs.find(s => s.rect.x === x && s.rect.y === y)!.stroke!.color;
+    const edge = furniture().placardShapes.find(s => s.rect.x === x && s.rect.y === y)!.stroke!.color;
     return { chips: incomingOn(t), danger: edge !== seatColorNumber(state, 'p2') };
   };
 

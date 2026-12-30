@@ -1,5 +1,5 @@
 // Which way a card lies on the 3D table. Cards face their controller, so those of the
-// two far seats are turned half around. The 2D table draws every card upright.
+// two far seats are turned half around.
 
 import type { GameState, Id, Permanent } from '@night/core';
 import type { SeatLayout } from './world';

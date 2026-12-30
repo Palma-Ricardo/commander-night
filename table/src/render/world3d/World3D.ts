@@ -1,17 +1,15 @@
-// The table drawn as a real 3D scene, with the camera that the 2D projection describes
-// (camera3d.ts), so both worlds put the same table point on the same pixel, or with the
-// free camera's (camera/pose.ts) while a shot has a pose. Where a thing is on the screen
-// and what is under the pointer come from the math behind the camera in use, never from
-// the 3D library's own picking.
+// The table drawn as a real 3D scene, seen from the preset's pose (camera/pose.ts), or
+// from the shot's own while it has one. Where a thing is on the screen and what is under
+// the pointer come from that pose, never from the 3D library's own picking.
 //
 // Imports `@pixi/3d`, so nothing in the main bundle may import this module: load.ts does,
 // on demand.
 
 import { FlatMaterial, PlaneGeometry, View3D } from '@pixi/3d';
 import { Container, type Text, type Texture, type TextureSource } from 'pixi.js';
-import { depthScaleAt, sameShot, screenToWorld, worldToScreen } from '../../camera/camera';
+import { sameShot } from '../../camera/camera';
 import {
-  FAR, NEAR, poseOf, project, projectFace, rayThrough, unproject,
+  FAR, NEAR, poseOf, project, projectFace, rayThrough, tableToWorld3d, unproject,
   type CameraPose, type CameraShot, type Projected, type Vec3,
 } from '../../camera/pose';
 import { corners, hitCard } from '../../camera/stance';
@@ -25,7 +23,6 @@ import { FREE_TREE } from '../free';
 import { CardOrder } from '../world/card-order';
 import { cardQuad, quadBounds, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
-import { camera3d, tableToWorld3d } from './camera3d';
 import { CARD_STRIDE, CardView3D, floating, placed, SharedBakes, type Bake } from './cards';
 import { Room, type RoomImages } from './room';
 import type { ModelFiles } from './room-models';
@@ -73,10 +70,9 @@ const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
 
 export class World3D implements WorldRenderer, UprightView {
   readonly view = new Container();
-  readonly deep = true;
   offersHand = true;
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
-  readonly effects = new Effects(true);
+  readonly effects = new Effects();
   private readonly view3d: View3D;
   private readonly tile = new PlaneGeometry({ flipV: true });   // 1×1, for every surface
   private room?: Room;
@@ -250,22 +246,18 @@ export class World3D implements WorldRenderer, UprightView {
 
   /** Not a number behind the eye, where `scaleAt` is 0. */
   toScreen(p: Point): Point {
-    if (this.pose === undefined) return worldToScreen(this.shot.preset, p);
-    const { x, y } = this.projected(this.pose, p) ?? { x: NaN, y: NaN };
+    const { x, y } = this.projected(this.standing, p) ?? { x: NaN, y: NaN };
     return { x, y };
   }
 
-  scaleAt(p: Point): number {
-    if (this.pose === undefined) return this.presetScaleAt(p);
-    return this.projected(this.pose, p)?.scale ?? 0;
+  scaleAt(p: Point): number { return this.projected(this.standing, p)?.scale ?? 0; }
+
+  /** Never through the shot's own pose: it caps how fine text is made there. */
+  presetScaleAt(p: Point): number {
+    return this.projected(poseOf(this.shot.preset, this.viewport), p)?.scale ?? 0;
   }
 
-  presetScaleAt(p: Point): number { return this.shot.preset.scale * depthScaleAt(this.shot.preset, p); }
-
-  toWorld(screen: Point): Point | undefined {
-    return this.pose === undefined
-      ? screenToWorld(this.shot.preset, screen) : unproject(this.pose, this.viewport, screen);
-  }
+  toWorld(screen: Point): Point | undefined { return unproject(this.standing, this.viewport, screen); }
 
   private projected(pose: CameraPose, p: Point): Projected | undefined {
     return project(pose, this.viewport, tableToWorld3d(p));
@@ -289,11 +281,12 @@ export class World3D implements WorldRenderer, UprightView {
       camera.viewOffset.set(pose.viewOffset.x * w / size.w, pose.viewOffset.y * h / size.h);
       return;
     }
-    const { position, target, fovY, viewOffset } =
-      camera3d({ ...preset, x: preset.x + OVERSCAN, y: preset.y + OVERSCAN }, size);
-    camera.fov = fovY * 180 / Math.PI;
-    camera.position.set(position.x, position.y, position.z);   // before lookAt, which turns it from here
-    camera.lookAt(target, { x: 0, y: 0, z: -1 });
+    const { eye, fovY, viewOffset } =
+      poseOf({ ...preset, x: preset.x + OVERSCAN, y: preset.y + OVERSCAN }, size);
+    camera.fov = fovY * 180 / Math.PI;   // it takes degrees
+    camera.position.set(eye.x, eye.y, eye.z);   // before lookAt, which turns it from here
+    // The default up, (0, 1, 0), is no use at tilt 0, where the camera looks straight down.
+    camera.lookAt({ x: WORLD.w / 2, y: 0, z: WORLD.h / 2 }, { x: 0, y: 0, z: -1 });
     camera.viewOffset.set(viewOffset.x, viewOffset.y);
   }
 
@@ -409,7 +402,8 @@ export class World3D implements WorldRenderer, UprightView {
 }
 
 /** Where a lying card is on the table. It looks the same after half a turn, so only what is
- *  over that counts of its facing: a card at rest keeps the 2D table's corners. */
+ *  over that counts of its facing: a card at rest keeps its corners in
+ *  screen order. */
 function footprint(pose: CardPose): Quad {
   const { width: w, height: h } = pose.texture;
   return cardQuad({ ...pose, facing: pose.facing % Math.PI }, { w, h }, ON_TABLE);

@@ -9,16 +9,15 @@
 //   npm run shoot -- --out shots/artbox.png --label artbox
 //   npm run shoot -- --url http://localhost:5273/?demo
 //   npm run shoot -- --scenario creature-type-choice   # a scripted live board (needs `npm run scenario:up`)
-//   npm run shoot -- --renderer 3d                 # the 3D table (or 2d, the default)
-//   npm run shoot -- --renderer 3d --pose 1258,1400,2300,0,-45   # ...seen from x,y,z, turned
+//   npm run shoot -- --pose 1258,1400,2300,0,-45   # the table seen from x,y,z, turned
 //                                                  # by yaw,pitch in degrees (camera/pose.ts)
 //
 // If nothing is already serving the URL's port, a vite dev server is started for
 // the shot and torn down after; if a dev server is already up, it is reused. The
 // script waits until the harness scene has real actors before shooting, then a
 // short settle for textures/animation and until the board is at rest (nothing moves and
-// the 3D table's text is sharp), and prints actor count + camera framing. It fails when
-// the board does not come to rest.
+// the table's text is sharp), and prints actor count + camera framing. It fails when
+// the table does not start or the board does not come to rest.
 
 import { chromium } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -29,7 +28,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TABLE_ROOT = resolve(HERE, '..');
 
 function parseArgs(argv) {
-  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null, renderer: null, pose: null };
+  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null, pose: null };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1];
     if (k === '--url') { a.url = v; i++; }
@@ -39,8 +38,7 @@ function parseArgs(argv) {
     else if (k === '--settle') { a.settle = Number(v); i++; }
     else if (k === '--seat') { a.seat = Number(v); i++; }   // focus a seat (0=you..3) before shooting
     else if (k === '--scenario') { a.scenario = v; i++; }   // scenarios/<name>.yaml, via the live stack
-    else if (k === '--renderer') { a.renderer = v; i++; }   // 2d (what the page does anyway) or 3d
-    else if (k === '--pose') { a.pose = v.split(',').map(Number); i++; }   // x,y,z,yaw,pitch; 3d only
+    else if (k === '--pose') { a.pose = v.split(',').map(Number); i++; }   // x,y,z,yaw,pitch
     else if (k === '--no-wait') { a.waitActors = false; }
     else if (k === '--help' || k === '-h') { a.help = true; }
   }
@@ -54,17 +52,12 @@ if (args.scenario) {
   args.url = `http://localhost:5273/?scenario=${encodeURIComponent(args.scenario)}`;
   args.label ||= args.scenario;
 }
-if (args.renderer !== null) {
-  if (!['2d', '3d'].includes(args.renderer)) { console.error(`[shoot] --renderer is 2d or 3d, not ${args.renderer}`); process.exit(1); }
-  // Appended by hand: URL.searchParams would rewrite a bare `?demo` as `?demo=`.
-  if (args.renderer === '3d') args.url += `${args.url.includes('?') ? '&' : '?'}renderer=3d`;
-}
-if (args.pose !== null && (args.renderer !== '3d' || args.pose.length !== 5 || !args.pose.every(Number.isFinite))) {
-  console.error('[shoot] --pose is x,y,z,yaw,pitch (table units and degrees), with --renderer 3d');
+if (args.pose !== null && (args.pose.length !== 5 || !args.pose.every(Number.isFinite))) {
+  console.error('[shoot] --pose is x,y,z,yaw,pitch (table units and degrees)');
   process.exit(1);
 }
 if (args.help) {
-  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--renderer 2d|3d] [--pose x,y,z,yaw,pitch]');
+  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--pose x,y,z,yaw,pitch]');
   process.exit(0);
 }
 
@@ -161,8 +154,9 @@ for (const size of args.sizes) {
     const state = await page.waitForFunction(() => {
       const s = globalThis.__night?.snapshot?.().scenario;
       if (s?.error) return { error: s.error };
+      const started = (globalThis.__night?.table ?? 'loading') !== 'loading';
       const painted = (globalThis.__night?.scene?.().actors?.length ?? 0) > 0;
-      return s?.ready && painted ? { problems: s.problems } : false;
+      return s?.ready && started && painted ? { problems: s.problems } : false;
     }, null, { timeout: 60000 }).then(h => h.jsonValue()).catch(() => ({ error: 'not ready after 60 s — is the stack up? (npm run scenario:up)' }));
     if (state.error) {
       console.error(`[shoot] scenario ${args.scenario}: ${state.error}`);
@@ -172,8 +166,10 @@ for (const size of args.sizes) {
     }
     if (state.problems.length) { sawError = true; console.warn(`[shoot]   scenario problems:\n   - ${state.problems.join('\n   - ')}`); }
   } else if (args.waitActors) {
-    await page.waitForFunction(() => (globalThis.__night?.scene?.().actors?.length ?? 0) > 0, null, { timeout: 20000 })
-      .catch(() => console.warn('[shoot] timed out waiting for actors — shooting anyway'));
+    // Before the table has started, scene() is read from the state, so its actors say nothing.
+    await page.waitForFunction(() => (globalThis.__night?.table ?? 'loading') !== 'loading'
+      && (globalThis.__night?.scene?.().actors?.length ?? 0) > 0, null, { timeout: 20000 })
+      .catch(() => console.warn('[shoot] timed out waiting for the table — shooting anyway'));
   }
   await page.waitForTimeout(args.settle);
 
@@ -200,12 +196,12 @@ for (const size of args.sizes) {
 
   const info = await page.evaluate(() => {
     const s = globalThis.__night?.scene?.();
-    return { actors: s?.actors?.length ?? 0, renderer: globalThis.__night?.renderer, camera: s?.camera ?? null, animating: s?.animating ?? null };
+    return { actors: s?.actors?.length ?? 0, table: globalThis.__night?.table, camera: s?.camera ?? null, animating: s?.animating ?? null };
   });
   const p = outPath(size);
   await page.screenshot({ path: p });
   console.log(`[shoot] ${size}  actors=${info.actors}  camera=${info.camera ? JSON.stringify(info.camera) : '-'}  animating=${info.animating}  → ${p}`);
-  if (args.renderer !== null && info.renderer !== args.renderer) { sawError = true; console.warn(`[shoot]   asked for the ${args.renderer} table, got ${info.renderer}`); }
+  if (info.table === 'failed' || (args.waitActors && info.table !== 'ready')) { sawError = true; console.warn(`[shoot]   the table is not drawn: ${info.table}`); }
   if (errs.length) { sawError = true; console.warn(`[shoot]   page errors:\n   - ${errs.slice(0, 8).join('\n   - ')}`); }
   await page.close();
 }

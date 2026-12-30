@@ -6,7 +6,6 @@
 
 import type { Card, Id, Zone } from '@night/core';
 import type { Stance } from '../camera/stance';
-import type { CardLayer } from '../render/card-pose';
 
 export interface Size { w: number; h: number }
 
@@ -16,6 +15,11 @@ export interface Rect { x: number; y: number; w: number; h: number }
 export interface Point { x: number; y: number }
 
 export interface Transform { x: number; y: number; rotation: number; scale: number }
+
+/** What the card is part of, for what is drawn over what on the 3D table: 0 the table,
+ *  1 the stack's pile, 2 the hand, 3 the pointer. Over 0 it is in the air: drawn over the
+ *  placards, and pointed at in space. */
+export type CardLayer = 0 | 1 | 2 | 3;
 
 export interface ActorPlacement extends Transform {
   zone: Zone;

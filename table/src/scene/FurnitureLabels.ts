@@ -1,4 +1,4 @@
-// The table's billboarded text labels (nameplates, pile tags, hand counts, seat
+// The table's text labels (nameplates, pile tags, hand counts, seat
 // chips), retained across furniture refreshes. A canvas `Text` is cheap to move and
 // expensive to re-raster, and the furniture is re-derived on every state *and*
 // every prompt change, so each label is keyed: an unchanged one is left alone, a
@@ -9,13 +9,12 @@
 
 import { CanvasTextMetrics, Container, Text, TextStyle } from 'pixi.js';
 import type { TextStyleOptions } from 'pixi.js';
-import { depthScaleAt, worldToScreen, type CameraPreset } from '../camera/camera';
 import type { Point } from '../layout/types';
 
 export type LabelStyle = TextStyleOptions;
 
 /** Turned half around on the 3D table, to read from its far seat's side as that seat's
- *  cards do: about this point of the table, or in place. The 2D table takes no notice. */
+ *  cards do: about this point of the table, or in place. */
 export interface HalfTurn { about?: Point }
 
 export interface LabelSpec {
@@ -38,7 +37,6 @@ export interface KeyedLabelSpec extends LabelSpec { key: string }
 
 export interface FurnitureLabel {
   readonly node: Text;
-  anchor: Point;
 }
 
 interface Entry extends FurnitureLabel {
@@ -79,7 +77,7 @@ export class FurnitureLabels {
     if (e === undefined) {
       const node = new Text({ text: spec.text, style: new TextStyle(spec.style) });
       if (spec.maxWidth !== undefined) fitPlateLine(node, spec.maxWidth);
-      e = { node, anchor: spec.anchor, text: spec.text, styleSig, maxWidth: spec.maxWidth, pass: this.pass };
+      e = { node, text: spec.text, styleSig, maxWidth: spec.maxWidth, pass: this.pass };
       this.entries.set(id, e);
       this.view.addChild(node);
     } else {
@@ -96,7 +94,6 @@ export class FurnitureLabels {
       e.text = spec.text;
       e.styleSig = styleSig;
       e.maxWidth = spec.maxWidth;
-      e.anchor = spec.anchor;
       e.pass = this.pass;
     }
     e.node.anchor.set(spec.ax, spec.ay);
@@ -118,20 +115,9 @@ export class FurnitureLabels {
       if (this.view.children[i] !== e.node) this.view.setChildIndex(e.node, i);
     });
   }
-
-  /** Stand each label upright at its projected anchor, depth-scaled so far seats
-   *  read smaller. Runs every frame; moving a `Text` does not re-raster it. */
-  project(preset: CameraPreset): void {
-    for (const { node, anchor } of this.order) {
-      const sp = worldToScreen(preset, anchor);
-      node.position.set(sp.x, sp.y);
-      node.scale.set(preset.scale * depthScaleAt(preset, anchor));
-    }
-  }
 }
 
-/** A label's width in world px. Not `node.width`, which carries the scale the last
- *  `project` left on a retained node. */
+/** A label's width in world px. Not `node.width`, which carries the node's scale. */
 export function labelWidth(node: Text): number {
   return node.bounds.width;
 }

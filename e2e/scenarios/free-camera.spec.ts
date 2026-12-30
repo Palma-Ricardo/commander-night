@@ -1,6 +1,5 @@
 // The free camera (docs/plans/2026-12-28-expanded-client-design.md §6.4, E4b) on a real
-// board: scenarios/parity.yaml. It is on the 3D table only, so the project configuration
-// leaves this file out of a 2D run; `npm run e2e:scenarios:3d` has it.
+// board: scenarios/parity.yaml.
 //
 // What makes it deterministic: the hero holds priority on their own turn and never answers,
 // so no card moves and the camera has no reason to. Their seat is a near one, which the

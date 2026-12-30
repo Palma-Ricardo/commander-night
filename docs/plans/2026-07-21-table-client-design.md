@@ -50,6 +50,8 @@ exist: we are not inventing a heuristic, we are forwarding an identity XMage alr
 
 ## 2. Decisions
 
+> The table has been a real 3D scene since 2026-12-30, and the "Table renderer" row below no longer holds: see `docs/plans/2026-12-28-expanded-client-design.md` §6.4 and §9.
+
 | Decision | Choice | Basis |
 |---|---|---|
 | Platform | **Browser, same static-SPA shape as classic** — caddy already serves `dist/` with `/ws` proxied | Iteration is the whole game this phase; a URL that is always current beats any binary your friends must install. Also keeps Scryfall's CDN + the browser HTTP cache doing the image work for free. |
