@@ -67,6 +67,9 @@ export type { SoundCue } from './state/sound-cues';
 export { effectivePrefs, wirePrefsSync } from './state/prefs';
 export type { SeatPrefs } from './state/prefs';
 
+// Ordering triggered abilities for a seat that asked for it
+export { wireAutoTriggerOrder } from './state/autotrigger';
+
 // Image resolution (shared Scryfall layer, §11)
 export { createScryfallResolver } from './images/scryfall';
 export type { ScryfallResolver, CardIdentity } from './images/scryfall';
