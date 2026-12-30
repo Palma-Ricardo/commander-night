@@ -1,10 +1,12 @@
-// Flying the 3D table's camera: while the right mouse button is held, the pointer looks
-// around, W A S D move the eye over the ground and the wheel moves it along the view. This
+// Flying the 3D table's camera: while the right mouse button is held, the pointer turns the
+// view about the point of the table it looks at, W A S D move the eye over the ground and the wheel moves it along the view. This
 // is the gesture alone, free of Pixi and of the DOM: the scene tells it what the player
 // does, and asks it once a frame where that takes the camera.
 
-import { basis, sameCamera, type CameraPose, type Vec3 } from '../camera/pose';
-import type { Point } from '../layout/types';
+import {
+  basis, eyeSeeing, orbitPivot, sameCamera, see, turnBetween, type CameraPose, type Seen, type Vec3,
+} from '../camera/pose';
+import type { Point, Size } from '../layout/types';
 import { clampEye, type RoomBounds } from '../render/world3d/room-bounds';
 import { DRAG_SLOP_PX } from '../tuning';
 
@@ -23,6 +25,8 @@ const WHEEL_PX = [1, 33, 300];
 export const LOOK_PITCH_MIN = -89 * Math.PI / 180;
 export const LOOK_PITCH_MAX = 45 * Math.PI / 180;
 
+const clampPitch = (pitch: number): number => Math.min(LOOK_PITCH_MAX, Math.max(LOOK_PITCH_MIN, pitch));
+
 /** The right button's bit in `PointerEvent.buttons`. */
 const RIGHT_BUTTON = 2;
 
@@ -33,6 +37,29 @@ const KEYS: Readonly<Record<string, { right: number; ahead: number }>> = {
   KeyS: { right: 0, ahead: -1 },
   KeyD: { right: 1, ahead: 0 },
 };
+
+/** Halvings that find where the felt stops the eye, to well under a pixel. */
+const FLOOR_STEPS = 40;
+
+/** What `step` has to know besides the pose. */
+export interface LookRoom { bounds: RoomBounds; viewport: Size }
+
+/** The point the view turns about, and where the camera has it: turning keeps both, so the
+ *  point stays in its place on the screen. */
+interface Orbit { pivot: Vec3; seen: Seen }
+
+/** The eye that has the pivot where `orbit` says. If that is past a wall or the ceiling, it
+ *  is as far toward the pivot as brings it back: it slides along them as the view turns. */
+function eyeAround({ pivot, seen }: Orbit, turn: { yaw: number; pitch: number }, bounds: RoomBounds): Vec3 {
+  const eye = eyeSeeing(turn, pivot, seen);
+  const x = eye.x - pivot.x, y = eye.y - pivot.y, z = eye.z - pivot.z;
+  const part = (by: number, min: number, max: number): number => by > max ? max / by : by < min ? min / by : 1;
+  const t = Math.min(
+    part(x, bounds.minX - pivot.x, bounds.maxX - pivot.x),
+    part(z, bounds.minZ - pivot.z, bounds.maxZ - pivot.z),
+    part(y, -Infinity, bounds.maxY - pivot.y));
+  return { x: pivot.x + t * x, y: pivot.y + t * y, z: pivot.z + t * z };
+}
 
 export class LookGesture {
   private isHeld = false;
@@ -45,6 +72,8 @@ export class LookGesture {
   private travel: Point = { x: 0, y: 0 };
   private notches = 0;
   private readonly down = new Set<string>();
+  /** From the first turn of the view until the button is up. */
+  private orbit?: Orbit;
 
   /** The right button went down on the canvas. */
   press(p: Point): void {
@@ -110,11 +139,12 @@ export class LookGesture {
     this.hasMoved = false;
   }
 
-  /** Forget what `step` has not taken. */
+  /** Forget what `step` has not taken, and what the view turned about. */
   private drop(): void {
     this.travel = { x: 0, y: 0 };
     this.notches = 0;
     this.down.clear();
+    this.orbit = undefined;
   }
 
   /** The button is down and the look not spent, though it may yet be a right-click. */
@@ -128,16 +158,45 @@ export class LookGesture {
 
   /** Where all that came in since the last step takes the camera from `pose`. Undefined
    *  when that is nowhere. */
-  step(dtMs: number, pose: CameraPose, bounds: RoomBounds): CameraPose | undefined {
+  step(dtMs: number, pose: CameraPose, room: LookRoom): CameraPose | undefined {
     if (!this.active) return undefined;
     const { travel, notches } = this;
     this.travel = { x: 0, y: 0 };
     this.notches = 0;
-    const yaw = pose.yaw - travel.x * LOOK_RAD_PER_PX;
-    const pitch = Math.min(LOOK_PITCH_MAX, Math.max(LOOK_PITCH_MIN, pose.pitch - travel.y * LOOK_RAD_PER_PX));
-    const next = { ...pose, yaw, pitch };
-    next.eye = clampEye(this.moveEye(next, notches * LOOK_WHEEL_STEP, dtMs), bounds);
+    const next = travel.x === 0 && travel.y === 0 ? { ...pose } : this.turn(pose, travel, room);
+    const { eye } = next;
+    const to = this.moveEye(next, notches * LOOK_WHEEL_STEP, dtMs);
+    next.eye = clampEye(to, room.bounds);
+    // The keys and the wheel move the eye and not the pivot.
+    if (this.orbit !== undefined && (to.x !== eye.x || to.y !== eye.y || to.z !== eye.z)) {
+      this.orbit.seen = see(next, this.orbit.pivot);
+    }
     return sameCamera(next, pose) ? undefined : next;
+  }
+
+  /** `pose` turned by the pointer's travel, about the pivot. The eye goes no lower than its
+   *  bounds: the pitch ends where it would. */
+  private turn(pose: CameraPose, travel: Point, { bounds, viewport }: LookRoom): CameraPose {
+    if (this.orbit === undefined) {
+      const pivot = orbitPivot(pose, viewport);
+      this.orbit = { pivot, seen: see(pose, pivot) };
+    }
+    const { orbit } = this;
+    const yaw = pose.yaw - travel.x * LOOK_RAD_PER_PX;
+    let pitch = clampPitch(pose.pitch - travel.y * LOOK_RAD_PER_PX);
+    if (yaw === pose.yaw && pitch === pose.pitch) return { ...pose };
+    const eyeAt = (at: number): Vec3 => eyeAround(orbit, { yaw, pitch: at }, bounds);
+    if (eyeAt(pitch).y < bounds.minY) {
+      // The eye is highest where the pivot is straight below it, and falls all the way from there.
+      let low = pitch;
+      let high = pitch + turnBetween(pitch + Math.atan2(orbit.seen.above, orbit.seen.depth), -Math.PI / 2);
+      for (let i = 0; i < FLOOR_STEPS; i++) {
+        const mid = (low + high) / 2;
+        if (eyeAt(mid).y < bounds.minY) low = mid; else high = mid;
+      }
+      pitch = clampPitch(high);
+    }
+    return { ...pose, yaw, pitch, eye: eyeAt(pitch) };
   }
 
   private moveEye(pose: CameraPose, dolly: number, dtMs: number): Vec3 {

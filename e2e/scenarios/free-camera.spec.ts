@@ -105,6 +105,44 @@ test('the right button held turns the camera, cards are picked where they are dr
   expect(await cameraOf(page), 'the followed view again, and no pose').toEqual(before);
 });
 
+/** The table point in the middle of the window, found through the scene's own `toScreen`. */
+const middleOfView = (page: Page): Promise<{ x: number; y: number }> => page.evaluate(() => {
+  const { width, height } = document.querySelector('canvas')!.getBoundingClientRect();
+  const toScreen = window.__night!.scene().toScreen!;
+  let x = 0, y = 0;
+  for (let i = 0; i < 30; i++) {   // Newton's method
+    const at = toScreen({ x, y })!, right = toScreen({ x: x + 1, y })!, down = toScreen({ x, y: y + 1 })!;
+    const a = right.x - at.x, b = down.x - at.x, c = right.y - at.y, d = down.y - at.y;
+    const dx = width / 2 - at.x, dy = height / 2 - at.y;
+    x += (d * dx - b * dy) / (a * d - b * c);
+    y += (a * dy - c * dx) / (a * d - b * c);
+  }
+  return { x, y };
+});
+
+test('a look turns about the table point in the middle of the window, which stays there', async ({ page }) => {
+  await home(page);
+  const pivot = await middleOfView(page);
+  const offMiddle = (): Promise<number> => page.evaluate(p => {
+    const { width, height } = document.querySelector('canvas')!.getBoundingClientRect();
+    const at = window.__night!.scene().toScreen!(p)!;
+    return Math.hypot(at.x - width / 2, at.y - height / 2);
+  }, pivot);
+  expect(await offMiddle(), 'the point is the one in the middle').toBeLessThan(0.01);
+  let from = await lookAcross(page, 100);
+  expect(await offMiddle(), 'after the first turn').toBeLessThan(2);
+  for (const [dx, dy] of [[-250, 0], [-250, 60], [180, -40]] as const) {
+    await page.mouse.move(START.x + dx, START.y + dy);
+    const yaw = -dx * RAD_PER_PX;
+    await expect.poll(async () => Math.abs((await cameraOf(page)).pose!.yaw - yaw), { timeout: STEP_MS }).toBeLessThan(1e-6);
+    const { pose } = await cameraOf(page);
+    expect(pose!.eye, 'the eye goes around').not.toEqual(from.eye);
+    expect(await offMiddle(), `at ${dx}, ${dy}`).toBeLessThan(2);
+    from = pose!;
+  }
+  await page.mouse.up({ button: 'right' });
+});
+
 test('a right-click that does not move inspects the card, at home and from a free pose', async ({ page }) => {
   const before = await home(page);
   const giant = await card(page, 'Hill Giant', { zone: 'battlefield', seat: 'Hero' });

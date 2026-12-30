@@ -4,8 +4,9 @@
 import type { GameState } from '@night/core';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
-import { basis, CAMERA_SWING_MS, poseOf, type CameraPose } from '../src/camera/pose';
+import { basis, CAMERA_SWING_MS, poseOf, project, unproject, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
+import { seatLayouts } from '../src/layout/world';
 import type { CardActor } from '../src/render/CardActor';
 import { SETTLE_MS } from '../src/render/world3d/World3D';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
@@ -103,7 +104,10 @@ describe('the right button', () => {
     t.press(p, id);
     t.move(by(p, 7));
     expect(t.pose()!.yaw).toBeCloseTo(-0.028, 12);
-    expect(t.pose()!.eye).toEqual(TABLE.eye);
+    const middle = { x: VP.w / 2, y: VP.h / 2 }, felt = unproject(TABLE, VP, middle)!;
+    const there = project(t.pose()!, VP, { x: felt.x, y: 0, z: felt.y })!;
+    expect(there.x).toBeCloseTo(middle.x, 6);   // around what is in the middle of the window
+    expect(there.y).toBeCloseTo(middle.y, 6);
     t.move(by(p, 1));
     t.release(id);
     expect(t.onInspect).not.toHaveBeenCalled();
@@ -312,6 +316,45 @@ describe('the right button', () => {
     const t = fly();
     expect(t.glue.lookDown({ button: 2, pointerType: 'pen' }, { x: 5, y: 5 })).toBe(false);
     expect(t.glue.lookDown({ button: 0, pointerType: 'mouse' }, { x: 5, y: 5 })).toBe(false);
+  });
+});
+
+describe('a left click on bare felt', () => {
+  const SEAT = 3;
+  const click = (t: ReturnType<typeof fly>): void => {
+    const { quadrant: q } = seatLayouts(board())[SEAT]!;
+    const at = t.inner.world.toScreen({ x: q.x + q.w / 2, y: q.y + q.h / 2 });
+    expect(t.inner.world.pick(at)?.kind).toBe('felt');
+    const event = { button: 0, pointerId: 1, pointerType: 'mouse', global: at };
+    t.inner.world.view.emit('pointerdown', { ...event, buttons: 1 } as never);
+    t.inner.world.view.emit('pointertap', { ...event, buttons: 0 } as never);
+  };
+  const fromFree = () => {
+    const t = fly();
+    t.press({ x: 5, y: 500 });
+    t.move({ x: 25, y: 500 });
+    expect(t.inner.director.isFree()).toBe(true);
+    Object.assign(t.scene, { onFocusSeat: undefined });   // as the app has it
+    return t;
+  };
+
+  it('pins the seat whose quarter it is in, and ends the free camera', () => {
+    const t = fromFree();
+    t.release();
+    click(t);
+    const { director } = t.inner;
+    const now = () => [director.isFree(), director.isFollowing(), director.cameraView()];
+    expect(now()).toEqual([false, false, seatView(SEAT)]);
+    t.scene.present(board('p2'));
+    t.run(1000);
+    expect(now()).toEqual([false, false, seatView(SEAT)]);
+  });
+
+  it('is not undone by a right button that is still held', () => {
+    const t = fromFree();
+    click(t);
+    t.move({ x: 65, y: 500 });
+    expect(t.inner.director.isFree()).toBe(false);
   });
 });
 

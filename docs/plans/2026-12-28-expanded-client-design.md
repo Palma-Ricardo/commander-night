@@ -419,8 +419,9 @@ the text above and below, or was settled while building:
 - *A far seat is viewed from its own side* **(Ricardo)**, by the follow camera and by the seat keys
   and the compass alike. A camera move that turns by more than a quarter turn is a swing of 700 ms
   that eases in and out; the others keep their timing.
-- *The free camera* looks around in place while the right mouse button is held on the table. W, A,
-  S and D move the eye level with the floor. The wheel is a dolly along the view, by its delta (120
+- *The free camera* turns about the point of the table in the middle of the window while the right
+  mouse button is held on the table. That point is never more than a little off the table's edge,
+  and is kept until the button is up. W, A, S and D move the eye level with the floor. The wheel is a dolly along the view, by its delta (120
   units per classic notch), and not a zoom. Letting go leaves the camera where it is; Esc glides to
   the seat that is followed by then. The eye stays inside the room and above the felt.
   - While the button is held, WASD and the wheel belong to the camera: `A` does not attack with

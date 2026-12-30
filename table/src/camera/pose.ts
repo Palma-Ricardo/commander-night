@@ -17,6 +17,7 @@
 
 import type { Point, Size } from '../layout/types';
 import { WORLD } from '../layout/world';
+import { ORBIT_FALLBACK, ORBIT_MARGIN } from '../tuning';
 import type { CameraPreset } from './camera';
 
 export interface Vec3 { x: number; y: number; z: number }
@@ -104,12 +105,22 @@ export const focalOf = (pose: CameraPose, viewport: Size): number => viewport.h 
 const dot = (a: Vec3, b: Vec3): number => a.x * b.x + a.y * b.y + a.z * b.z;
 
 /** A point as the camera has it: how far to its right, above it and ahead of it. */
-interface Seen { across: number; above: number; depth: number }
+export interface Seen { across: number; above: number; depth: number }
 
-function see(pose: CameraPose, p: Vec3): Seen {
+export function see(pose: CameraPose, p: Vec3): Seen {
   const { right, up, forward } = basis(pose);
   const from = { x: p.x - pose.eye.x, y: p.y - pose.eye.y, z: p.z - pose.eye.z };
   return { across: dot(from, right), above: dot(from, up), depth: dot(from, forward) };
+}
+
+/** The inverse of `see` for the eye: where it is for a camera turned like this to have `p` there. */
+export function eyeSeeing(turn: Pick<CameraPose, 'yaw' | 'pitch'>, p: Vec3, { across, above, depth }: Seen): Vec3 {
+  const { right, up, forward } = basis(turn);
+  return {
+    x: p.x - across * right.x - above * up.x - depth * forward.x,
+    y: p.y - across * right.y - above * up.y - depth * forward.y,
+    z: p.z - across * right.z - above * up.z - depth * forward.z,
+  };
 }
 
 function place(pose: CameraPose, viewport: Size, { across, above, depth }: Seen): Projected {
@@ -167,6 +178,21 @@ export function unproject(pose: CameraPose, viewport: Size, screen: Point, heigh
   const depth = (height - pose.eye.y) / ray.y;
   if (!(depth >= NEAR && Number.isFinite(depth))) return undefined;
   return { x: pose.eye.x + depth * ray.x, y: pose.eye.z + depth * ray.z };
+}
+
+/** The point a look turns the camera about: what the middle of the window shows of the
+ *  table's plane, pulled in to a little beyond the table's edge. A view at or above the
+ *  horizon gives the point some way ahead over the ground, pulled in alike. */
+export function orbitPivot(pose: CameraPose, viewport: Size): Vec3 {
+  const middle = { x: viewport.w / 2, y: viewport.h / 2 };
+  let at = unproject(pose, viewport, middle);
+  if (at === undefined) {
+    const ray = rayThrough(pose, viewport, middle);
+    const far = ORBIT_FALLBACK / Math.hypot(ray.x, ray.z);
+    at = { x: pose.eye.x + far * ray.x, y: pose.eye.z + far * ray.z };
+  }
+  const pullIn = (n: number, size: number): number => Math.min(size + ORBIT_MARGIN, Math.max(-ORBIT_MARGIN, n));
+  return { x: pullIn(at.x, WORLD.w), y: 0, z: pullIn(at.y, WORLD.h) };
 }
 
 /** How long a camera glide takes (ms) when it turns by more than a quarter turn. The others

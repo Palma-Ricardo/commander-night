@@ -2966,7 +2966,9 @@ export class TableScene implements DirectorSink {
       }
     }
     const seat = seatLayouts(state).findIndex(s => rectContains(s.quadrant, local));
-    if (seat >= 0) (this.onFocusSeat ?? ((d: number) => this.director.focusSeat(d)))(seat);
+    if (seat < 0) return;
+    this.look.spend();   // or the right button still held would take the camera straight back
+    (this.onFocusSeat ?? ((d: number) => this.director.focusSeat(d)))(seat);
   }
 
   /** The on-screen rect of the actor rendering `objectId`, if any — the anchor
@@ -3064,7 +3066,7 @@ export class TableScene implements DirectorSink {
     if (!this.look.active) return;
     this.hidePreview();
     this.lowerHand();
-    const pose = this.look.step(dtMs, this.director.lookFrom(), EYE_BOUNDS);
+    const pose = this.look.step(dtMs, this.director.lookFrom(), { bounds: EYE_BOUNDS, viewport: this.size });
     if (pose !== undefined) this.director.setFreePose(pose);
   }
 

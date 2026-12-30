@@ -23,6 +23,14 @@ export const HOVER_DWELL_MS = 350;
 /** How long a not-cast card takes to slide back into the fan (ms). */
 export const DRAG_HOME_MS = 180;
 
+/** How far beyond the edge of the table (table units) the point the free camera turns about
+ *  may be. */
+export const ORBIT_MARGIN = 150;
+
+/** How far ahead over the ground (table units) that point is for a view that meets the
+ *  table's plane nowhere. */
+export const ORBIT_FALLBACK = 1500;
+
 /** How long the hand's row takes to fade out while the free camera is held, and to come
  *  back after (ms). */
 export const ROW_FADE_MS = 150;
