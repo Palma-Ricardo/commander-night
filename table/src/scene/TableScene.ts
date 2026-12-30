@@ -1016,6 +1016,7 @@ export class TableScene implements DirectorSink {
           if (src !== undefined && from !== undefined && stack !== undefined) {
             const col = src.card !== undefined ? identityColor(src.card) : 0xffe6ad;
             src.sparkGlow(col);
+            if (inPile(src.placement)) break;   // a spell's own trigger: it has nowhere to fly
             this.world.effects.triggerRibbon(from, stack, col);
             if (src.card !== undefined) {
               this.world.effects.ghost(

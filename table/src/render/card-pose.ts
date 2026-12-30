@@ -62,6 +62,9 @@ export interface CardPose extends Stance {
   /** Squash on landing, on the card's own axes. */
   stretch: { x: number; y: number };
   layer: CardLayer;
+  /** The layer it has just left for the table, until it lands: it is still drawn there, and
+   *  over all that stayed. Pointed at, it is on the table already. */
+  leaving?: CardLayer;
   texture: Texture;
   /** Drawn on the reverse on the 3D table. Without it nothing is seen from behind. */
   back?: Texture;

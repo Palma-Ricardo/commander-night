@@ -17,7 +17,7 @@ import { Rectangle, type Container, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
 import { turnBetween } from '../camera/pose';
 import { LYING, type Stance } from '../camera/stance';
-import type { CardChrome, CardPose, HighlightSpec as HaloSpec } from './card-pose';
+import type { CardChrome, CardLayer, CardPose, HighlightSpec as HaloSpec } from './card-pose';
 import { CardView2D } from './CardView2D';
 import { identityColor } from './textures';
 import { quadBounds } from './world/geometry';
@@ -94,6 +94,7 @@ export class CardActor {
   private duration = 0;        // ms; 0 ⇒ settled
   // ── §9 juice channels: each decays to 0 on its own, advanced every frame ──
   private arc = 0;             // upward bow of the current tween's path (own-space units)
+  private leaving: CardLayer = 0;   // the layer it is flying from to the table, 0 ⇒ none
   private lastT = 1;           // last eased tween progress, for the arc sample
   private squash = 0;          // 0..1 landing squash (vertical compress + horizontal spread)
   private spin = 0;            // radians of rotation overshoot (tap/untap), decays
@@ -307,11 +308,17 @@ export class CardActor {
     this.vanishing = false;
   }
 
+  /** On its way to the table, a card is still drawn over what it leaves. */
+  private noteLayer(p: ActorPlacement): void {
+    this.leaving = (p.layer ?? 0) === 0 ? this.placement.layer || this.leaving : 0;
+  }
+
   /** Jump instantly to `p` — first sight, snap steps, or the reduced-motion cut. */
   snapTo(p: ActorPlacement): void {
     this.stale = true;
     this.noteZone(p.zone);
     this.placement = p;
+    this.leaving = 0;
     Object.assign(this.target, spotOf(p));
     Object.assign(this.current, this.target);
     this.turn = this.turnTo;
@@ -329,6 +336,7 @@ export class CardActor {
   animateTo(p: ActorPlacement, durationMs: number, arc = 0): void {
     this.stale = true;
     this.noteZone(p.zone);
+    this.noteLayer(p);
     this.placement = p;
     Object.assign(this.target, spotOf(p));
     if (durationMs <= 0) { this.snapTo(p); return; }
@@ -354,6 +362,7 @@ export class CardActor {
   follow(p: ActorPlacement): void {
     const old = this.placement;
     this.noteZone(p.zone);   // a new zone wakes it
+    if (this.duration > 0) this.noteLayer(p);
     this.placement = p;
     this.refreshChrome();
     if (p.tapped !== old.tapped || (p.layer ?? 0) !== (old.layer ?? 0)) this.stale = true;
@@ -524,6 +533,7 @@ export class CardActor {
     this.turn = this.turnFrom + (this.turnTo - this.turnFrom) * t;
     if (this.elapsed >= this.duration) {
       this.duration = 0;
+      this.leaving = 0;
       // Exactly: a card that lands lies as flat as one that never moved.
       const { height, yaw, pitch } = this.target;
       Object.assign(this.current, { height, yaw, pitch });
@@ -586,6 +596,7 @@ export class CardActor {
       lift: Math.sin(Math.PI * this.lastT) * this.arc + hover.lift,
       ...this.stanceNow,
       layer: this.placement.layer ?? 0,
+      ...(this.leaving !== 0 && { leaving: this.leaving }),
       // `squash` compresses the face vertically on landing
       stretch: { x: 1 + 0.16 * this.squash, y: 1 - 0.26 * this.squash },
       texture: this.texture,

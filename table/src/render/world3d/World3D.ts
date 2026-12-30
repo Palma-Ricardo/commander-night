@@ -44,6 +44,8 @@ const TABLE: Rect = { x: 0, y: 0, ...WORLD };
 /** Where each layer of cards starts in the painter's order. */
 const BAND: Record<CardLayer, number> = { 0: ORDER.cards, 1: ORDER.pile, 2: ORDER.hand, 3: ORDER.held };
 const HAND: CardLayer = 2;
+/** From there to the cards leaving that layer, over all that stay. */
+const LEAVING = 50_000;
 /** Leaves table points as they are. */
 const ON_TABLE: Projector = { toScreen: p => p, scaleAt: () => 1 };
 
@@ -134,9 +136,9 @@ export class World3D implements WorldRenderer, UprightView {
     if (card === undefined) {
       card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);
       this.cards.set(key, card);
-      card.order(this.placeOf(key, pose.layer));
-    } else if (card.pose.layer !== pose.layer) {
-      card.order(this.placeOf(key, pose.layer));
+      card.order(this.drawnAt(key, pose));
+    } else if (card.pose.layer !== pose.layer || card.pose.leaving !== pose.leaving) {
+      card.order(this.drawnAt(key, pose));
     }
     card.apply(pose, this);
     this.drawnIn.set(key, this.viewId);
@@ -164,7 +166,11 @@ export class World3D implements WorldRenderer, UprightView {
   }
 
   private applyOrder(): void {
-    for (const [key, card] of this.cards) card.order(this.placeOf(key, card.pose.layer));
+    for (const [key, card] of this.cards) card.order(this.drawnAt(key, card.pose));
+  }
+
+  private drawnAt(key: string, { layer, leaving }: CardPose): number {
+    return leaving === undefined ? this.placeOf(key, layer) : this.placeOf(key, leaving) + LEAVING;
   }
 
   private placeOf(key: string, layer: CardLayer): number {

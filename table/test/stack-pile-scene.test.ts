@@ -1,7 +1,7 @@
 // The stack on the 3D table, on a scene in node: the cards lie in a pile at the table's
 // center, and the pile on the screen mirrors them.
 
-import { View3D } from '@pixi/3d';
+import { View3D, type Mesh3D } from '@pixi/3d';
 import type { GameEvent, GameState, Id, PromptStoreState, StackItem } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
 import { Texture, TextureSource } from 'pixi.js';
@@ -13,6 +13,7 @@ import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { WorldEffects } from '../src/render/world/WorldRenderer';
 import type { RendererKind } from '../src/render/world3d/load';
+import { ORDER } from '../src/render/world3d/surfaces';
 import { World3D } from '../src/render/world3d/World3D';
 import { HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
@@ -573,6 +574,27 @@ describe('a card on its way', () => {
     expect(actor.facing).toBe(0);
   });
 
+  it('leaves over the pile and the placards, and lands under them', () => {
+    const t = setup(table(spells(3)));
+    t.scene.present(table(spells(3)), cast('c2'));         // links its key
+    t.run(500);
+    const cards = (t.inner.world as unknown as { cards: Map<string, { face: { tile: Mesh3D } }> }).cards;
+    const place = (id: Id): number => cards.get(t.card(id).key)!.face.tile.renderOrder;
+    const grave = table(spells(2), s => { s.players[0]!.graveyard = [mkCard('c2', ['INSTANT'], { id: 'c2' })]; });
+    t.scene.present(grave, [move('c2', 'stack', 'graveyard', 'resolve')]);
+    const flying = t.card('c2');
+    expect(flying.placement.layer ?? 0).toBe(0);           // no longer the pile's to the pointer
+    let frames = 0;
+    for (; flying.animating && frames < 100; frames++) {
+      expect(place('c2')).toBeGreaterThan(place('c1'));
+      expect(place('c2')).toBeLessThan(ORDER.hand);
+      t.glue.tick(16);
+    }
+    expect(frames).toBeGreaterThan(5);
+    expect(place('c2')).toBeLessThan(ORDER.placards);
+    expect(place('c1')).toBeGreaterThan(ORDER.pile);
+  });
+
   it('slides a new mirror in from the right, and drops one at once', () => {
     const t = setup(table());
     t.scene.present(table([spell('c0')]), cast('c0'));
@@ -621,5 +643,15 @@ describe('what points at the pile', () => {
     const [ghost, ribbon] = calls;
     expect(ghost!.mock.calls[0]![2]).toEqual(CENTER);
     expect(ribbon!.mock.calls[0]![1]).toEqual(CENTER);
+  });
+
+  it('only lights up a spell there that triggers by itself', () => {
+    const t = setup(table([spell('c0')]));
+    const fx = t.inner.world.effects;
+    const flights = [vi.spyOn(fx, 'ghost'), vi.spyOn(fx, 'triggerRibbon')];
+    const glow = vi.spyOn(t.card('c0'), 'sparkGlow');
+    t.scene.present(table([spell('c0'), spell('copy')]), [{ k: 'trigger', sourceId: 'c0' } as GameEvent]);
+    expect(glow).toHaveBeenCalledTimes(1);
+    for (const spy of flights) expect(spy).not.toHaveBeenCalled();
   });
 });

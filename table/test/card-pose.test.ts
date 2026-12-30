@@ -187,6 +187,25 @@ describe('CardActor stance', () => {
     expect(actor.stanceNow).toEqual(LYING);
   });
 
+  it('a card on its way to the table remembers the layer it left, until it lands', () => {
+    const actor = actorAt(at({ x: 0, layer: 1 }));
+    expect(actor.pose().leaving).toBeUndefined();
+    actor.animateTo(at({ x: 100 }), 200);
+    for (const pose of film(actor, 200).slice(0, -1)) expect(pose).toMatchObject({ layer: 0, leaving: 1 });
+    expect(actor.pose()).not.toHaveProperty('leaving');
+
+    actor.animateTo(at({ x: 0, layer: 1 }), 200);
+    expect(actor.pose()).not.toHaveProperty('leaving');
+    film(actor, 200);
+    actor.animateTo(at({ x: 100 }), 200);
+    film(actor, 100);
+    actor.animateTo(at({ x: 200 }), 200);                  // sent elsewhere in the air
+    actor.follow(at({ x: 210 }));
+    expect(actor.pose()).toMatchObject({ layer: 0, leaving: 1 });
+    actor.snapTo(at({ x: 100 }));
+    expect(actor.pose()).not.toHaveProperty('leaving');
+  });
+
   it('yaw goes the short way round', () => {
     const actor = actorAt(at({ stance: { ...LYING, yaw: 3 } }));
     actor.animateTo(at({ stance: { ...LYING, yaw: -3 } }), 200);
