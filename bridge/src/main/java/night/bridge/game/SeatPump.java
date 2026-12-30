@@ -981,6 +981,15 @@ public final class SeatPump implements AutoCloseable {
             }
             promptDone(superseded.promptId(), PromptDone.Reason.SUPERSEDED);
         }
+        String cast = PromptTranslator.onlyCastChoice(prompt);
+        if (cast != null) {
+            // Nothing to choose, so the client never sees it. It still goes through the FSM
+            // like any prompt: one answer for this ask, and nothing left pending after it.
+            fsm.present(prompt);
+            PromptFsm.Outcome outcome = fsm.answer(prompt.promptId(), new Answer.Pick(cast));
+            log.debug("picker with only a cast answered: {} -> {}", prompt.options().getFirst().text(), outcome);
+            return;
+        }
         GamePrompt emitted = prompt.emitted(store.nextSeq(), gameIdStr);
         fsm.present(emitted, requestData);
         sink.send(emitted);

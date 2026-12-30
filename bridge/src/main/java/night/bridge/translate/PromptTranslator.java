@@ -48,6 +48,8 @@ public final class PromptTranslator {
     // dock's own "Submit k of range" counter is the live source of truth (§8).
     private static final Pattern PROGRESS_SUFFIX =
             Pattern.compile("\\s*\\(selected \\d+(?: of \\d+)?(?:, min \\d+)?\\)", Pattern.CASE_INSENSITIVE);
+    /** How XMage opens the picker a click on a card or permanent leads to (HumanPlayer.activateAbility). */
+    private static final String PLAY_PICKER = "Choose spell or ability to play";
     private static final Pattern MANA_COST = Pattern.compile("((?:\\{[^}]+\\})+)");
     // MultiAmountMessage rows that name a permanent are built as
     // String.format("%s, P/T: %d/%d", permanent.getLogName(), power, toughness)
@@ -256,6 +258,21 @@ public final class PromptTranslator {
             }
         }
         return GamePrompt.chooseAbility(promptId, Html.strip(picker.getMessage()), options);
+    }
+
+    /**
+     * The id to answer an ability picker with when its only choice is to cast the spell, or
+     * null for a prompt to show. XMage skips the picker for a single choice only when the
+     * cost has a mana value above 0, so an {X} or {0} spell gets one. Any other single choice
+     * is shown: for an ability with no mana cost, the picker is the only confirmation.
+     */
+    public static String onlyCastChoice(GamePrompt prompt) {
+        if (prompt.kind() != GamePrompt.Kind.CHOOSE_ABILITY || prompt.options().size() != 1
+                || !prompt.message().startsWith(PLAY_PICKER)) {
+            return null;
+        }
+        GamePrompt.Option only = prompt.options().getFirst();
+        return only.text().startsWith("1. Cast ") ? only.id() : null;
     }
 
     /**

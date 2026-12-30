@@ -1,0 +1,13 @@
+name: stonecoil
+description: >
+  Stonecoil Serpent and five Mountains to pay for it. Its cost is only {X}, which counts as 0,
+  so XMage asks to choose a spell or ability even though casting it is the only choice. For the
+  bridge answering that ask by itself.
+opponents: passive
+seats:
+  hero:
+    battlefield: [Mountain x5]
+    hand: [Stonecoil Serpent]
+  ai1: {}
+  ai2: {}
+  ai3: {}

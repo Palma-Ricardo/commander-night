@@ -286,6 +286,11 @@ at most one pending prompt; bridge-monotonic `promptId`; answers fenced by `prom
   declaring = boolean of either value (`HumanPlayer` ignores the value); "All attack" =
   `sendPlayerString("special")`. Never compound: these asks carry no `selected k of n` progress
   for the replay matcher to key on, so `{type:'objects'}` is rejected there.
+- **An ability picker whose only choice is to cast** ("Choose spell or ability to play", one
+  "1. Cast …" option) is answered by the pump and never sent to the client. XMage asks it for a
+  spell whose mana value counts as 0, such as an `{X}` spell. It passes through the FSM like any
+  prompt, so it takes exactly one answer. Any other single choice is shown, because for an ability
+  with no mana cost the picker is the only confirmation.
 - **Provisional kinds** (`distribute` from `GET_MULTI_AMOUNT`, `PLAY_XMANA` routing): mapped and
   implemented from source per protocol §15/§16 — 21 coverage games never fired them (structural:
   greedy bot always fills max targets, so distribution rides `chooseTargets`; X rides
