@@ -1,5 +1,13 @@
 # E4c — World-Space Hand and Physical Stack Implementation Plan
 
+## As built
+
+All nine tasks are done (2026-12-30). The tasks below are kept as they were planned. What was built differs
+in places: the hand in the world shows only with the free camera, a drop on a pile card that the ask does not
+name goes to the player beneath, the camera leaves more room for the slid placard while the log is open, and a
+mask keeps a held card in front of the row. The design doc has the list, the known gaps and what was carried
+on: `docs/plans/2026-12-28-expanded-client-design.md` §6.4, "E4c — world-space hand and physical stack".
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** On the 3D table (`?renderer=3d`), the stack is a pile of cards at the table center and your hand also floats below your placemat; the screen pile and the screen row mirror them, and a hand card dragged off the row becomes the 3D card without a jump. The default 2D table does not change.

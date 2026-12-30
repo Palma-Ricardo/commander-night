@@ -486,7 +486,84 @@ The design as it was:
 Of what E4a's review carried into E4b, two items are still open and moved on: the picking of a card
 that is easing its half turn (E4c) and the thin furniture outlines (E4d).
 
-**E4c — world-space hand and physical stack.**
+**E4c — world-space hand and physical stack.** *Built (2026-12-30), behind `?renderer=3d`.* What
+differs from the text below, or was settled while building:
+
+- *The pile* is the real stack on the 3D table. It lies at the table's center, its yaw follows the
+  camera's, and each item adds 3 units of height. The seven newest cards are spread 12 units apart;
+  older ones share the lowest place. The screen pile is the mirror: the same cards, the same clicks, the
+  same tab and setting. `stackHidden` hides the mirror only.
+- *The placards make room.* While the stack is not empty the life placards slide apart, 62 units a side at
+  the preset views and 103 with the free camera, where the pile can be turned to a corner. The slide takes
+  240 ms. It goes back at once when the stack empties. During a swing between seats it stays at 62.
+- *The camera leaves more room* at my own seat, and at any seat view in the left column, while the stack
+  is not empty, the mirror is hidden and the log is open: 72 px more on the right, so that the slid
+  placard clears the viewport panel.
+- *A click goes to the card seen on top.* A pile card that the ask does not name swallows the click, even
+  over a placard that it does name: a click that does nothing can be made again, a wrong answer cannot be
+  taken back. *A drop* answers with the pile card seen on top if the ask names it, else with the player
+  whose placard is beneath, else with nothing.
+- *A card that leaves the pile* stays above it and the placards until it lands. A permanent lands on its
+  controller's side.
+- *The swap line* is the top of the hand band, with 12 px of hysteresis to either side. Above it the
+  dragged card is the 3D one, square to the camera, at the size and place of the sprite. The cast line is
+  unchanged, so between the two a release sends the card home and answers nothing.
+  - The row is drawn over the 3D view, so a mask in the shape of the held card cuts it out of the row.
+    Without it the card dropped behind its neighbors at the line.
+  - The glow of a held card is lost where it is over the row **(accepted)**. Arrows and damage numbers
+    are drawn over a held card **(accepted)**.
+  - A held commander is the 3D card on both sides of the line, as it has no 2D copy.
+- *Your hand in the world shows only with the free camera.* At the preset views, on a swing and on the
+  glide back after Esc it is hidden, cannot be clicked, and the harness reports no `world` rect for it. A
+  small hand's fan beside the row looked like a second hand. It fades in and out in 150 ms.
+  - The fan floats at your own edge of the table, 75 units up. It follows the row's order, scroll and
+    sort, and tilts with the camera from 6 to 75 degrees. From across the table it shows card backs and
+    takes no input.
+  - A press on the fan is a press on the card in the row: hover opens the preview panel, a click acts as
+    on the row, and a drag casts. A drag from the fan must cross the cast line *and* rise half the hand
+    band (99 px at 1600×900). It never sorts or scrolls the hand. A finger or pen that wobbles on a card
+    does not cast it.
+- *The row fades* while the right button looks around, and is back when it is let go. A card under the
+  pointer then rises, also if the mouse drifted as the button came up.
+- *Screen cards have a texture cache of their own* on the 3D table, without mipmaps. Until a card's
+  picture is ready in one cache, the other's is shown. Screen cards on the 3D table now match 2D pixel for
+  pixel (software GL, DPR 1 and 2). Before, a hand card had 35% (DPR 1) and 47% (DPR 2) of the 2D edge
+  energy, and the front card of the stack 28% and 75%.
+- *The harness* still reports one actor per object. `screen` is the row's or the mirror's rect, also while
+  the mirror waits past the right edge. `world`, new and optional, is the card in the pile or the fan.
+- *Size, gzipped.* The JavaScript that only the 3D table loads is 201 kB (200 before). The main chunk of
+  the 2D page went from 146 to 151 kB, because the scene's new code is in it.
+- *Tests.* `e2e/scenarios/hand-stack.spec.ts` plays the pile, both hands and the far seat on the real rules
+  server; it runs on the 3D table only. `npm run e2e:parity` adds `e4c-*.png`.
+
+Known gaps, accepted for now:
+
+- The portraits are held twice on the 3D table, about 1.3 MB plain and 1.7 MB with mipmaps each. With both
+  caches full (220 each) that is about 0.65 GB by arithmetic, not measured. E4d should look at it again.
+- A face-down card on the screen pile is slightly soft: both caches share one card back, with mipmaps.
+- An ability's face has no picture to borrow, so its first showing can still flash its text frame.
+- When an ask names spells on the stack, the mirror spreads and covers the pile at my own seat (1600×900,
+  log open). The spread cards take the click there; the pile's do where nothing covers them.
+- From a low eye the pile's height hardly shows, and the older cards are hidden behind the top one.
+- With seven attackers in a lane and a spell on the stack, the last one passes under the outer end of a
+  placard. With the free camera the sixth just does.
+- With the free camera and nine items on the stack, the screen pile can cover part of a life total.
+- In windows about 900 to 1217 px wide the slid placard may lose a few px under the viewport panel.
+- When the stack refills 100 ms or more after it emptied, the placards show a part of their slide.
+- A chair within 400 units of the eye could cut into a held card.
+- A hand card that is discarded while it is held starts its flight behind the row.
+- If Esc or a seat key ends a look with the button still down, letting go over a hand card does not raise it.
+
+For Ricardo's judgment, in a real browser on a real GPU, as everything was drawn by SwiftShader here:
+
+- the edge of the hole around a held card, also at a high DPR, and the moment of the swap;
+- how the fan and the row fade, and how the placards' slide and the flights to and from the pile feel;
+- the sharpness of the screen cards, and whether a card still flashes its text frame on its first showing;
+- narrow windows, where the slid placard may lose a few px under the panel;
+- the fan from behind the chair, whose back hides most of it;
+- the look of a deep pile, and seven attackers in a lane with a spell on the stack.
+
+The design as it was:
 
 - *World-space hand.* Your hand floats below your placemat in the world, visible only to you,
   and is mirrored as the flat row along the bottom of the screen. A card can be dragged to cast
@@ -498,22 +575,22 @@ that is easing its half turn (E4c) and the thin furniture outlines (E4d).
   Stack" setting become its mirror: same contents, same rules for reopening. Targeting a spell or
   ability works on either **(call)**.
 
-Carried into E4c from E4a's review:
+Carried into E4c from E4a's review, all closed:
 
-- `pose.lift` is documented as height, but both worlds draw it as a slide on the table plane. A hand in the world needs real height, and `pick` has none.
-- An actor lives in exactly one space; the screen mirror needs two drawings of one key.
-- Hover lift, `hitBounds`, `fadeHandEnds` and `cardAt` are tied to `view.eventMode` and screen sprites.
-- Mipmaps and anisotropy are set on the one shared card-texture cache, which softens the hand and stack sprites in 3D. Decide the filtering per use here.
-- No 3D test of the seam covers a drag (command zone → pinned drag → stack, or a transition landing mid-drag), and `reproject` is untested for a tapped card.
+- ~~`pose.lift` is documented as height, but both worlds draw it as a slide on the table plane. A hand in the world needs real height, and `pick` has none.~~ A pose has a real `height`, a yaw and a pitch, and picking knows them. `lift` is still the slide (carried into E4d).
+- ~~An actor lives in exactly one space; the screen mirror needs two drawings of one key.~~ The second drawing is an actor of its own under the same key.
+- ~~Hover lift, `hitBounds`, `fadeHandEnds` and `cardAt` are tied to `view.eventMode` and screen sprites.~~ A press or hover on either drawing goes to the one card.
+- ~~Mipmaps and anisotropy are set on the one shared card-texture cache, which softens the hand and stack sprites in 3D. Decide the filtering per use here.~~ Two caches; the numbers are above.
+- ~~No 3D test of the seam covers a drag (command zone → pinned drag → stack, or a transition landing mid-drag), and `reproject` is untested for a tapped card.~~ Both have tests.
 
-Carried into E4c from E4b:
+Carried into E4c from E4b, all closed or moved on:
 
-- A card easing its half turn is picked by its unturned footprint (`cardQuad` ignores `facing`), and rotation and facing ease separately. *(From E4a.)*
-- A look that ends over a hand card does not raise it until the pointer leaves the card and comes back.
-- A swing that is sent elsewhere on its way starts again from zero speed.
-- The first pass over the images after a camera move (`softImages`) is outside the raster budget, and text that is new or has changed is rastered at once.
-- Untested: the harness's `toScreen` on the 3D world (its test uses the 2D one), the wheel's `deltaMode` on its way through the scene, and the line in `mount` that tells the 3D world whether the look is held.
-- A model request that never ends keeps `scene().animating` true, so the harness waits for it. Play is not affected.
+- ~~A card easing its half turn is picked by its unturned footprint (`cardQuad` ignores `facing`), and rotation and facing ease separately. *(From E4a.)*~~ Picked as it is drawn.
+- ~~A look that ends over a hand card does not raise it until the pointer leaves the card and comes back.~~ It rises.
+- ~~A swing that is sent elsewhere on its way starts again from zero speed.~~ Kept, with tests: the one redirect that starts a long swing again turns it back.
+- The first pass over the images after a camera move (`softImages`) is outside the raster budget, and text that is new or has changed is rastered at once. *(Kept; carried into E4d.)*
+- ~~Untested: the harness's `toScreen` on the 3D world (its test uses the 2D one), the wheel's `deltaMode` on its way through the scene, and the line in `mount` that tells the 3D world whether the look is held.~~ All three have tests.
+- ~~A model request that never ends keeps `scene().animating` true, so the harness waits for it. Play is not affected.~~ It stops counting after 15 s.
 
 **E4d — the flip.** 3D becomes the default. The 2D world implementation, the hand-built
 perspective projection, the phone and touch code, and the switch are deleted; there is one
@@ -539,6 +616,16 @@ Carried into E4d from E4b:
   text can be read, and the look of the room.
 - Not tried on Windows: there the context menu comes after the right button is released, which only a unit test covers.
 - Furniture outlines thin out with distance in 3D; 2D keeps them at 1 px or more. *(From E4a.)*
+
+Carried into E4d from E4c:
+
+- `lift` is still a slide on the table plane beside the real `height`. They can be merged when the 2D world goes.
+- The first pass over the images after a camera move is outside the raster budget, and new or changed text is rastered at once. *(From E4b.)*
+- Each portrait is held twice, with and without mipmaps. Look at the memory again when 2D goes.
+- Phone support is dropped, but the touch code and its specs are still there. They go with the flip.
+- A drag's end does not look at the pointer's id, which only matters for touch.
+- A hand sprite on its way back to the row does not count in `scene().animating`.
+- The list above for Ricardo's judgment.
 
 **Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
 move to three.js confined to one implementation. Rules text is readable only up close in 3D, so
