@@ -183,6 +183,25 @@ Rules:
 - Esc needs no new rule: camera release is already last in `shortcuts.ts`.
 - Scene glue, as private methods the listeners call (so tests can call them without `mount`), all behind the 3D world: right press starts the gesture (mouse only); `step` runs each frame before the director ticks and feeds `setFreePose`; both `rightclick` handlers return early when `look.moved` (Pixi fires `rightclick` before the scene's own pointerup, so "moved" is recorded during the move); the gesture is cleared on pointerup, cancel and blur; `handleWheel` asks `look.wheel` first; `createKeyHandlers().keydown` asks the active scene's `lookKey` after the text-input check and before any shortcut; no hover raise or preview while `moved`; cursor `grabbing`; `contextmenu` is prevented on `window` (capture) while held and for the release; the canvas takes pointer capture once moved; a focused chat input is blurred when a look starts.
 
+**Seat views from the seat's side (Ricardo, 2026-12-29).** In the 3D world, a view of a far seat — the follow camera on a far player's turn, or a manual seat focus — is taken from that seat's side of the table, so their cards and plates read upright. The whole-table view and near seats keep today's presets.
+
+```ts
+// table/src/camera/pose.ts
+export function seatPose(preset: CameraPreset, viewport: Size, facing: number): CameraPose;
+// facing 0 → poseOf(preset, viewport). facing π → the same shot turned half a turn about the vertical
+// axis through the table center: eye mirrored through the center in x and z, yaw + π, same pitch, fovY,
+// and viewOffset (so the seat's mat lands where a near seat's does, with the hand row and HUD gutters
+// on the same sides of the screen).
+export const CAMERA_SWING_MS = 700;   // a glide whose yaw changes by more than π/2; other glides keep their timings
+```
+
+- The director shows `seatPose(preset, viewport, seatFacing(seat))` as the shot's `pose` whenever the viewed seat is a far seat (3D only; `World2D` never sees it, and with a near seat or the table the shot has no pose, as today). Glides between a pose-less shot and a turned one, in either direction, blend poses (`blendPose`, yaw the short way) over `CAMERA_SWING_MS`; reduced motion cuts. Preset-to-preset glides on the near side are untouched.
+- The free camera takes over from whatever is shown (`lookFrom()`), and Esc glides back to the live view, turned or not.
+- Dimming, the camera badge and `cameraView()` are unchanged: a turned seat view is still "viewing that seat".
+- The screen-space hand row, stack pile and DOM chrome do not turn.
+- Tests (`director.test.ts`, `pose.test.ts`): `seatPose(p, vp, π)` projects the far seat's mat center to the screen point where `poseOf` of the mirrored near seat's preset projects that near seat's mat center (within 0.5 px); a turn passing from a near to a far seat ends, after `CAMERA_SWING_MS` of ticks, exactly on `seatPose(...)` with yaw π, passing through yaw π/2 at the midpoint of the ease; far → far across the table's long axis does not swing (yaw stays π); far → whole table swings back and ends with no `pose`; in a 2D scene no shot ever carries a pose.
+- Live (Step 4): follow an opponent's turn on a far seat and say what the swing looks and feels like.
+
 - [ ] **Step 1: Write the failing tests.**
   - `look.test.ts`: 5 px of travel → `moved` false and `step` returns `undefined`; 7 px → `moved` true; a horizontal move of `n` px changes yaw by `−n·0.004`; pitch clamps at both ends; `KeyD` held for `k` steps of 16 ms moves the eye by `1200·k·0.016` along `right` on the ground plane; `KeyW` moves along the yaw's forward flattened to the ground plane; a wheel notch dollies 120 along `forward`; `move(p, 0)` ends the gesture; `key` returns false when not held; pushing into each wall, the floor and the ceiling ends exactly on `EYE_BOUNDS`.
   - `director.test.ts`: the first `lookFrom()` equals `poseOf(preset)`; `setFreePose` makes `cameraShot().pose` that pose and `isFollowing()` false; a turn change and `keepVisible` while free leave the pose unchanged; `releaseCamera()` then 260 ms of ticks ends on `poseOf` of the preset for the seat active *after* a turn change made mid-glide, with no `pose` on the shot afterward; reduced motion cuts.
