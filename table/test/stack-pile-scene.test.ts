@@ -436,6 +436,20 @@ describe('an ask for a spell or a player, over the pile', () => {
     });
   });
 
+  // The spell being cast lies on top while it asks, over the ones it could counter.
+  it.each([['a preset', undefined], ['a free pose', free(0)], ['a turned free pose', free(8)]])(
+    'gives a drop to no spell but the one that is seen, at %s', (_, pose) => {
+      const t = setup(table(spells(3)), { hidden: true });
+      if (pose !== undefined) t.scene.scene().setPose!(pose);
+      t.run(1000);
+      t.scene.setPrompt(asking(['c0', 'c1']));   // the mirrors, which spread over the pile, set out only now
+      const at = (): Point => t.scene.scene().toScreen!({ x: 1258, y: 880 })!;   // below the placards
+      expect(t.inner.world.cardsAt(at()).map(key => t.inner.actors.get(key)!.objectId)).toEqual(['c2', 'c1', 'c0']);
+      // No candidate, so `pointTarget` answers nothing with it.
+      expect(dropped(t, at)).toEqual(['c2']);
+      expect(t.onObjectClick).not.toHaveBeenCalled();
+    });
+
   it('answers with the spell once: beside its mirror, as that comes back, and for a drag', () => {
     for (const hidden of [false, true]) {
       const t = setup(table(spells(1)), { hidden });

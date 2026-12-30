@@ -1642,7 +1642,9 @@ export class TableScene implements DirectorSink {
     // A placard lies over the cards on the felt, so its player is what was clicked. The
     // pile lies over the placards: a card seen there is the one clicked, even if the ask
     // is only for the player beneath it. A click that means nothing can be made again, an
-    // answer the player did not see coming can't.
+    // answer the player did not see coming can't. One on its way out of the pile gives the
+    // click to the player though it is drawn over them: like picking, this goes by where
+    // the card belongs, not by where it still is.
     const player = actor.space === 'world' && !onMirror && !inPile(actor.placement) && this.currentPrompt?.inflight !== true
       ? this.placardTargetAt(e.global) : undefined;
     if (player !== undefined) {
@@ -2353,8 +2355,9 @@ export class TableScene implements DirectorSink {
   /** The cards a drop at a screen point may be for, the likeliest first. A turned card's
    *  box reaches far over its neighbors, and that of one which runs past the eye over most
    *  of the screen, so under the free camera a card on the table goes by its own outline.
-   *  So do the cards of the pile at the table's center, which hide most of each other: they
-   *  come after what is on the screen, their own mirrors too, and before the rest. */
+   *  So does the pile at the table's center, whose cards hide most of each other: only the
+   *  one seen there counts, never one buried under it. It comes after what is on the screen,
+   *  the mirrors too, and before the rest. */
   private cardsForDrop(p: Point): CardActor[] {
     const { pose } = this.director.cameraShot();
     this.world.setCamera(this.director.cameraShot(), this.size);
@@ -2363,7 +2366,7 @@ export class TableScene implements DirectorSink {
     const boxed = [...this.actors.values()].map(a => this.stackMirrors.get(a.key) ?? a)
       .filter(a => (a.space === 'screen' || pose === undefined) && anchorContains(this.screenBounds(a), p));
     const onTable = pose === undefined ? boxed.filter(a => a.space === 'world') : outlined;
-    const pile = outlined.filter(a => inPile(a.placement));
+    const pile = outlined.filter(a => inPile(a.placement)).slice(0, 1);
     if (pose === undefined && pile.length === 0) return boxed;
     return [...boxed.filter(a => a.space === 'screen'), ...pile, ...onTable.filter(a => !inPile(a.placement))];
   }
