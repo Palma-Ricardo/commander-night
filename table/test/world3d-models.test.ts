@@ -29,6 +29,40 @@ const read = (url: string): Promise<Scene3DSource> => {
   return loadGlb.load(`data:model/gltf-binary;base64,${bytes.toString('base64')}`, undefined, Assets.loader);
 };
 
+/** A file with one triangle, whose node hangs from another, each with a place of its own. */
+const nested = (outer: object, inner: object, material = 'wood'): Promise<Scene3DSource> => {
+  const bin = Buffer.alloc(84);
+  [0, 0, 0, 0.1, 0, 0, 0, 0.1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1].forEach((n, i) => bin.writeFloatLE(n, 4 * i));
+  [0, 1, 2].forEach((n, i) => bin.writeUInt32LE(n, 72 + 4 * i));
+  const json = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }],
+    nodes: [{ children: [1], ...outer }, { mesh: 0, ...inner }],
+    materials: [{ name: material }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0 }] }],
+    buffers: [{ byteLength: 84 }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 72 }, { buffer: 0, byteOffset: 72, byteLength: 12 }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [0.1, 0.1, 0] },
+      { bufferView: 0, byteOffset: 36, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5125, count: 3, type: 'SCALAR' },
+    ],
+  };
+  const text = Buffer.from(JSON.stringify(json)), padded = Buffer.concat([text, Buffer.alloc(-text.length & 3, ' ')]);
+  const chunk = (type: number, body: Buffer): Buffer => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32LE(body.length, 0);
+    head.writeUInt32LE(type, 4);
+    return Buffer.concat([head, body]);
+  };
+  const chunks = Buffer.concat([chunk(0x4e4f534a, padded), chunk(0x004e4942, bin)]);
+  const head = Buffer.alloc(12);
+  [0x46546c67, 2, 12 + chunks.length].forEach((n, i) => head.writeUInt32LE(n, 4 * i));
+  return loadGlb.load(`data:model/gltf-binary;base64,${Buffer.concat([head, chunks]).toString('base64')}`, undefined, Assets.loader);
+};
+/** The corners of the triangles a part has, to the thousandth. */
+const cornersOf = ({ positions, indices }: Part): number[][] =>
+  [...Array(indices.length).keys()].map(i => [0, 1, 2].map(k => +positions[3 * indices[i]! + k]!.toFixed(3) + 0));
+
 /** Where the eye is in the five standard views, a far seat's from its own side too. */
 const standardEyes = () => [{ w: 1600, h: 900 }, { w: 844, h: 390 }, { w: 2560, h: 1080 }].flatMap(size => [
   poseOf(camera(TABLE_VIEW, size), size),
@@ -44,14 +78,15 @@ describe('where the furniture stands', () => {
       [629, 1896, Math.PI], [1887, 1896, Math.PI], [629, -260, 0], [1887, -260, 0]]);
   });
 
-  it('knows how large each file\'s model is, which stands on 0 with a corner at the origin', async () => {
+  it('knows where in its file each model is, and how large', async () => {
     for (const name of NAMES) {
-      const source = await read(urlOf(name));
-      const { w, h, d } = MODELS[name];
-      const all = source.geometries.flat().map(g => g.bounds3D);
-      const low = (k: 'x' | 'y' | 'z') => Math.min(...all.map(b => b.min[k])), high = (k: 'x' | 'y' | 'z') => Math.max(...all.map(b => b.max[k]));
-      [low('x'), low('y'), low('z'), high('x'), high('y'), high('z')]
-        .forEach((n, i) => expect(n).toBeCloseTo([0, 0, -d, w, h, 0][i]!, 3));
+      const { w, h, d, low = { x: 0, y: 0, z: -d } } = MODELS[name];
+      const all = partsOf(await read(urlOf(name)), name).flatMap(cornersOf);
+      const want = [low.x, low.y, low.z, low.x + w, low.y + h, low.z + d];
+      [0, 1, 2].forEach(k => {
+        expect(Math.abs(Math.min(...all.map(c => c[k]!)) - want[k]!), `${name} ${k}`).toBeLessThan(0.0015);
+        expect(Math.abs(Math.max(...all.map(c => c[k]!)) - want[k + 3]!), `${name} ${k}`).toBeLessThan(0.0015);
+      });
     }
   });
 
@@ -124,6 +159,34 @@ const tri = (over: Partial<Part> = {}): Part => ({
   indices: [0, 1, 2], color: [0.5, 0.25, 1], glows: false, ...over,
 });
 
+describe('partsOf', () => {
+  it('puts each part where its nodes do, and turns its sides with it', async () => {
+    const quarter = [0, Math.SQRT1_2, 0, Math.SQRT1_2];   // about y: z goes to x, x to -z
+    const [part] = partsOf(await nested({ translation: [0.02, 0.03, -0.05] }, { rotation: quarter, scale: [1, 2, 1] }), 'chair');
+    expect(cornersOf(part!)).toEqual([[0.02, 0.03, -0.05], [0.02, 0.03, -0.15], [0.02, 0.23, -0.05]]);
+    expect([...part!.normals.subarray(0, 3)].map(n => +n.toFixed(4) + 0)).toEqual([1, 0, 0]);
+  });
+
+  it('has a side face straight out where a node stretches the piece', async () => {
+    const eighth = [Math.sin(Math.PI / 8), 0, 0, Math.cos(Math.PI / 8)];   // about x, so that it faces half down
+    const [part] = partsOf(await nested({ scale: [1, 2, 1] }, { rotation: eighth }), 'chair');
+    const [x, y, z] = part!.normals;
+    expect([x! + 0, y! / z!, Math.hypot(x!, y!, z!)].map(n => +n.toFixed(4))).toEqual([0, -0.5, 1]);
+  });
+
+  it('leaves out what reaches past the piece of the file we want', async () => {
+    const [part] = partsOf(await nested({ translation: [0.15, 0, 0] }, {}), 'chair');
+    expect(part!.indices).toHaveLength(0);
+  });
+
+  it('has a color of its own for each material of the kit\'s that is not wood', async () => {
+    const colorOf = async (material: string) => String(partsOf(await nested({}, {}, material), 'chair')[0]!.color);
+    const known = await Promise.all(['wood', 'woodDark', 'metal', 'metalDark', '_defaultMat'].map(colorOf));
+    expect(new Set(known).size).toBe(5);
+    expect(await colorOf('no such')).toBe(known[0]);
+  });
+});
+
 describe('shaded', () => {
   const at = { model: 'chair', x: 100, y: -500, z: 200, turn: Math.PI / 2 } as const;
 
@@ -144,6 +207,22 @@ describe('shaded', () => {
     shaded([tri({ normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]) })], [at], light);
     const [, n] = light.mock.calls[0] as unknown as Parameters<typeof lightAt>;
     expect([n.x, n.y, n.z].map(v => Math.round(v) + 0)).toEqual([1, 0, 0]);
+  });
+
+  it('stretches a piece by its own scale on each axis, before it turns it', () => {
+    const light = vi.fn(() => [1, 1, 1] as [number, number, number]);
+    const slanted = tri({ normals: new Float32Array([0.6, 0.8, 0, 0.6, 0.8, 0, 0.6, 0.8, 0]) });
+    const piece = { ...at, scale: { x: 1000, y: 2000, z: 3000 } };
+    const { positions } = shaded([slanted], [piece], light);
+    expect([...positions].map(n => Math.round(n))).toEqual([
+      100 + 300, -500, 200 + 100, 100 + 300, -500, 200 + 90, 100 + 270, -500, 200 + 100]);
+    // Its sides are leveled as it grows taller: by the inverse of its scale, and still 1 long.
+    const [, n] = light.mock.calls[0] as unknown as Parameters<typeof lightAt>;
+    expect(n.y / -n.z).toBeCloseTo((0.8 / 2000) / (0.6 / 1000), 6);
+    expect(Math.hypot(n.x, n.y, n.z)).toBeCloseTo(1, 6);
+    expect(boxOf(piece)).toEqual({
+      min: { x: 100 - 300, y: -500, z: 200 - 100 }, max: { x: 100 + 300, y: -500 + 0.47 * 2000, z: 200 + 100 },
+    });
   });
 
   it('lights the lamp by itself, whatever falls on it', () => {

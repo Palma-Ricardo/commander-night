@@ -6,22 +6,25 @@
 // It arrives after the room, and the table never waits for it.
 
 import {
-  FlatMaterial, Geometry3D, getAttributeData, Mesh3D, Model3D, srgbToLinear, type Container3D, type Scene3DSource,
+  FlatMaterial, Geometry3D, getAttributeData, Matrix3, Mesh3D, Model3D, srgbToLinear, Vector3,
+  type Container3D, type Scene3DSource,
 } from '@pixi/3d';
 import { Assets, Color } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
 import { WORLD } from '../../layout/world';
 import { ROOM } from './room-bounds';
 
-/** Table units to a unit of the kit's. */
+/** Table units to a unit of the kit's, for a piece that does not say. */
 export const SCALE = 2800;
 
 export type ModelName = 'chair' | 'lampSquareCeiling' | 'rugRectangle' | 'bookcaseClosedWide' | 'books';
 
-/** How large a file's model is, in the kit's units. It stands on 0, with its left far
- *  corner at (0, -d). */
+/** The box around the part of a file that we want, in the kit's units. What reaches out of
+ *  it is left out. */
 interface Model {
   w: number; h: number; d: number;
+  /** Its left, lowest, far corner. Most stand on 0 with theirs at (0, -d), and do not say. */
+  low?: Vec3;
   /** No side of it gets an edge longer than this, in table units, so that light has corners
    *  to fall on: short where the table's shadow ends. */
   edge: number;
@@ -43,12 +46,17 @@ export const MODELS: Readonly<Record<ModelName, Model>> = {
   books: { w: 0.15, h: 0.104, d: 0.0945, edge: 600 },
 };
 
+const lowOf = ({ low, d }: Model): Vec3 => low ?? { x: 0, y: 0, z: -d };
+
 export const urlOf = (name: ModelName): string => `/models/${name}.glb`;
 
 // ── the places ───────────────────────────────────────────────────────────────
 
-/** The middle of the piece's underside, and its turn about it. At 0 its front faces +z. */
-export interface Placement { model: ModelName; x: number; y: number; z: number; turn: number }
+/** The middle of the piece's underside, and its turn about it. At 0 its front faces +z.
+ *  `scale` is table units to a unit of the kit's along the piece's own width, height and
+ *  depth: `SCALE` for all three, unless said. */
+export interface Placement { model: ModelName; x: number; y: number; z: number; turn: number; scale?: Vec3 }
+const EVEN: Vec3 = { x: SCALE, y: SCALE, z: SCALE };
 
 const { floorY, ceilingY, minZ } = ROOM;
 const MIDDLE = { x: WORLD.w / 2, z: WORLD.h / 2 };
@@ -73,11 +81,12 @@ export const FURNITURE: readonly Placement[] = [
 ];
 
 /** The box around a piece where it stands, for quarter turns. */
-export function boxOf({ model, x, y, z, turn }: Placement): { min: Vec3; max: Vec3 } {
+export function boxOf({ model, x, y, z, turn, scale = EVEN }: Placement): { min: Vec3; max: Vec3 } {
   const { w, h, d } = MODELS[model];
   const across = Math.abs(Math.sin(turn)) > 0.5;
-  const halfW = (across ? d : w) * SCALE / 2, halfD = (across ? w : d) * SCALE / 2;
-  return { min: { x: x - halfW, y, z: z - halfD }, max: { x: x + halfW, y: y + h * SCALE, z: z + halfD } };
+  const wide = w * scale.x / 2, deep = d * scale.z / 2;
+  const halfW = across ? deep : wide, halfD = across ? wide : deep;
+  return { min: { x: x - halfW, y, z: z - halfD }, max: { x: x + halfW, y: y + h * scale.y, z: z + halfD } };
 }
 
 // ── the light ────────────────────────────────────────────────────────────────
@@ -85,6 +94,9 @@ export function boxOf({ model, x, y, z, turn }: Placement): { min: Vec3; max: Ve
 /** Our colors, by the names the kit's files give their materials. */
 const COLORS: Readonly<Record<string, number>> = {
   metal: 0x8a744e,
+  metalDark: 0x3a3630,
+  woodDark: 0x3f2b1c,
+  _defaultMat: 0x453f36,   // plaster
   lamp: 0xffdca4,
   carpet: 0x5c2623,
   carpetDarker: 0x43201f,
@@ -106,18 +118,44 @@ export interface Part {
   glows: boolean;
 }
 
-/** The kit's files have a single node, at the origin: so its own place is left out. */
+/** The sizes in `MODELS` are rounded by less than this. */
+const ROUNDED = 1e-3;
+
+/** The triangles that are wholly in the model's box. */
+function within(name: ModelName, positions: Float32Array, indices: ArrayLike<number>): number[] {
+  const { w, h, d } = MODELS[name], { x, y, z } = lowOf(MODELS[name]);
+  const low = [x, y, z], high = [x + w, y + h, z + d];
+  const inside = (i: number): boolean => [0, 1, 2].every(k =>
+    positions[3 * i + k]! > low[k]! - ROUNDED && positions[3 * i + k]! < high[k]! + ROUNDED);
+  const kept: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const corners = [indices[i]!, indices[i + 1]!, indices[i + 2]!];
+    if (corners.every(inside)) kept.push(...corners);
+  }
+  return kept;
+}
+
+/** The model's parts, each where its nodes in the file put it. */
 export function partsOf(source: Scene3DSource, name: ModelName): Part[] {
   const parts: Part[] = [];
   const model = new Model3D({ source });
   model.traverse(node => {
     if (!(node instanceof Mesh3D) || !node.geometry || !node.material) return;
     const { geometry, material: { label } } = node;
-    const positions = getAttributeData(geometry, 'aPosition', 3);
+    const place = node.getGlobalTransform(), turn = new Matrix3().getNormalMatrix(place);
+    const each = (data: Float32Array, move: (v: Vector3) => Vector3): Float32Array => {
+      const moved = new Float32Array(data.length), v = new Vector3();
+      for (let i = 0; i < data.length; i += 3) {
+        const { x, y, z } = move(v.set(data[i]!, data[i + 1]!, data[i + 2]!));
+        moved.set([x, y, z], i);
+      }
+      return moved;
+    };
+    const positions = each(getAttributeData(geometry, 'aPosition', 3), v => v.applyMatrix4(place));
     const [r, g, b] = new Color(COLORS[label ?? ''] ?? MODELS[name].wood ?? WOOD).toRgbArray() as [number, number, number];
     parts.push({
-      positions, normals: getAttributeData(geometry, 'aNormal', 3),
-      indices: geometry.indices ?? [...Array(positions.length / 3).keys()],
+      positions, normals: each(getAttributeData(geometry, 'aNormal', 3), v => v.applyMatrix3(turn).normalize()),
+      indices: within(name, positions, geometry.indices ?? [...Array(positions.length / 3).keys()]),
       color: [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)], glows: label === GLOWS,
     });
   });
@@ -160,23 +198,28 @@ export function shaded(
   parts: readonly Part[], places: readonly Placement[], light: Light,
 ): { positions: Float32Array; colors: Float32Array } {
   const positions: number[] = [], colors: number[] = [];
-  for (const { model, x, y, z, turn } of places) {
+  for (const { model, x, y, z, turn, scale = EVEN } of places) {
     const { w, h, d, edge, back = 1, bounce = 0 } = MODELS[model];
+    const low = lowOf(MODELS[model]);
     const sin = Math.sin(turn), cos = Math.cos(turn);
     const turned = (px: number, py: number, pz: number): Vec3 => ({ x: px * cos + pz * sin, y: py, z: pz * cos - px * sin });
     for (const { positions: p, normals: n, indices, color, glows } of parts) {
       const corner = (i: number): Corner => {
-        const at = turned((p[3 * i]! - w / 2) * SCALE, p[3 * i + 1]! * SCALE, (p[3 * i + 2]! + d / 2) * SCALE);
+        const px = p[3 * i]! - low.x, py = p[3 * i + 1]! - low.y, pz = p[3 * i + 2]! - low.z;
+        const at = turned((px - w / 2) * scale.x, py * scale.y, (pz - d / 2) * scale.z);
+        // Where the piece is stretched its sides lean the other way.
+        const nx = n[3 * i]! / scale.x, ny = n[3 * i + 1]! / scale.y, nz = n[3 * i + 2]! / scale.z;
+        const long = Math.hypot(nx, ny, nz);
         return {
           at: { x: at.x + x, y: at.y + y, z: at.z + z },
-          normal: turned(n[3 * i]!, n[3 * i + 1]!, n[3 * i + 2]!),
-          reach: 1 + (1 - back) * p[3 * i + 2]! / d,
+          normal: turned(nx / long, ny / long, nz / long),
+          reach: back + (1 - back) * pz / d,
         };
       };
       const take = ({ at, normal, reach }: Corner): void => {
         const [r, g, b] = glows ? glow(normal) : light(at, normal);
         positions.push(at.x, at.y, at.z);
-        const more = glows ? 0 : bounce * awayFromTable(at, normal) * (at.y - y) / (h * SCALE);
+        const more = glows ? 0 : bounce * awayFromTable(at, normal) * (at.y - y) / (h * scale.y);
         colors.push(color[0] * (r + more) * reach, color[1] * (g + more) * reach, color[2] * (b + more) * reach, 1);
       };
       for (let i = 0; i < indices.length; i += 3) {
