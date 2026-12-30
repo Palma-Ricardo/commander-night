@@ -611,6 +611,17 @@ describe('the highlight of a card that letting go would cast', () => {
     expect(color(t, 'b')).toBe(HL_CAST);
   });
 
+  it('is the usual one while the pointer is off the canvas', () => {
+    const t = setup();
+    t.press('b');
+    t.to(800, 300);
+    t.glue.pointer = undefined;
+    t.glue.tick(16);
+    expect(color(t, 'b')).toBe(HL_ACTION);
+    t.to(800, 300);
+    expect(color(t, 'b')).toBe(HL_CAST);
+  });
+
   it('never changes for a card that is only sorted', () => {
     const t = setup();
     t.press('a');

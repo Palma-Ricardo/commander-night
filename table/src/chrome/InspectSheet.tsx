@@ -1,7 +1,8 @@
 // The inspect sheet: one card, big, with the buttons that act on it. A right-click
-// on a card opens it, and so does a click on its counters' pip: it says what they are. It has an explicit **Cast**, so casting without a drag stays two
-// deliberate steps (Issues.txt #10), and it is the mana-ability menu the canvas never
-// had. Every button answers through the same router a felt click uses.
+// on a card opens it, and so does a click on its counters' pip: it says what they are.
+// It has an explicit **Cast**, so casting without a drag stays two deliberate steps
+// (Issues.txt #10), and it is the mana-ability menu the canvas never had. Every button
+// answers through the same router a felt click uses.
 
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';

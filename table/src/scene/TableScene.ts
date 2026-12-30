@@ -1531,7 +1531,9 @@ export class TableScene implements DirectorSink {
 
     const moveOnto = (hit: WorldHit | undefined, e: FederatedPointerEvent): void => {
       const actor = this.look.active ? undefined : cardOf(hit);   // so the card there is new when it ends
-      view.cursor = actor !== undefined && (actor.clickable || onPip(hit)) ? 'pointer' : 'default';   // Pixi reads it after this
+      // The pip opens nothing while Quick Tap collects cards. Pixi reads the cursor after this.
+      const opens = onPip(hit) && this.quickTapPicked === undefined;
+      view.cursor = actor !== undefined && (actor.clickable || opens) ? 'pointer' : 'default';
       if (actor?.key === this.worldOver) return;
       const left = this.worldOver !== undefined ? this.actors.get(this.worldOver) : undefined;
       this.worldOver = actor?.key;
@@ -2373,6 +2375,7 @@ export class TableScene implements DirectorSink {
     const d = this.drag;
     const actor = d && this.actors.get(d.key);
     if (d?.mode !== 'cast' || d.at === undefined || actor === undefined) return undefined;
+    if (this.pointer === undefined) return undefined;   // off the canvas, where `at` is only the last place seen
     return this.meansCast(d, d.at) && this.canCast(actor) ? d.key : undefined;
   }
 

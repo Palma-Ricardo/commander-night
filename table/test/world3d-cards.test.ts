@@ -185,6 +185,12 @@ describe('the badges of a card', () => {
     const [tl, tr] = badges[1]!;
     const dir = (a: Spot, b: Spot) => ({ x: (b.x - a.x) / apart(a, b), y: (b.y - a.y) / apart(a, b), z: (b.z - a.z) / apart(a, b) });
     expect(apart(dir(tl!, tr!), dir(own[0], own[1]))).toBeLessThan(1e-6);
+    // The picture's own middle is 80 across and 82 down from the card's, however it is stretched.
+    const middle = (q: readonly Spot[]): Spot =>
+      ({ x: (q[0]!.x + q[2]!.x) / 2, y: (q[0]!.y + q[2]!.y) / 2, z: (q[0]!.z + q[2]!.z) / 2 });
+    const from = middle(own), across = dir(own[0], own[1]), down = dir(own[0], own[3]);
+    const at = (k: 'x' | 'y' | 'z'): number => from[k] + p.scale * (80 * across[k] + 82 * down[k]);
+    expect(apart(middle(badges[1]!), { x: at('x'), y: at('y'), z: at('z') })).toBeLessThan(1e-6);
   });
 });
 

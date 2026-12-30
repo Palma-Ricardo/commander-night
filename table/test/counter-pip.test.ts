@@ -213,4 +213,14 @@ describe('a click on the pip', () => {
     const cursors = [t.body, t.pip, t.body].map(p => { t.fire('pointermove', p); return t.view.cursor; });
     expect(cursors).toEqual(['default', 'pointer', 'default']);
   });
+
+  it('shows no hand over the pip while Q is held, as a click there opens nothing', () => {
+    const t = setup(priority());
+    t.scene.beginQuickTapSelect();
+    t.fire('pointermove', t.pip);
+    expect(t.view.cursor).toBe('default');
+    t.scene.endQuickTapSelect();
+    t.fire('pointermove', t.pip);
+    expect(t.view.cursor).toBe('pointer');
+  });
 });
