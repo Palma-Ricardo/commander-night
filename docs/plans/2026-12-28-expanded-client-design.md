@@ -416,6 +416,18 @@ differs from the text above and below, or was settled while building:
   them as for the sounds; the archive itself is not committed **(call)**. Empty seats get a
   chair like any other **(call)**.
 
+Carried into E4b from E4a's review:
+
+- `setCamera` takes a `CameraPreset`, which has no yaw; `needsPaint`, the director's easing, the harness camera and e2e `placardPoint` assume it too.
+- So do `standTile`, `project3d`, `applyBadges`, `scaleAt` (one number per point), and `seatFacing`, which is relative to the hero, not the camera.
+- `pointInQuad` breaks for a card that crosses the near plane, and `NEAR`/`FAR` are fixed at 100/5000.
+- Everything lies at y = 0, blended, with no depth writes, and upright tiles dip below it: an opaque table top would fight the cards and cut labels and badges in half.
+- Labels and badges are rastered again when the camera settles (one or two 8–20 ms frames per move today); a damped camera needs a budget per frame.
+- A right-drag camera collides with the `rightclick` inspect on `world.view`.
+- A failure at the first render (a shader that does not compile) has no fallback, and after the flip there is nothing to fall back to.
+- Furniture outlines thin out with distance in 3D; 2D keeps them at 1 px or more.
+- A card easing its half turn is picked by its unturned footprint (`cardQuad` ignores `facing`), its badge hangs off the corner meanwhile, and rotation and facing ease separately.
+
 **E4c — world-space hand and physical stack.**
 
 - *World-space hand.* Your hand floats below your placemat in the world, visible only to you,
@@ -428,9 +440,22 @@ differs from the text above and below, or was settled while building:
   Stack" setting become its mirror: same contents, same rules for reopening. Targeting a spell or
   ability works on either **(call)**.
 
+Carried into E4c from E4a's review:
+
+- `pose.lift` is documented as height, but both worlds draw it as a slide on the table plane. A hand in the world needs real height, and `pick` has none.
+- An actor lives in exactly one space; the screen mirror needs two drawings of one key.
+- Hover lift, `hitBounds`, `fadeHandEnds` and `cardAt` are tied to `view.eventMode` and screen sprites.
+- Mipmaps and anisotropy are set on the one shared card-texture cache, which softens the hand and stack sprites in 3D. Decide the filtering per use here.
+- No 3D test of the seam covers a drag (command zone → pinned drag → stack, or a transition landing mid-drag), and `reproject` is untested for a tapped card.
+
 **E4d — the flip.** 3D becomes the default. The 2D world implementation, the hand-built
 perspective projection, the phone and touch code, and the switch are deleted; there is one
 renderer to maintain. A last pass on Firefox and on integrated graphics at 60 fps (§3).
+
+Carried into E4d from E4a's review:
+
+- The scene asks `this.renderer === '3d'` in four places instead of asking the world; they go with the 2D world.
+- The real `World3D` has not been seen in Firefox yet, only E4a's first probe was.
 
 **Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
 move to three.js confined to one implementation. Rules text is readable only up close in 3D, so
