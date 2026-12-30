@@ -73,10 +73,9 @@ const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
 
 export class World3D implements WorldRenderer, UprightView {
   readonly view = new Container();
-  readonly deep = true;
   offersHand = true;
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
-  readonly effects = new Effects(true);
+  readonly effects = new Effects();
   private readonly view3d: View3D;
   private readonly tile = new PlaneGeometry({ flipV: true });   // 1×1, for every surface
   private room?: Room;
@@ -409,7 +408,8 @@ export class World3D implements WorldRenderer, UprightView {
 }
 
 /** Where a lying card is on the table. It looks the same after half a turn, so only what is
- *  over that counts of its facing: a card at rest keeps the 2D table's corners. */
+ *  over that counts of its facing: a card at rest keeps its corners in
+ *  screen order. */
 function footprint(pose: CardPose): Quad {
   const { width: w, height: h } = pose.texture;
   return cardQuad({ ...pose, facing: pose.facing % Math.PI }, { w, h }, ON_TABLE);

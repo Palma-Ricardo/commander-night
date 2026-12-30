@@ -10,7 +10,9 @@ import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { project } from '../src/camera/pose';
 import type { CardActor } from '../src/render/CardActor';
 import type { CardPose } from '../src/render/card-pose';
+import type { CardView2D } from '../src/render/CardView2D';
 import { Effects } from '../src/render/Effects';
+import type { Quad } from '../src/render/world/geometry';
 import { BASE_STEP_MS } from '../src/scene/Director';
 import { mkCard, mkCommander, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
@@ -23,10 +25,10 @@ describe('a card’s ghost or fly-in', () => {
   const VP = { w: 1600, h: 900 };
   const FROM = { x: 700, y: 300 }, TO = { x: 1500, y: 900 };
   /** The mesh's corners halfway along: top left, top right, bottom right, bottom left. */
-  const corners = (kind: 'ghost' | 'flyIn', faced: boolean, facing: number): number[][] => {
+  const corners = (kind: 'ghost' | 'flyIn', facing: number): number[][] => {
     const world = world3d(VP.w, VP.h);
     world.setCamera({ preset: camera(TABLE_VIEW, VP) }, VP);
-    const effects = new Effects(faced);
+    const effects = new Effects();
     if (kind === 'ghost') effects.ghost(cardFace(), FROM, TO, 0.5, facing);
     else effects.flyIn(cardFace(), FROM, TO, 0.5, 420, facing);
     effects.update(200);
@@ -36,16 +38,12 @@ describe('a card’s ghost or fly-in', () => {
   };
 
   it.each(['ghost', 'flyIn'] as const)('is turned with the card: %s', kind => {
-    const [tl, tr, br, bl] = corners(kind, true, 0);
-    const turned = corners(kind, true, Math.PI);
+    const [tl, tr, br, bl] = corners(kind, 0);
+    const turned = corners(kind, Math.PI);
     [br, bl, tl, tr].forEach((want, i) => {
       expect(turned[i]![0]).toBeCloseTo(want![0]!, 6);
       expect(turned[i]![1]).toBeCloseTo(want![1]!, 6);
     });
-  });
-
-  it.each(['ghost', 'flyIn'] as const)('is upright if cards have no facing: %s', kind => {
-    expect(corners(kind, false, Math.PI)).toEqual(corners(kind, false, 0));
   });
 });
 
@@ -60,12 +58,6 @@ function recordingWorld() {
   world.removeCard = key => { drawn.delete(key); remove(key); };
   return { world, drawn };
 }
-/** The same turn, between half a turn left and right; exactly half a one is to the right. */
-const within = (turn: number): number => {
-  const near = Math.atan2(Math.sin(turn), Math.cos(turn));
-  return near < 1e-9 - Math.PI ? near + 2 * Math.PI : near;
-};
-
 /** p1 (me) and p2 sit on the near side, p3 and p4 on the far one. */
 const table = (edit: (s: GameState) => void = () => {}): GameState => {
   const s = mkState(['p1', 'p2', 'p3', 'p4'].map(id =>
@@ -105,13 +97,18 @@ function setup(start = table()) {
   const seen = (id: string) => {
     const a = actorOf(id);
     const pose = drawn.get(a.key);
-    if (pose === undefined) { const { x, y, scale, rotation } = a.pose(); return { x, y, scale, yaw: within(rotation) }; }
+    if (pose === undefined) { const { x, y, scale, rotation } = a.pose(); return { x, y, scale, yaw: rotation }; }
     const { standing, viewport } = world;
     const at = project(standing, viewport, { x: pose.x, y: pose.height, z: pose.y - pose.lift })!;
     return {
       x: at.x, y: at.y, scale: pose.scale * at.scale,
-      yaw: within(pose.rotation + pose.facing + standing.yaw - pose.yaw),
+      yaw: pose.rotation + pose.facing + standing.yaw - pose.yaw,
     };
+  };
+  /** Its corners on the screen, which show a lean that `seen` does not. */
+  const cornersOf = (id: string): Quad => {
+    const a = actorOf(id);
+    return a.space === 'world' ? world.cardQuad(a.key)! : (a as unknown as { view2d: CardView2D }).view2d.corners;
   };
   const run = (): void => {
     for (let ms = 0; ms < BASE_STEP_MS * 3; ms += 16) { t.inner.director.tick(16); check(); }
@@ -119,7 +116,7 @@ function setup(start = table()) {
   const present = (s: GameState, events: GameEvent[] = []): void => { t.scene.present(s, events); check(); };
   present(start);
   run();
-  return { ...t, actorOf, seen, run, present, check };
+  return { ...t, actorOf, seen, cornersOf, run, present, check };
 }
 
 describe('a card changing space', () => {
@@ -195,7 +192,12 @@ describe('a card changing space', () => {
       const now = t.seen(id);
       for (const k of ['x', 'y', 'scale', 'yaw'] as const) expect(now[k], k).toBeCloseTo(was[k], 6);
     };
+    const sprite = t.cornersOf('a');
     same('a', () => t.present(onStack, cast('a')));
+    expect(t.actorOf('a').space).toBe('world');
+    t.cornersOf('a').forEach((c, i) => {
+      expect(Math.hypot(c.x - sprite[i]!.x, c.y - sprite[i]!.y), `corner ${i}`).toBeLessThan(1e-6);
+    });
     t.run();
     same('a', () => t.present(resolved, [move('a', 'stack', 'battlefield', 'resolve')]));
     t.run();

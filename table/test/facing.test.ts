@@ -20,8 +20,8 @@ function table(boards: Partial<Record<'p1' | 'p2' | 'p3' | 'p4', Permanent[]>>):
 }
 const facingOf = (s: GameState, id: string): number => cardFacing(s, seatLayouts(s), id);
 const attach = (perm: Permanent, host: Permanent): Permanent => ({ ...perm, attachedTo: host.id });
-const at = (s: GameState, id: string, faced?: boolean, spots: Record<string, Spot> = {}) =>
-  layoutWorld(s, spots, faced).find(p => p.key === id)!.placement;
+const at = (s: GameState, id: string, spots: Record<string, Spot> = {}) =>
+  layoutWorld(s, spots).find(p => p.key === id)!.placement;
 
 describe('seatFacing', () => {
   it('turns the two far seats around', () => {
@@ -35,7 +35,7 @@ describe('cardFacing', () => {
     const theirs = mkPerm('p3', mkCreature());
     const s = table({ p3: [theirs] });
     const spots = { [theirs.id]: { seat: 'p1', u: 0.5, v: 0.5, z: 1 } as Spot };
-    const p = at(s, theirs.id, true, spots);
+    const p = at(s, theirs.id, spots);
     expect(p.y).toBeGreaterThan(seatLayouts(s)[0]!.quadrant.y);   // it lies on my side
     expect(facingOf(s, theirs.id)).toBe(FAR);
     // Listed under the far seat, which is what `ownerId` says, but mine.
@@ -64,36 +64,35 @@ describe('cardFacing', () => {
 });
 
 describe('an attachment’s offset', () => {
-  const board = (tapped = false) => {
-    const host = mkPerm('p3', mkCreature(), tapped);
+  /** A host in this seat, with an aura of a near seat on it and a gear of a far one. */
+  const board = (seat: 'p1' | 'p3', tapped: boolean) => {
+    const host = mkPerm(seat, mkCreature(), tapped);
     const aura = attach(mkPerm('p1', mkCard('Pacifism', ['ENCHANTMENT'])), host);
     const gear = attach(mkPerm('p3', mkCard('Bonesplitter', ['ARTIFACT'])), host);
-    return { host, aura, gear, s: table({ p1: [aura], p3: [host, gear] }) };
-  };
-
-  it.each([false, true])('is half a turn around on a turned host (tapped: %s)', tapped => {
-    const { host, aura, gear, s } = board(tapped);
+    const others = { p1: [aura], p3: [gear] };
+    const s = table({ ...others, [seat]: [host, ...others[seat]] });
     const h = at(s, host.id);
-    expect(at(s, host.id, true)).toEqual(h);
-    for (const id of [aura.id, gear.id]) {
-      const flat = at(s, id), turned = at(s, id, true);
-      expect(turned.x - h.x).toBeCloseTo(h.x - flat.x, 9);
-      expect(turned.y - h.y).toBeCloseTo(h.y - flat.y, 9);
-      expect(turned.rotation).toBe(flat.rotation);
-    }
+    const kits = [aura, gear].map(({ id }) => at(s, id));
+    return { host, h, rotations: kits.map(p => p.rotation), offsets: kits.map(p => [p.x - h.x, p.y - h.y]) };
+  };
+  // Ten and 24 units per step, times what the board draws a card at.
+  const UP = [[10, -24], [20, -48]];
+  const TAPPED = [[20, -16], [40, -33]];   // the same, turned by TAP_ANGLE
+
+  it.each([[false, UP], [true, TAPPED]])('is half a turn around on a turned host (tapped: %s)', (tapped, upright) => {
+    const near = board('p1', tapped), far = board('p3', tapped);
+    expect(near.offsets.map(o => o.map(Math.round))).toEqual(upright);
+    near.offsets.forEach(([dx, dy], i) => {
+      expect(far.offsets[i]![0]).toBeCloseTo(-dx!, 9);
+      expect(far.offsets[i]![1]).toBeCloseTo(-dy!, 9);
+    });
+    expect(far.rotations).toEqual(near.rotations);
+    expect(near.rotations).toEqual(tapped ? [TAP_ANGLE, TAP_ANGLE] : [0, 0]);
   });
 
-  it('stays where it was with facing off, and on a near host', () => {
-    const { host, aura, gear, s } = board();
-    const h = at(s, host.id);
-    // Ten and 24 units per step, times what the board draws a card at.
-    const offsets = [aura.id, gear.id].map(id => { const p = at(s, id); return [Math.round(p.x - h.x), Math.round(p.y - h.y)]; });
-    expect(offsets).toEqual([[10, -24], [20, -48]]);
-    const near = mkPerm('p1', mkCreature(), true);
-    const kit = attach(mkPerm('p3', mkCard('Kit', ['ARTIFACT'])), near);
-    const mine = table({ p1: [near], p3: [kit] });
-    expect(layoutWorld(mine, {}, true)).toEqual(layoutWorld(mine, {}));
-    expect(at(mine, kit.id).rotation).toBe(TAP_ANGLE);
+  it('does not move the host', () => {
+    const { host, h } = board('p3', false);
+    expect(at(table({ p3: [host] }), host.id)).toEqual(h);
   });
 });
 

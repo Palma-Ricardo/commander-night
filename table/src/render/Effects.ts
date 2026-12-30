@@ -47,8 +47,7 @@ export class Effects implements WorldEffects {
   private readonly list: Fx[] = [];
   private seed = 0;   // one-shot jitter source (never used for frame-stable values)
 
-  /** `faced`: a card's effects turn with it. The 2D table draws every card upright. */
-  constructor(private readonly faced = false) {
+  constructor() {
     this.worldFx.eventMode = 'none';
   }
 
@@ -91,8 +90,8 @@ export class Effects implements WorldEffects {
 
   /** The corners of a card lying at `at` with its half extents, as a mesh takes them. */
   private lay(mesh: PerspectiveMesh, proj: Projector, at: Point, hw: number, hh: number, facing: number): void {
-    const cos = this.faced ? Math.cos(facing) : 1;
-    const sin = this.faced ? Math.sin(facing) : 0;
+    const cos = Math.cos(facing);
+    const sin = Math.sin(facing);
     const c = (dx: number, dy: number): Point =>
       proj.toScreen({ x: at.x + dx * hw * cos - dy * hh * sin, y: at.y + dx * hw * sin + dy * hh * cos });
     const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);

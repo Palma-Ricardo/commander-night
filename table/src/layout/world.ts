@@ -353,7 +353,7 @@ interface AttachIndex {
   byHost: ReadonlyMap<Id, Permanent[]>;
   nested: ReadonlySet<Id>;
   onPlayer: ReadonlyMap<Id, Permanent[]>;
-  /** Which way a permanent is drawn facing; always 0 for the 2D table. */
+  /** Which way a permanent is drawn facing. */
   facingOf(id: Id): number;
 }
 
@@ -751,18 +751,16 @@ function layoutOpponentHand(seat: SeatLayout, out: PlacedActor[]): void {
  *  The stack is *not* here: it moved to the screen-space layer (`layoutScreen`, a
  *  right-edge pile) so it never hides behind the felt's perspective and shares a
  *  layer with the hand for the cast animation (T4).
- *  `faced`: the cards will be drawn facing their controllers (layout/facing.ts), as the
- *  3D table does. Placements carry no facing; it only moves the attachments. */
-export function layoutWorld(
-  state: GameState, spots: Readonly<Record<Id, Spot>>, faced = false,
-): PlacedActor[] {
+ *  The cards are drawn facing their controllers (layout/facing.ts). Placements carry no
+ *  facing; it only moves the attachments. */
+export function layoutWorld(state: GameState, spots: Readonly<Record<Id, Spot>>): PlacedActor[] {
   const out: PlacedActor[] = [];
   const me = state.me.playerId;
   const seats = seatLayouts(state);
 
   // Combat is computed first (the board must withhold the fighters) but appended
   // last, so combatants render above the rows they stepped out of.
-  const att = attachIndex(state, id => (faced ? cardFacing(state, seats, id) : 0));
+  const att = attachIndex(state, id => cardFacing(state, seats, id));
   const combatants: PlacedActor[] = [];
   const inCombat = layoutCombat(state, seats, att, combatants);
 

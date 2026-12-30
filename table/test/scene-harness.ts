@@ -100,7 +100,7 @@ export function mountScene(
   inner.textures = inner.screenTextures = { face: () => face, faceDown: () => face };
   inner.world = world;
   inner.listenToWorld();
-  inner.director = new Director(scene, { facing: seat => inner.facingOfSeat(seat), placardsSlide: world.deep });
+  inner.director = new Director(scene, { facing: seat => inner.facingOfSeat(seat) });
   return {
     scene,
     inner,

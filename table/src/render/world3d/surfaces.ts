@@ -205,7 +205,7 @@ export class SurfaceLayer {
   private readonly tiles: Mesh3D[] = [];
   /** By color and opacity: the palette is small, so these are kept. */
   private readonly paints = new Map<string, FlatMaterial>();
-  // The 2D table's own labels, never shown: they fit the names and say when a text has
+  // Flat Pixi labels, never shown: they fit the names and say when a text has
   // to be rastered again.
   private readonly texts = new FurnitureLabels();
   private specs: readonly { spec: KeyedLabelSpec; node: Text }[] = [];

@@ -43,14 +43,14 @@ export interface HighlightSpec {
  *  placards, and pointed at in space. */
 export type CardLayer = 0 | 1 | 2 | 3;
 
-/** With the 3D table's `height`, `yaw` and `pitch`, which 2D ignores: there every card lies. */
+/** With the 3D table's `height`, `yaw` and `pitch`, which a sprite on the screen ignores. */
 export interface CardPose extends Stance {
   /** Center in table coordinates (or screen, for a screen-space card), with every
    *  offset folded in except `lift`. */
   x: number; y: number;
   /** Tap, tilt and tip-over, radians. */
   rotation: number;
-  /** 0 or Math.PI: which way the card faces, on top of `rotation`. Ignored in 2D. */
+  /** 0 or Math.PI: which way the card faces, on top of `rotation`. A sprite faces me. */
   facing: number;
   /** Scale the face is drawn at, hover growth included. */
   scale: number;

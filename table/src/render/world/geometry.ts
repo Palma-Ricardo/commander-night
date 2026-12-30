@@ -1,5 +1,5 @@
-// Where a card is on the screen and what is under a point, for every world renderer:
-// each picks with these, so the 3D table answers a press with the card the 2D one does.
+// Where a card is and what is under a point, for cards that lie flat: those on the table,
+// and the sprites on the screen.
 
 import type { Point, Size } from '../../layout/types';
 import type { Projector, ScreenAnchor } from '../../scene/interaction';

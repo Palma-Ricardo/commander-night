@@ -15,7 +15,7 @@ import type { Point } from '../layout/types';
 export type LabelStyle = TextStyleOptions;
 
 /** Turned half around on the 3D table, to read from its far seat's side as that seat's
- *  cards do: about this point of the table, or in place. The 2D table takes no notice. */
+ *  cards do: about this point of the table, or in place. */
 export interface HalfTurn { about?: Point }
 
 export interface LabelSpec {

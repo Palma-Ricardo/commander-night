@@ -113,7 +113,6 @@ describe('World3D.pick', () => {
 
   it('finds a card in the air over the one lying under it on the screen', () => {
     const world = mount();
-    expect(world.deep).toBe(true);
     const p = onScreen();
     const under = world.toWorld(p)!;
     world.putCard('air', pose({ ...AIR, texture, layer: 1 }));
