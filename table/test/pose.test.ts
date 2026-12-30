@@ -6,7 +6,7 @@ import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
 import { camera, depthScaleAt, seatView, TABLE_VIEW, worldToScreen } from '../src/camera/camera';
 import {
-  basis, blendPose, NEAR, poseOf, project, sameCamera, unproject, type CameraPose, type Vec3,
+  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, unproject, type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
@@ -73,6 +73,40 @@ describe('unproject', () => {
   });
 });
 
+describe('unproject, close to the eye', () => {
+  it('finds nothing nearer than NEAR, which project does not show either', () => {
+    // Straight down on the plane `depth` under the eye.
+    const down: CameraPose = { ...LEVEL, pitch: -Math.PI / 2 };
+    const at = (depth: number) => unproject(down, VP, { x: VP.w / 2, y: VP.h / 2 }, down.eye.y - depth);
+    expect(at(NEAR - 1)).toBeUndefined();
+    expect(at(NEAR + 1)).toBeDefined();
+  });
+});
+
+describe('projectFace', () => {
+  const { eye } = LEVEL;   // it looks toward -z
+  const face = (z0: number, z1: number): Vec3[] =>
+    [[-10, z0], [10, z0], [10, z1], [-10, z1]].map(([x, z]) => ({ x: eye.x + x!, y: eye.y - 50, z: eye.z + z! }));
+
+  it('is every corner projected when all are in front', () => {
+    expect(projectFace(LEVEL, VP, face(-200, -100))).toEqual(face(-200, -100).map(p => {
+      const { x, y } = project(LEVEL, VP, p)!;
+      return { x, y };
+    }));
+  });
+
+  it('is cut off at NEAR', () => {
+    const cut = projectFace(LEVEL, VP, face(-200, 100));
+    const want = projectFace(LEVEL, VP, face(-200, -NEAR));
+    expect(cut).toHaveLength(4);
+    cut.forEach((p, i) => expect(gap(p, want[i]!)).toBeLessThan(1e-6));
+  });
+
+  it('is nothing behind the eye', () => {
+    expect(projectFace(LEVEL, VP, face(50, 100))).toEqual([]);
+  });
+});
+
 describe('project', () => {
   it('gives nothing for a point behind the eye or nearer than NEAR', () => {
     const { eye } = LEVEL;   // it looks toward -z
@@ -87,7 +121,7 @@ describe('project', () => {
     const { camera: lens } = view3d;
     const { eye, yaw, pitch, fovY, viewOffset } = TURNED;
     lens.near = NEAR;
-    lens.far = 15000;
+    lens.far = FAR;
     lens.fov = fovY * 180 / Math.PI;
     lens.position.set(eye.x, eye.y, eye.z);
     // qY(yaw) · qX(pitch)

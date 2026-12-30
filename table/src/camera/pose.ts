@@ -77,43 +77,75 @@ export function basis(pose: CameraPose): { right: Vec3; up: Vec3; forward: Vec3 
   };
 }
 
-/** The focal length in screen px. */
-const focalOf = (pose: CameraPose, viewport: Size): number => viewport.h / 2 / Math.tan(pose.fovY / 2);
+/** The focal length in screen px: what a unit facing the camera covers, one unit deep. */
+export const focalOf = (pose: CameraPose, viewport: Size): number => viewport.h / 2 / Math.tan(pose.fovY / 2);
 
 const dot = (a: Vec3, b: Vec3): number => a.x * b.x + a.y * b.y + a.z * b.z;
 
-/** Where `p` lands on screen; nothing if it is behind the eye or nearer than `NEAR`. */
-export function project(pose: CameraPose, viewport: Size, p: Vec3): Projected | undefined {
+/** A point as the camera has it: how far to its right, above it and ahead of it. */
+interface Seen { across: number; above: number; depth: number }
+
+function see(pose: CameraPose, p: Vec3): Seen {
   const { right, up, forward } = basis(pose);
   const from = { x: p.x - pose.eye.x, y: p.y - pose.eye.y, z: p.z - pose.eye.z };
-  const depth = dot(from, forward);
-  if (depth < NEAR) return undefined;
+  return { across: dot(from, right), above: dot(from, up), depth: dot(from, forward) };
+}
+
+function place(pose: CameraPose, viewport: Size, { across, above, depth }: Seen): Projected {
   const scale = focalOf(pose, viewport) / depth;
   return {
-    x: viewport.w * (0.5 + pose.viewOffset.x) + scale * dot(from, right),
-    y: viewport.h * (0.5 + pose.viewOffset.y) - scale * dot(from, up),
+    x: viewport.w * (0.5 + pose.viewOffset.x) + scale * across,
+    y: viewport.h * (0.5 + pose.viewOffset.y) - scale * above,
     depth,
     scale,
   };
 }
 
-/** The table point under `screen`, on the plane `height` above the felt: the inverse of
- *  `project` there. Nothing if the ray through `screen` does not meet that plane ahead
- *  of the eye, as at or above the horizon. */
-export function unproject(pose: CameraPose, viewport: Size, screen: Point, height = 0): Point | undefined {
+/** Where `p` lands on screen; nothing if it is behind the eye or nearer than `NEAR`. */
+export function project(pose: CameraPose, viewport: Size, p: Vec3): Projected | undefined {
+  const seen = see(pose, p);
+  return seen.depth < NEAR ? undefined : place(pose, viewport, seen);
+}
+
+/** The outline on screen of a flat convex face, cut off at `NEAR`; empty if all of it is
+ *  nearer than that or behind the eye. */
+export function projectFace(pose: CameraPose, viewport: Size, face: readonly Vec3[]): Point[] {
+  const seen = face.map(p => see(pose, p));
+  return seen.flatMap((a, i) => {
+    const b = seen[(i + 1) % seen.length]!;
+    const kept = a.depth < NEAR ? [] : [a];
+    if (a.depth < NEAR !== b.depth < NEAR) {   // the edge to the next corner crosses
+      const t = (NEAR - a.depth) / (b.depth - a.depth);
+      kept.push({ across: a.across + (b.across - a.across) * t, above: a.above + (b.above - a.above) * t, depth: NEAR });
+    }
+    return kept;
+  }).map(p => {
+    const { x, y } = place(pose, viewport, p);
+    return { x, y };
+  });
+}
+
+/** From the eye through `screen`, as far as one unit deep. */
+export function rayThrough(pose: CameraPose, viewport: Size, screen: Point): Vec3 {
   const { right, up, forward } = basis(pose);
   const focal = focalOf(pose, viewport);
   const across = (screen.x - viewport.w * (0.5 + pose.viewOffset.x)) / focal;
   const above = (viewport.h * (0.5 + pose.viewOffset.y) - screen.y) / focal;
-  // The ray through `screen`, one unit deep: `t` of it reaches the plane.
-  const ray = {
+  return {
     x: forward.x + across * right.x + above * up.x,
     y: forward.y + across * right.y + above * up.y,
     z: forward.z + across * right.z + above * up.z,
   };
-  const t = (height - pose.eye.y) / ray.y;
-  if (!(t > 0 && Number.isFinite(t))) return undefined;
-  return { x: pose.eye.x + t * ray.x, y: pose.eye.z + t * ray.z };
+}
+
+/** The table point under `screen`, on the plane `height` above the felt: the inverse of
+ *  `project` there. Nothing if the ray through `screen` does not meet that plane at least
+ *  `NEAR` ahead of the eye, as at or above the horizon. */
+export function unproject(pose: CameraPose, viewport: Size, screen: Point, height = 0): Point | undefined {
+  const ray = rayThrough(pose, viewport, screen);
+  const depth = (height - pose.eye.y) / ray.y;
+  if (!(depth >= NEAR && Number.isFinite(depth))) return undefined;
+  return { x: pose.eye.x + depth * ray.x, y: pose.eye.z + depth * ray.z };
 }
 
 /** The pose `t` of the way from `a` to `b`, turning the short way round. */

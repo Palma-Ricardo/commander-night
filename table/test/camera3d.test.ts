@@ -9,7 +9,7 @@ import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import { CardActor } from '../src/render/CardActor';
 import { CardView2D } from '../src/render/CardView2D';
-import { tableToWorld3d } from '../src/render/world3d/camera3d';
+import { camera3d, tableToWorld3d } from '../src/render/world3d/camera3d';
 
 const VIEWPORTS: readonly Size[] = [{ w: 1920, h: 1080 }, { w: 1600, h: 900 }, { w: 1280, h: 720 }];
 const VIEWS = [TABLE_VIEW, seatView(0), seatView(1), seatView(2), seatView(3)];
@@ -86,5 +86,15 @@ describe('a preset seen in 3D', () => {
     const raised = through3d(preset, vp, { x: 600, y: 700 }, LIFT);
     expect(gap(raised, worldToScreen(preset, center))).toBeGreaterThan(20);
     view.destroy();
+  });
+});
+
+describe('camera3d', () => {
+  it('is the preset’s pose, aimed at the table center', () => {
+    const vp = VIEWPORTS[1]!;
+    const preset = camera(seatView(1), vp);
+    const { eye, fovY, viewOffset } = poseOf(preset, vp);
+    expect(camera3d(preset, vp))
+      .toEqual({ position: eye, target: { x: WORLD.w / 2, y: 0, z: WORLD.h / 2 }, fovY, viewOffset });
   });
 });
