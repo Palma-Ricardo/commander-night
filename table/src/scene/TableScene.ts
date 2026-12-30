@@ -72,8 +72,8 @@ import {
 } from './carousel-store';
 import { promptObjectIds, promptSpreadsStack, promptWantsStack, stackTargetIds } from './prompt-objects';
 import {
-  anchorContains, clipToWindow, highlightForAffordance, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable, rectContains,
-  type Projector, type ScreenAnchor,
+  anchorContains, clipToWindow, highlightForAffordance, HL_CAST, HL_COMBAT, HL_SOURCE, HL_TARGET, isClickable,
+  rectContains, type Projector, type ScreenAnchor,
 } from './interaction';
 
 /** Zones whose cards every seat can see, so a ping may name one by id (§10.1). */
@@ -260,6 +260,8 @@ export class TableScene implements DirectorSink {
    *  affordances (§7) exactly as the DOM CardView does. */
   private currentPrompt: PromptStoreState | undefined;
   private lastPromptId: number | undefined;
+  /** The card that now has the highlight of one about to be cast. */
+  private castingKey: string | undefined;
   private lastViewKey = '';
   /** Hover is two independent lifecycles, both driven by the live pointer so the
    *  scene — not Pixi's movement-only pointerout, and not a DOM timer — is the sole
@@ -933,6 +935,7 @@ export class TableScene implements DirectorSink {
       this.repaint = true;   // the arrows
     }
     this.updateDrag(shot);   // the drag pin wins over any tween this frame (§9 drag-to-cast)
+    if (this.castingNow() !== this.castingKey) this.refreshAffordances();
     this.openHeldWindow(shot);
     this.advanceTimers(dtMs);
     this.world.setCamera(shot, this.size);
@@ -1741,9 +1744,10 @@ export class TableScene implements DirectorSink {
   }
 
   /** Paint each actor's affordance ring and set its cursor (§7). Pure over the
-   *  stored prompt + the live actors, so it is safe to call on every prompt or
-   *  transition change. */
+   *  stored prompt, the live actors and the drag, so it is safe to call on every prompt
+   *  or transition change. */
   private refreshAffordances(): void {
+    this.castingKey = this.castingNow();
     const prompt = this.currentPrompt;
     const picked = this.quickTapPicked;
     const tappable = new Set(this.quickTapOffer());
@@ -1756,7 +1760,7 @@ export class TableScene implements DirectorSink {
       }
       const aff = prompt !== undefined && a.objectId !== undefined
         ? affordanceFor(prompt, a.objectId) : undefined;
-      a.setHighlight(highlightForAffordance(aff));
+      a.setHighlight(a.key === this.castingKey ? { color: HL_CAST } : highlightForAffordance(aff));
       a.clickable = isClickable(aff);
     }
   }
@@ -2345,6 +2349,14 @@ export class TableScene implements DirectorSink {
    *  the line, so a card taken from there must have been lifted too. */
   private meansCast(d: NonNullable<TableScene['drag']>, p: Point): boolean {
     return this.overCastLine(p) && (d.fan !== true || d.startY - p.y >= handBandHeight(this.size) / 2);
+  }
+
+  /** The key of the dragged card, while letting go of it now would cast it. */
+  private castingNow(): string | undefined {
+    const d = this.drag;
+    const actor = d && this.actors.get(d.key);
+    if (d?.mode !== 'cast' || d.at === undefined || actor === undefined) return undefined;
+    return this.meansCast(d, d.at) && this.canCast(actor) ? d.key : undefined;
   }
 
   setHandOrder(order: readonly Id[]): void {

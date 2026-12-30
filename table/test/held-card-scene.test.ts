@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMERA_SWING_MS } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
+import type { CardPose } from '../src/render/card-pose';
 import { setHandOffset } from '../src/scene/carousel-store';
-import { DRAG_HOME_MS } from '../src/tuning';
+import { HL_ACTION, HL_CAST } from '../src/scene/interaction';
+import { CAST_THRESHOLD, DRAG_HOME_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
@@ -69,6 +71,8 @@ function setup({ prompt = PRIORITY } = {}) {
   const actor = (id: Id): CardActor => [...t.inner.actors.values()].find(a => a.objectId === id)!;
   const cards3d = (): Map<string, unknown> | undefined =>
     (t.inner.world as unknown as { cards?: Map<string, unknown> }).cards;
+  /** What the table was last told of a card. */
+  const put = (key: string): CardPose | undefined => (cards3d()?.get(key) as { pose: CardPose } | undefined)?.pose;
   /** Where the card is drawn: a sprite with its hover, or a card of the table. */
   const drawn = (id: Id): { x: number; y: number; w: number; h: number } => {
     const { left, top, width, height } = t.boundsOf(actor(id));
@@ -119,7 +123,7 @@ function setup({ prompt = PRIORITY } = {}) {
   };
   const shown = (): Id[] => HAND.filter(id => actor(id)?.placement.zone === 'hand')
     .sort((x, y) => actor(x).placement.x - actor(y).placement.x);
-  return { ...t, glue, run, actor, drawn, where, fire, press, to, release, expectHeld, expectHome, shown, onObjectClick, onReorderHand };
+  return { ...t, glue, run, put, actor, drawn, where, fire, press, to, release, expectHeld, expectHome, shown, onObjectClick, onReorderHand };
 }
 type T = ReturnType<typeof setup>;
 
@@ -539,6 +543,79 @@ describe('while it is held', () => {
     expect((t.scene as unknown as { worldPointOf(id: Id): unknown }).worldPointOf('b')).toBeUndefined();
     t.release();
     expect(t.onObjectClick).not.toHaveBeenCalled();     // the ask it was lifted for is gone
+  });
+});
+
+describe('the highlight of a card that letting go would cast', () => {
+  const CAST_LINE = Math.round(VP.h * (1 - CAST_THRESHOLD));
+  const color = (t: T, id: Id): number | undefined => t.actor(id).pose().highlight?.color;
+
+  it('changes at the cast line and back, in either direction', () => {
+    const t = setup();
+    t.press('b');
+    expect(color(t, 'b')).toBe(HL_ACTION);
+    for (const [y, want] of [
+      [800, HL_ACTION], [CAST_LINE, HL_ACTION], [CAST_LINE - 1, HL_CAST], [300, HL_CAST],
+      [CAST_LINE - 1, HL_CAST], [CAST_LINE, HL_ACTION], [800, HL_ACTION], [300, HL_CAST],
+    ] as const) {
+      t.to(800, y);
+      expect(color(t, 'b'), `at ${y}`).toBe(want);
+      if (t.where('b') === 'table') {                  // and so it is drawn
+        expect(t.put(t.actor('b').key)?.highlight?.color, `drawn at ${y}`).toBe(want);
+      }
+    }
+    expect(color(t, 'a')).toBeUndefined();
+  });
+
+  it.each([
+    ['the free camera', true, [[98, HL_ACTION], [100, HL_CAST], [98, HL_ACTION]]],
+    ['a preset view', false, [[60, HL_ACTION], [300, HL_CAST], [60, HL_ACTION]]],
+  ] as const)('also of one taken from the fan, seen from %s', (_, free, steps) => {
+    const t = setup();
+    // In my chair the fan is above the cast line, so there a card must have been lifted too.
+    if (free) t.scene.scene().setPose!({ eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: 1.247 });
+    t.run(300);
+    const fan = t.scene.scene().actors.find(a => a.objectId === 'b')!.world!;
+    const p = { x: fan.left + fan.width / 2, y: fan.top + fan.height / 2 };
+    t.glue.pointer = p;
+    t.inner.world.view.emit('pointerdown', { button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', global: p } as never);
+    for (const [up, want] of steps) {
+      t.to(p.x, p.y - up);
+      expect(color(t, 'b'), `${up} up`).toBe(want);
+    }
+  });
+
+  it.each([
+    ['let go of', (t: T) => t.release()], ['taken back', (t: T) => t.glue.cancelDrag()],
+  ])('is the usual one again once it is %s', (_, end) => {
+    const t = setup();
+    t.press('b');
+    t.to(800, 300);
+    expect(color(t, 'b')).toBe(HL_CAST);
+    end(t);
+    t.glue.tick(0);
+    expect(color(t, 'b')).toBe(HL_ACTION);
+    expect(t.glue.fanShown.has(t.actor('b').key)).toBe(true);
+    expect(t.put(t.actor('b').key)!.highlight?.color).toBe(HL_ACTION);   // in the fan too
+  });
+
+  it('goes by the ask there is now', () => {
+    const t = setup();
+    t.press('b');
+    t.to(800, 300);
+    t.scene.setPrompt({ ...PRIORITY, inflight: true });
+    t.glue.tick(16);
+    expect(color(t, 'b')).not.toBe(HL_CAST);
+    t.scene.setPrompt(PRIORITY);
+    t.glue.tick(16);
+    expect(color(t, 'b')).toBe(HL_CAST);
+  });
+
+  it('never changes for a card that is only sorted', () => {
+    const t = setup();
+    t.press('a');
+    t.to(800, 300);
+    expect(color(t, 'a')).toBeUndefined();
   });
 });
 

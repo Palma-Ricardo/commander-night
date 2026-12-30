@@ -34,6 +34,8 @@ export const HL_ACTION = 0x9ece6a;
 export const HL_TARGET = 0x7aa2f7;
 export const HL_SOURCE = 0xe0af68;
 export const HL_COMBAT = 0xf7768e;
+/** A dragged card, while letting go of it would cast it. */
+export const HL_CAST = 0xffd166;
 
 /** The ring an affordance paints on the felt. Undefined ⇒ no highlight — either
  *  no affordance, or manaOnly, which is never a click target (context menu only,
