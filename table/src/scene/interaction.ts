@@ -20,8 +20,10 @@ export interface ScreenAnchor { left: number; top: number; width: number; height
  *  frame (T4 perspective). `toScreen` warps + places a point (identity for the
  *  screen-space hand); `scaleAt` is the linear screen-scale factor there
  *  (`preset.scale × depth` for a world actor, 1 for a screen actor) — used to size
- *  a card's chrome and affordance ring, which billboard rather than keystone. Pixi
- *  free, so CardActor and the tests share one contract. */
+ *  a card's chrome and affordance ring, which billboard rather than keystone. Where
+ *  `scaleAt` is 0 the point is behind the eye of the 3D table's free camera, so it is
+ *  nowhere on the screen, whatever `toScreen` says. Pixi free, so CardActor and the
+ *  tests share one contract. */
 export interface Projector {
   toScreen(p: Point): Point;
   scaleAt(p: Point): number;

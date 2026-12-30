@@ -32,7 +32,8 @@ export interface WorldRenderer extends Projector {
   setFurniture(model: FurnitureModel): void;
   /** Projections and `putCard` go by it at once; the rest is redrawn by `frame`. */
   setCamera(shot: CameraShot, viewport: Size): void;
-  /** Where a card's face is on the screen, as last put. */
+  /** Where a card's face is on the screen, as last put. Undefined when it is not drawn or
+   *  is behind the eye; for one that reaches past the eye, the box of what is in front. */
   cardQuad(key: string): Quad | undefined;
   /** The topmost card at a screen point, else the table there. Undefined off the table. */
   pick(screen: Point): WorldHit | undefined;

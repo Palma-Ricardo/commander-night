@@ -1,7 +1,8 @@
 // A CardPose on the 3D table: the face lies on the felt, turned to its controller, with
 // its halo and glow under it and a flash over it. The badges hang on the card's own
 // corners, but stand up to the camera and lean with the pose's own turn, never the
-// facing, so they read from my seat on any card.
+// facing, so they read from my seat on any card. A free camera's turn moves them round
+// the card as the facing does.
 // All of it is blended, and drawn in the painter's order (`renderOrder`).
 
 import { FlatMaterial, Mesh3D, type Container3D, type PlaneGeometry } from '@pixi/3d';
@@ -218,6 +219,10 @@ export class CardView3D {
 
     // screen px per texture px, as the 2D view has it
     const scale = pose.scale * world.scaleAt({ x: at.x, y: at.z });
+    if (scale === 0) {   // its middle is behind the eye: whatever else shows is the bare face
+      for (const piece of this.pieces()) show(piece, piece === this.face);
+      return;
+    }
     const step = rasterStep(scale * world.resolution);
     const around = (piece: Piece, name: string, make: () => Container): void => {
       const { w, h } = piece.show(this.bakes, `${name}|${texture.width}x${texture.height}`, step, sharpen, make);
@@ -278,17 +283,20 @@ export class CardView3D {
       for (const { piece } of old.slice(this.badges.length)) piece.destroy(this.bakes);
     }
     const middle = world.toScreen({ x: pose.x, y: pose.y - pose.lift });
-    const turn = pose.rotation + pose.facing;
-    const lean = Math.min(1, Math.abs(pose.rotation) / TAP_ANGLE);
+    const depthScale = world.scaleAt({ x: pose.x, y: pose.y - pose.lift });
+    const turn = pose.rotation + pose.facing + (world.pose?.yaw ?? 0);
+    const lean = world.pose === undefined ? Math.min(1, Math.abs(pose.rotation) / TAP_ANGLE) : 0;
     for (const { badge, piece } of this.badges) {
       const { corner } = badge;
       const rect = piece.show(this.bakes, badge.key, resolution, sharpen, badge.make);
       piece.paint(0xffffff, pose.alpha * pose.fade);
       // Its corner of the card on the screen. The 2D table reckons that from the card's
       // middle, not following the slant of the table, which shows on a tapped card, a few
-      // px off. So the pin goes over to that place as the card turns to its tap.
-      const own = world.toScreen(corner.x === 1 && corner.y === 1
-        ? chromeAnchor(pose, size) : footprintPoint(pose, size, corner));
+      // px off. So the pin goes over to that place as the card turns to its tap. A free
+      // camera has no 2D table to match.
+      const hung = corner.x === 1 && corner.y === 1 ? chromeAnchor(pose, size) : footprintPoint(pose, size, corner);
+      if (world.scaleAt(hung) === 0) { show(piece, false); continue; }   // behind the eye
+      const own = world.toScreen(hung);
       const arm = turned({ x: corner.x * size.w / 2 * scale, y: corner.y * size.h / 2 * scale }, turn);
       const pin = {
         x: own.x + (middle.x + arm.x - own.x) * lean,
@@ -301,7 +309,7 @@ export class CardView3D {
       }, turn);
       const w = rect.w * scale, h = rect.h * scale;
       const center = { x: snap(pin.x + off.x, w), y: snap(pin.y + off.y, h) };
-      standTile(piece.tile, center, { w, h }, world, pose.rotation);
+      standTile(piece.tile, center, { w, h }, depthScale, world, pose.rotation);
     }
   }
 

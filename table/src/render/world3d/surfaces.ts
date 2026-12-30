@@ -3,8 +3,9 @@
 // the 2D table. The painter's order (`ORDER`, through `renderOrder`) decides what covers
 // what, not depth: blended surfaces write none.
 
-import { FlatMaterial, Mesh3D, PlaneGeometry, type Container3D } from '@pixi/3d';
+import { FlatMaterial, Mesh3D, PlaneGeometry, Quaternion, type Container3D } from '@pixi/3d';
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
+import { basis, focalOf, rayThrough, type CameraPose } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
 import type { FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels, type KeyedLabelSpec } from '../../scene/FurnitureLabels';
@@ -16,6 +17,10 @@ import { FREE_TREE } from '../free';
 export const ORDER = { felt: 0, furniture: 100, cards: 1000, placards: 100000 } as const;
 
 export const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
+
+/** How far above the felt an upright tile's lowest edge stays at a free pose, so that the
+ *  table never cuts it. */
+export const CLEAR = 1;
 
 /** Where a shape's rect lies on the table: its center and its extent. */
 export function shapeTransform(
@@ -36,6 +41,8 @@ export function strokeStrips({ x, y, w, h }: Rect, width: number): [Rect, Rect, 
     { x: x + w - half, y: y + half, w: width, h: h - width },
   ];
 }
+
+const middleOf = ({ x, y, w, h }: Rect): Point => ({ x: x + w / 2, y: y + h / 2 });
 
 /** Where a label's image lies, as Pixi places a `Text`'s: `origin` (0–1 on each axis) of
  *  the text sits on `anchor`, and the image's padding is outside the text. */
@@ -81,22 +88,77 @@ export function rasterLabel(text: Text, resolution: number): Texture {
 
 /** The camera as standing tiles need it. */
 export interface UprightView extends Projector {
-  toWorld(screen: Point): Point;
+  toWorld(screen: Point): Point | undefined;
   /** The preset's lean, in radians. */
   readonly tilt: number;
+  /** The free camera's, which then replaces the preset. */
+  readonly pose: CameraPose | undefined;
+  readonly viewport: Size;
   /** Device px per screen px. */
   readonly resolution: number;
 }
 
+/** The camera's own turn: about the vertical, then up or down. Euler angles here go the
+ *  other way round, so they cannot say it. */
+export function cameraTurn({ yaw, pitch }: CameraPose): Quaternion {
+  return new Quaternion().setFromAxisAngle({ x: 0, y: 1, z: 0 }, yaw)
+    .multiply(new Quaternion().setFromAxisAngle({ x: 1, y: 0, z: 0 }, pitch));
+}
+
 /** Stand a tile up square to the camera, `size` screen px large around `center` on the
- *  screen. The camera never yaws or rolls, so a tile parallel to its picture plane is
- *  drawn at one scale all over: that of the table point it is centered on. */
-export function standTile(tile: Mesh3D, center: Point, size: Size, view: UprightView, rotation = 0): void {
-  const at = view.toWorld(center);
-  const scale = view.scaleAt(at);
+ *  screen, clockwise by `rotation`. A tile parallel to the picture plane is drawn at one
+ *  scale all over, so it can stand anywhere on the ray through `center`. At a preset that
+ *  is on the table; at a pose, as deep as a table point drawn at `scale`, or nearer. */
+export function standTile(
+  tile: Mesh3D, center: Point, size: Size, scale: number, view: UprightView, rotation = 0,
+): void {
+  tile.visible = true;
+  if (view.pose !== undefined) {
+    standAtPose(tile, center, size, scale, view.pose, view.viewport, rotation);
+    return;
+  }
+  const at = view.toWorld(center)!;   // a preset sees the table's plane everywhere
+  const there = view.scaleAt(at);
   tile.position.set(at.x, 0, at.y);
-  tile.rotation.set(view.tilt - Math.PI / 2, 0, -rotation);
-  tile.scale.set(size.w / scale, size.h / scale, 1);
+  tile.rotation = { x: view.tilt - Math.PI / 2, y: 0, z: -rotation };
+  tile.scale.set(size.w / there, size.h / there, 1);
+}
+
+function standAtPose(
+  tile: Mesh3D, center: Point, size: Size, scale: number, pose: CameraPose, viewport: Size, rotation: number,
+): void {
+  const { eye } = pose;
+  const ray = rayThrough(pose, viewport, center);
+  const focal = focalOf(pose, viewport);
+  let depth = focal / scale;
+  // Slid toward the eye, shrinking to cover the same pixels, until the lowest corner is
+  // clear of the table. The camera's right is level, so only its up counts.
+  const drop = basis(pose).up.y * (size.h * Math.abs(Math.cos(rotation)) + size.w * Math.abs(Math.sin(rotation))) / 2 / scale;
+  const fall = drop - depth * ray.y;   // from the eye down to that corner
+  if (eye.y > CLEAR && fall > eye.y - CLEAR) depth *= (eye.y - CLEAR) / fall;
+  tile.position.set(eye.x + depth * ray.x, eye.y + depth * ray.y, eye.z + depth * ray.z);
+  tile.quaternion = cameraTurn(pose).multiply(new Quaternion().setFromAxisAngle({ x: 0, y: 0, z: 1 }, -rotation));
+  tile.scale.set(size.w * depth / focal, size.h * depth / focal, 1);
+}
+
+/** Where a label's text origin is on the screen, and at what scale (screen px per table
+ *  unit; 0 behind the eye). At a pose the flat plate under it may be seen from any side,
+ *  so a plate's label goes by its place on the upright plate, and a lone one is centered
+ *  on its anchor. */
+function labelPlace(
+  { anchor, ax, ay, group }: KeyedLabelSpec, view: UprightView,
+): { at: Point; scale: number; origin: Point } {
+  const origin = { x: ax, y: ay };
+  if (view.pose === undefined) return { at: view.toScreen(anchor), scale: view.scaleAt(anchor), origin };
+  if (group === undefined) return { at: view.toScreen(anchor), scale: view.scaleAt(anchor), origin: { x: 0.5, y: 0.5 } };
+  return { at: onPlate(anchor, group.pivot, view), scale: view.scaleAt(group.pivot), origin };
+}
+
+/** The screen point of a plate's point, the plate standing upright about its `pivot`. */
+function onPlate(p: Point, pivot: Point, view: Projector): Point {
+  const at = view.toScreen(pivot);
+  const scale = view.scaleAt(pivot);
+  return { x: at.x + (p.x - pivot.x) * scale, y: at.y + (p.y - pivot.y) * scale };
 }
 
 /** One picture or color lying on the table. Every tile shares the unit `geometry`. */
@@ -111,6 +173,7 @@ export function layTile(
 function placeTile(tile: Mesh3D, rect: Rect, renderOrder: number): void {
   const t = shapeTransform({ rect });
   tile.position.set(t.x, 0, t.z);
+  tile.rotation = FLAT;   // it may have stood up last time
   tile.scale.set(t.w, t.d, 1);
   tile.renderOrder = renderOrder;
 }
@@ -160,15 +223,44 @@ export class SurfaceLayer {
    *  rastered at the size it has on the screen and put on whole pixels; while the camera
    *  moves, the images it has are stretched. */
   draw(view: UprightView, sharp: boolean): void {
-    this.drawShapes(view);
-    for (const { spec, node } of this.specs) this.drawLabel(spec, node, view, sharp);
+    const places = this.placesFor(view);
+    this.drawShapes(view, places.shapes);
+    for (const { spec, node } of this.specs) {
+      this.drawLabel(spec, node, view, sharp, places.plates.get(spec.group?.key ?? '') ?? places.labels);
+    }
   }
 
-  private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean): void {
+  /** The place in the painter's order of each shape's fill (its stroke comes next), and of
+   *  the labels, which never cover one another and so share one: over every shape. At a
+   *  pose the plates stand up and may cover one another, so there each takes its shapes and
+   *  labels in a run of its own (`plates` has its labels' place), the farthest first. */
+  private placesFor(view: UprightView): { shapes: number[]; labels: number; plates: Map<string, number> } {
+    const shapes = this.shapes.map((_, i) => this.base + 2 * i);
+    const labels = this.base + 2 * this.shapes.length;
+    const plates = new Map<string, number>();
+    if (view.pose === undefined) return { shapes, labels, plates };
+    const groups = new Map<string, number>();   // to its scale, which falls with distance
+    for (const { group } of [...this.shapes, ...this.specs.map(n => n.spec)]) {
+      if (group !== undefined && !groups.has(group.key)) groups.set(group.key, view.scaleAt(group.pivot));
+    }
+    let next = labels + 1;
+    for (const [key] of [...groups].sort(([, a], [, b]) => a - b)) {
+      this.shapes.forEach(({ group }, i) => {
+        if (group?.key !== key) return;
+        shapes[i] = next;
+        next += 2;
+      });
+      plates.set(key, next++);
+    }
+    return { shapes, labels, plates };
+  }
+
+  private drawLabel(spec: KeyedLabelSpec, node: Text, view: UprightView, sharp: boolean, place: number): void {
     let label = this.labels.get(node);
-    if (label !== undefined) label.tile.visible = node.visible;
-    if (!node.visible) return;
-    const scale = view.scaleAt(spec.anchor);   // screen px per text px
+    const { at, scale, origin } = labelPlace(spec, view);   // `scale` is screen px per text px
+    const shown = node.visible && scale > 0;
+    if (label !== undefined) label.tile.visible = shown;
+    if (!shown) return;
     const resolution = scale * view.resolution;
     if (label === undefined) {
       const texture = this.raster(node, resolution);
@@ -186,35 +278,39 @@ export class SurfaceLayer {
     }
     const stretch = scale / label.resolution;   // screen px per px of the image
     const size = { w: label.texture.width * stretch, h: label.texture.height * stretch };
-    const { x, y } = labelRect(
-      view.toScreen(spec.anchor), { x: spec.ax, y: spec.ay }, size, node.style.padding * scale);
+    const { x, y } = labelRect(at, origin, size, node.style.padding * scale);
     const snap = (v: number): number => (sharp ? Math.round(v * view.resolution) / view.resolution : v);
-    standTile(label.tile, { x: snap(x) + size.w / 2, y: snap(y) + size.h / 2 }, size, view);
-    // Labels never cover one another, so they share a place: over every shape.
-    label.tile.renderOrder = this.base + 2 * this.shapes.length;
+    standTile(label.tile, { x: snap(x) + size.w / 2, y: snap(y) + size.h / 2 }, size, scale, view);
+    label.tile.renderOrder = place;
   }
 
   /** The shapes are painted on the table, so a line narrows with distance, but never
-   *  below one pixel. */
-  private drawShapes(project: Projector): void {
+   *  below one pixel. At a pose the plates stand up instead, each about its pivot. */
+  private drawShapes(view: UprightView, places: readonly number[]): void {
     let used = 0;
-    const lay = (rect: Rect, { color, alpha }: { color: number; alpha: number }, order: number): void => {
+    const lay = (rect: Rect, { color, alpha }: { color: number; alpha: number }, order: number, pivot?: Point): void => {
       const paint = this.paint(color, alpha);
-      const tile = this.tiles[used++];
-      if (tile === undefined) {
-        this.tiles.push(layTile(this.parent, this.geometry, paint, rect, order));
+      let tile = this.tiles[used++];
+      if (tile === undefined) this.tiles.push(tile = layTile(this.parent, this.geometry, paint, rect, order));
+      if (tile.material !== paint) tile.material = paint;
+      if (pivot === undefined) {
+        tile.visible = true;
+        placeTile(tile, rect, order);
         return;
       }
-      tile.visible = true;
-      if (tile.material !== paint) tile.material = paint;
-      placeTile(tile, rect, order);
+      const scale = view.scaleAt(pivot);
+      standTile(tile, onPlate(middleOf(rect), pivot, view), { w: rect.w * scale, h: rect.h * scale }, scale, view);
+      tile.renderOrder = order;
     };
-    this.shapes.forEach(({ rect, fill, stroke }, i) => {
-      if (fill !== undefined) lay(rect, fill, this.base + 2 * i);
+    this.shapes.forEach(({ rect, fill, stroke, group }, i) => {
+      const pivot = view.pose === undefined ? undefined : group?.pivot;
+      const scale = view.scaleAt(pivot ?? middleOf(rect));
+      if (pivot !== undefined && scale === 0) return;   // behind the eye
+      if (fill !== undefined) lay(rect, fill, places[i]!, pivot);
       if (stroke === undefined) return;
-      const center = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
-      const width = Math.max(stroke.width, 1 / project.scaleAt(center));
-      for (const strip of strokeStrips(rect, width)) lay(strip, stroke, this.base + 2 * i + 1);
+      // A flat shape can reach in front of the eye though its middle does not.
+      const width = scale > 0 ? Math.max(stroke.width, 1 / scale) : stroke.width;
+      for (const strip of strokeStrips(rect, width)) lay(strip, stroke, places[i]! + 1, pivot);
     });
     for (const tile of this.tiles.slice(used)) tile.visible = false;
   }

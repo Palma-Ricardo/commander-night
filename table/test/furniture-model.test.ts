@@ -68,12 +68,27 @@ describe('the furniture model', () => {
     expect(model.placardShapes.filter(s => s.rect.x === placard.x && s.rect.y === placard.y)).toEqual([{
       rect: placard, fill: { color: 0x1a1610, alpha: 1 },
       stroke: { width: 2, color: seatColorNumber(state, 'p2'), alpha: 1 },
+      group: { key: 'p2:placard', pivot: { x: placard.x + placard.w / 2, y: placard.y + placard.h / 2 } },
     }]);
     expect(model.placardShapes).toHaveLength(4);
     expect(model.placardLabels.filter(l => l.key!.startsWith('p2:'))).toEqual([expect.objectContaining({
       key: 'p2:life', text: '40', ax: corner.left ? 1 : 0, ay: 0.5,
       anchor: { x: corner.left ? placard.x + placard.w - 8 : placard.x + 8, y: placard.y + placard.h / 2 },
     })]);
+  });
+
+  it('groups all of a plate about its middle, and nothing else', () => {
+    const counters = [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }];
+    const { model, seat } = build(attacked(seated({ life: 40, counters })));
+    const middle = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }) => ({ x: x + w / 2, y: y + h / 2 });
+    const plate = { key: 'p2:nameplate', pivot: middle(seat('p2').nameplate) };
+    const placard = { key: 'p2:placard', pivot: middle(seat('p2').placard) };
+    const groups = new Map(model.labels.map(l => [l.key, l.group]));
+    expect([groups.get('p2:name'), groups.get('p2:chip:counter:energy')]).toEqual([plate, plate]);
+    expect([groups.get('p2:pile:library'), groups.get('p2:hand')]).toEqual([undefined, undefined]);
+    expect(model.shapes.filter(s => s.group?.key === plate.key)).toHaveLength(4);   // two bands, the edge, the chip
+    for (const part of [...model.placardShapes, ...model.placardLabels]) expect(part.group).toBeDefined();
+    for (const l of model.placardLabels.filter(l => l.key.startsWith('p2:'))) expect(l.group).toEqual(placard);
   });
 
   it('sheds names, then the smallest commander damage, then poison, and incoming damage never', () => {

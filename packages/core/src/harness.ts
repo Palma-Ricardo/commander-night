@@ -111,7 +111,8 @@ export interface SceneActor {
   x: number;
   y: number;
   faceUp: boolean;
-  /** The card face's on-screen rect, CSS px (table client only) — `x`/`y` are
+  /** The card face's on-screen rect, CSS px (table client only); absent when it has none,
+   *  as behind the free camera's eye — `x`/`y` are
    *  world coords for felt actors, so a touch test taps through this instead, and
    *  can aim at the visible strip of an overlapped hand card. */
   screen?: { left: number; top: number; width: number; height: number };
@@ -129,6 +130,10 @@ export interface ScenePlacard {
   chips: string[];
 }
 
+/** Where the 3D table's camera is: table units, y up from the felt, and radians. Yaw 0
+ *  looks at the far side and turns left; pitch 0 is level and -π/2 straight down. */
+export interface ScenePose { eye: { x: number; y: number; z: number }; yaw: number; pitch: number; fovY: number }
+
 export interface NightScene {
   actors: SceneActor[];
   placards: ScenePlacard[];
@@ -138,7 +143,7 @@ export interface NightScene {
     view: string; x: number; y: number; scale: number;
     /** Where the free camera or the glide back from it is, angles in radians; absent
      *  while the preset above is what is shown. */
-    pose?: { eye: { x: number; y: number; z: number }; yaw: number; pitch: number; fovY: number };
+    pose?: ScenePose;
     /** The player is flying the camera. */
     free?: boolean;
   };
@@ -148,8 +153,11 @@ export interface NightScene {
   pickAt?(point: { x: number; y: number }): string | undefined;
   /** Where a table point (like an actor's `x`/`y`) is on the screen, in the coordinates
    *  of `SceneActor.screen`, as the camera shows it now (table client only). A function,
-   *  like `pickAt`. */
-  toScreen?(point: { x: number; y: number }): { x: number; y: number };
+   *  like `pickAt`. Undefined for a point behind the free camera's eye. */
+  toScreen?(point: { x: number; y: number }): { x: number; y: number } | undefined;
+  /** Look at the 3D table from this pose until told `undefined`, for screenshots (table
+   *  client only; the 2D table takes no notice). A function, like `pickAt`. */
+  setPose?(pose: ScenePose | undefined): void;
   /** any actor is mid-flight — the auto-player's "board caught up" signal. */
   animating: boolean;
 }

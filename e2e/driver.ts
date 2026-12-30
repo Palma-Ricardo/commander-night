@@ -514,7 +514,7 @@ export const placardPoint = (page: Page, playerId: Id): Promise<{ x: number; y: 
     const box = document.querySelector('canvas')!.getBoundingClientRect();
     const scene = window.__night!.scene();
     const { rect: r } = scene.placards.find(p => p.playerId === id)!;
-    const at = scene.toScreen!({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+    const at = scene.toScreen!({ x: r.x + r.w / 2, y: r.y + r.h / 2 })!;
     return { x: at.x + box.left, y: at.y + box.top };
   }, playerId);
 

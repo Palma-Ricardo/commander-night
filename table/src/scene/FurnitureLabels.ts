@@ -14,6 +14,10 @@ import type { Point } from '../layout/types';
 
 export type LabelStyle = TextStyleOptions;
 
+/** A plate, whose shapes and labels stand up together about `pivot`, its middle on the
+ *  table, when the 3D table is seen by the free camera. */
+export interface PlateGroup { key: string; pivot: Point }
+
 export interface LabelSpec {
   text: string;
   style: LabelStyle;
@@ -24,6 +28,8 @@ export interface LabelSpec {
   anchor: Point;
   /** Squeeze the text into this many world px (see `fitPlateLine`). */
   maxWidth?: number;
+  /** The plate it is on, if any (see `FurnitureShape.group`). */
+  group?: PlateGroup;
   /** Kept, but not shown this refresh. */
   hidden?: boolean;
 }

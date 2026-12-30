@@ -46,7 +46,7 @@ import type {
   ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
 } from '../layout/types';
 import { camera, sameShot, type CameraView } from '../camera/camera';
-import type { CameraShot } from '../camera/pose';
+import type { CameraPose, CameraShot } from '../camera/pose';
 import { Director, type DirectorSink } from './Director';
 import { buildFurniture, CommanderMemo, isOut } from './furniture';
 import { measureLabel } from './FurnitureLabels';
@@ -211,6 +211,8 @@ export class TableScene implements DirectorSink {
   // in the frame loop, re-resolving actors by id so a replaced actor is a no-op.
   private timers: { left: number; fn: () => void }[] = [];
   private reducedMotion = false;
+  /** The harness's own pose for the 3D table (`setPose`), over whatever the director shows. */
+  private heldPose: CameraPose | undefined;
   /** What the last `paint` drew from, so `frame` can skip a still table. */
   private painted: PaintedInputs | undefined;
   /** Raised by a change `needsPaint` can't see by comparing (dimming, the pile). */
@@ -541,7 +543,7 @@ export class TableScene implements DirectorSink {
     const placed = layoutKeyed(to, this.tableSpots(), size, links, this.rightInset, this.spreadStack,
       this.handFan.offset, this.shownHandOrder(), this.stackShown, this.renderer === '3d');
     const seats = seatLayouts(to);
-    const shot = this.director.cameraShot();              // §6.2: camera at start
+    const shot = this.shotNow();                          // §6.2: camera at start
     this.world.setCamera(shot, size);
     const moveByObj = new Map<Id, Extract<GameEvent, { k: 'move' }>>();
     for (const e of events) if (e.k === 'move') moveByObj.set(e.objectId, e);
@@ -651,7 +653,8 @@ export class TableScene implements DirectorSink {
     this.world.frame(0);
   }
 
-  frame(dtMs: number, shot: CameraShot): void {
+  frame(dtMs: number, directed: CameraShot): void {
+    const shot = this.posed(directed);
     for (const a of this.actors.values()) a.update(dtMs);
     for (const a of this.carouselActors.values()) a.update(dtMs);
     this.updatePress();  // touch long-press / swipe verdicts, before the drag pin can claim the move
@@ -1082,6 +1085,7 @@ export class TableScene implements DirectorSink {
     const top = state.stack[state.stack.length - 1];
     if (stackActor === undefined || top === undefined) return;
     const pile = centreOf(this.screenBounds(stackActor));
+    if (pile === undefined) return;
 
     // Source arrow (triggered/activated abilities): the source permanent → the
     // pile. The stackLink binds the ability's ephemeral id to its source; a spell's
@@ -1095,7 +1099,8 @@ export class TableScene implements DirectorSink {
     const srcActor = this.actorByObject(this.stackLinks.get(top.id));
     if (srcActor !== undefined && srcActor.placement.zone !== 'stack') {
       const col = srcActor.card !== undefined ? identityColor(srcActor.card) : TETHER_SOURCE;
-      this.tether(g, centreOf(this.screenBounds(srcActor)), pile, col, true);   // head at the pile
+      const from = centreOf(this.screenBounds(srcActor));
+      if (from !== undefined) this.tether(g, from, pile, col, true);   // head at the pile
     }
 
     // Target arrows: the pile → each chosen target (permanent, player, or — for a
@@ -1107,12 +1112,13 @@ export class TableScene implements DirectorSink {
   }
 
   /** The on-screen point of a stack item's target: a live actor's projected centre
-   *  (permanent or another stack card), else a player's projected placard. */
+   *  (permanent or another stack card), else a player's projected placard. Undefined
+   *  behind the eye. */
   private targetAnchor(id: Id, state: GameState): Point | undefined {
     const actor = this.actorByObject(id);
     if (actor !== undefined) return centreOf(this.screenBounds(actor));
     const seat = this.seatPoint(id, state);
-    return seat !== undefined ? this.world.toScreen(seat) : undefined;
+    return seat !== undefined ? this.onScreen(seat) : undefined;
   }
 
   /** One tether: a gently bowed line with an arrowhead at the pointed-at end. Drawn
@@ -1274,11 +1280,17 @@ export class TableScene implements DirectorSink {
     if (this.worldOver === key) this.worldOver = undefined;
   }
 
-  /** The box around a card's face on the screen, as last drawn. */
-  private screenBounds(actor: CardActor): ScreenAnchor {
+  /** The box around a card's face on the screen, as last drawn. Undefined when it has
+   *  none: not drawn yet, or behind the free camera's eye. */
+  private screenBounds(actor: CardActor): ScreenAnchor | undefined {
     if (actor.space === 'screen') return actor.bounds();
     const quad = this.world.cardQuad(actor.key);
-    return quad !== undefined ? quadBounds(quad) : { left: 0, top: 0, width: 0, height: 0 };
+    return quad !== undefined ? quadBounds(quad) : undefined;
+  }
+
+  /** The screen point of a table point; undefined behind the free camera's eye. */
+  private onScreen(p: Point): Point | undefined {
+    return this.world.scaleAt(p) > 0 ? this.world.toScreen(p) : undefined;
   }
 
   private orderFelt(keys: readonly string[]): void {
@@ -1294,18 +1306,19 @@ export class TableScene implements DirectorSink {
    *  crossing the world↔screen seam (a cast lifting off the hand, a draw sliding
    *  into it) stays visually continuous through the reparent (design §6.2). In 3D it
    *  keeps its turn too, all of it as rotation, since a card may lie facing another
-   *  seat. */
+   *  seat. Behind the free camera's eye there is nothing to continue from, so the card
+   *  starts where it is going. */
   private reproject(actor: CardActor, to: PlacedActor): void {
     const p = actor.pos;
     const rotation = this.renderer === '3d' ? actor.yawNow : 0;
     if (to.space === 'world') {
       const w = this.world.toWorld(p) ?? to.placement;
       const f = this.world.scaleAt(w);   // screen px per world unit here
-      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: actor.scaleNow / f }, 0);
+      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: f > 0 ? actor.scaleNow / f : to.placement.scale }, 0);
     } else {
-      const s = this.world.toScreen(p);
+      const s = this.onScreen(p) ?? to.placement;
       const f = this.world.scaleAt(p);
-      actor.seedCurrent({ x: s.x, y: s.y, rotation, scale: actor.scaleNow * f }, 0);
+      actor.seedCurrent({ x: s.x, y: s.y, rotation, scale: f > 0 ? actor.scaleNow * f : to.placement.scale }, 0);
     }
   }
 
@@ -1317,7 +1330,8 @@ export class TableScene implements DirectorSink {
     const world = this.zoneAnchorWorld(from, p.placement.ownerId, to);
     if (world === undefined) return undefined;
     if (p.space === 'screen') {
-      const s = this.world.toScreen(world);
+      const s = this.onScreen(world);
+      if (s === undefined) return undefined;
       const rotation = this.renderer === '3d' ? this.zoneFacing(from, p.placement.ownerId, to) : 0;
       return { x: s.x, y: s.y, rotation, scale: p.placement.scale };
     }
@@ -2043,17 +2057,24 @@ export class TableScene implements DirectorSink {
     if (this.feltOrder.includes(key)) this.orderFelt([...this.feltOrder.filter(k => k !== key), key]);
   }
 
+  /** The director's shot, or the harness's pose in its place. */
+  private posed(shot: CameraShot): CameraShot {
+    return this.heldPose === undefined ? shot : { ...shot, pose: this.heldPose };
+  }
+
+  private shotNow(): CameraShot { return this.posed(this.director.cameraShot()); }
+
   /** The table point under a screen point. Aimed first: between frames the director's
    *  camera may be ahead of the one last drawn with. */
   private tableAt(p: Point): Point | undefined {
-    this.world.setCamera(this.director.cameraShot(), this.size);
+    this.world.setCamera(this.shotNow(), this.size);
     return this.world.toWorld(p);
   }
 
   /** The screen point of a table point; aimed first, as `tableAt` is. */
-  private screenAt(p: Point): Point {
-    this.world.setCamera(this.director.cameraShot(), this.size);
-    return this.world.toScreen(p);
+  private screenAt(p: Point): Point | undefined {
+    this.world.setCamera(this.shotNow(), this.size);
+    return this.onScreen(p);
   }
 
   /** The §4.2 chalk line, redrawn each frame of a moved point drag: subject's
@@ -2064,7 +2085,8 @@ export class TableScene implements DirectorSink {
     if (d === undefined || !d.moved || d.mode !== 'point' || this.pointer === undefined) return;
     const actor = this.actors.get(d.key);
     if (actor === undefined) return;
-    this.tether(g, centreOf(this.screenBounds(actor)), this.pointer, d.color, true);
+    const from = centreOf(this.screenBounds(actor));
+    if (from !== undefined) this.tether(g, from, this.pointer, d.color, true);
   }
 
   /** Release. Cast mode: above the cast line → the same {object} answer a click
@@ -2288,10 +2310,12 @@ export class TableScene implements DirectorSink {
 
   /** Show the corner preview for a non-hand card and (re)arm its dismissal grace. */
   private showPreview(actor: CardActor): void {
+    const anchor = this.actorAnchor(actor);
+    if (anchor === undefined) return;
     if (this.previewActorKey !== actor.key) this.previewEarned = false;
     this.previewActorKey = actor.key;
     this.previewGrace = HOVER_GRACE_MS;
-    this.onObjectHover?.(actor.objectId, this.actorAnchor(actor));
+    this.onObjectHover?.(actor.objectId, anchor);
   }
 
   /** Hide the corner preview outright. */
@@ -2402,7 +2426,7 @@ export class TableScene implements DirectorSink {
   /** The on-screen rect of an actor's card face, for anchoring a DOM hover
    *  preview (§10 sceneToScreen). Composes layout with the live camera preset;
    *  world actors project through it, the screen-space hand does not. */
-  private actorAnchor(actor: CardActor): ScreenAnchor {
+  private actorAnchor(actor: CardActor): ScreenAnchor | undefined {
     return this.screenBounds(actor);
   }
 
@@ -2643,20 +2667,22 @@ export class TableScene implements DirectorSink {
   scene(): NightScene {
     const actors: SceneActor[] = [];
     for (const a of this.actors.values()) {
+      const screen = this.screenBounds(a);
       actors.push({
         key: a.key, objectId: a.objectId, zone: a.placement.zone, ownerId: a.placement.ownerId,
         x: a.pos.x, y: a.pos.y, faceUp: a.placement.faceUp, animating: a.animating,
-        screen: this.screenBounds(a),
+        ...(screen !== undefined && { screen }),
       });
     }
     const view = this.director?.cameraView() ?? { kind: 'table' as const };
-    const { preset, pose } = this.director?.cameraShot() ?? { preset: camera({ kind: 'table' }, this.size) };
+    const { preset, pose } = this.director !== undefined ? this.shotNow() : { preset: camera({ kind: 'table' }, this.size) };
     return {
       actors,
       placards: this.placards,
       stackShown: this.stackShown,
       pickAt: p => this.cardAt(p)?.key,
       toScreen: p => this.screenAt(p),
+      setPose: pose => { this.heldPose = pose && { ...pose, viewOffset: { x: 0, y: 0 } }; },
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling),
       camera: {
@@ -2723,9 +2749,9 @@ function readsByPanel(a: CardActor): boolean {
   return a.objectId !== undefined && a.placement.faceUp && !isHandCard(a);
 }
 
-/** The centre of an on-screen bounding box (a projected actor face). */
-function centreOf(b: ScreenAnchor): Point {
-  return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+/** The centre of an on-screen bounding box (a projected actor face), if there is one. */
+function centreOf(b: ScreenAnchor | undefined): Point | undefined {
+  return b && { x: b.left + b.width / 2, y: b.top + b.height / 2 };
 }
 
 /** The card a carousel entry renders: the real card when the state resolves
@@ -2739,8 +2765,8 @@ function carouselCard(e: CarouselEntry): Card {
 }
 
 /** Whether a screen-space point falls inside a projected actor's bounding box. */
-function anchorContains(b: ScreenAnchor, p: Point): boolean {
-  return p.x >= b.left && p.x <= b.left + b.width && p.y >= b.top && p.y <= b.top + b.height;
+function anchorContains(b: ScreenAnchor | undefined, p: Point): boolean {
+  return b !== undefined && p.x >= b.left && p.x <= b.left + b.width && p.y >= b.top && p.y <= b.top + b.height;
 }
 
 /** Which way a placed card faces on the 3D table. A card in a pile or a hand there

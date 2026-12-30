@@ -10,6 +10,8 @@
 //   npm run shoot -- --url http://localhost:5273/?demo
 //   npm run shoot -- --scenario creature-type-choice   # a scripted live board (needs `npm run scenario:up`)
 //   npm run shoot -- --renderer 3d                 # the 3D table (or 2d, the default)
+//   npm run shoot -- --renderer 3d --pose 1258,1400,2300,0,-45   # ...seen from x,y,z, turned
+//                                                  # by yaw,pitch in degrees (camera/pose.ts)
 //
 // If nothing is already serving the URL's port, a vite dev server is started for
 // the shot and torn down after; if a dev server is already up, it is reused. The
@@ -25,7 +27,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TABLE_ROOT = resolve(HERE, '..');
 
 function parseArgs(argv) {
-  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null, renderer: null };
+  const a = { url: 'http://localhost:5273/?demo', out: null, sizes: ['1600x900'], label: '', settle: 1200, waitActors: true, seat: null, scenario: null, renderer: null, pose: null };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = argv[i + 1];
     if (k === '--url') { a.url = v; i++; }
@@ -36,6 +38,7 @@ function parseArgs(argv) {
     else if (k === '--seat') { a.seat = Number(v); i++; }   // focus a seat (0=you..3) before shooting
     else if (k === '--scenario') { a.scenario = v; i++; }   // scenarios/<name>.yaml, via the live stack
     else if (k === '--renderer') { a.renderer = v; i++; }   // 2d (what the page does anyway) or 3d
+    else if (k === '--pose') { a.pose = v.split(',').map(Number); i++; }   // x,y,z,yaw,pitch; 3d only
     else if (k === '--no-wait') { a.waitActors = false; }
     else if (k === '--help' || k === '-h') { a.help = true; }
   }
@@ -54,8 +57,12 @@ if (args.renderer !== null) {
   // Appended by hand: URL.searchParams would rewrite a bare `?demo` as `?demo=`.
   if (args.renderer === '3d') args.url += `${args.url.includes('?') ? '&' : '?'}renderer=3d`;
 }
+if (args.pose !== null && (args.renderer !== '3d' || args.pose.length !== 5 || !args.pose.every(Number.isFinite))) {
+  console.error('[shoot] --pose is x,y,z,yaw,pitch (table units and degrees), with --renderer 3d');
+  process.exit(1);
+}
 if (args.help) {
-  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--renderer 2d|3d]');
+  console.log('usage: npm run shoot -- [--url U] [--size WxH[,WxH...]] [--out path.png] [--label name] [--settle ms] [--no-wait] [--scenario name] [--renderer 2d|3d] [--pose x,y,z,yaw,pitch]');
   process.exit(0);
 }
 
@@ -138,6 +145,14 @@ for (const size of args.sizes) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: String(seat + 1), bubbles: true }));
     }, args.seat);
     await page.waitForTimeout(700);   // let the manual-camera tween settle (CAMERA_MANUAL_MS)
+  }
+
+  if (args.pose !== null) {
+    await page.evaluate(([x, y, z, yaw, pitch]) => {
+      const rad = Math.PI / 180;
+      globalThis.__night.scene().setPose({ eye: { x, y, z }, yaw: yaw * rad, pitch: pitch * rad, fovY: 50 * rad });
+    }, args.pose);
+    await page.waitForTimeout(2500);   // some frames, slow without a GPU: the text is made sharp once it is still
   }
 
   const info = await page.evaluate(() => {

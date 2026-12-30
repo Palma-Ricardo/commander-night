@@ -72,9 +72,21 @@ export class Effects implements WorldEffects {
     for (const fx of this.list) if (fx.source !== undefined) yield fx.source;
   }
 
-  /** Project every effect for this frame's camera. */
+  /** Project every effect for this frame's camera. One with any point behind the eye is
+   *  not drawn: it has no shape there. */
   render(proj: Projector): void {
-    for (const fx of this.list) fx.render(proj);
+    for (const fx of this.list) {
+      let seen = true;
+      fx.render({
+        scaleAt: p => proj.scaleAt(p),
+        toScreen: p => {
+          if (proj.scaleAt(p) > 0) return proj.toScreen(p);
+          seen = false;
+          return { x: 0, y: 0 };
+        },
+      });
+      fx.node.visible = seen;
+    }
   }
 
   /** The corners of a card lying at `at` with its half extents, as a mesh takes them. */
