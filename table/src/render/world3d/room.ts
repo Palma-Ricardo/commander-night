@@ -12,6 +12,7 @@ import type { Vec3 } from '../../camera/pose';
 import { WORLD } from '../../layout/world';
 import { CPU_CANVAS } from '../canvas2d';
 import { ROOM } from './room-bounds';
+import { RoomModels, type ModelFiles } from './room-models';
 
 /** The wood under the felt: how high its top and its underside are, and how far it reaches
  *  past the felt all round. The top is just below the felt, so the two never share a depth. */
@@ -50,6 +51,7 @@ const linear = (color: number): Rgb => {
   const [r, g, b] = new Color(color).toRgbArray() as [number, number, number];
   return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
 };
+const LAMP_LIGHT = linear(LAMP_COLOR), SKY_LIGHT = linear(FILL.sky), GROUND_LIGHT = linear(FILL.ground);
 const smooth = (t: number): number => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 
 /** How much of the lamp the table keeps from a place: 0 in the open, 1 in its shadow. */
@@ -71,9 +73,8 @@ export function lightAt(at: Vec3, normal: Vec3): [number, number, number] {
   const direct = ((LAMP.y - ROOM.floorY) / far) ** 2 * slant * smooth((to.y / far - CONE) / (1 - CONE)) * (1 - shade);
   const above = (normal.y + 1) / 2;
   const fill = FILL.strength * (1 - UNDER_TABLE * shade);
-  const lamp = linear(LAMP_COLOR), sky = linear(FILL.sky), ground = linear(FILL.ground);
   const channel = (c: 0 | 1 | 2): number =>
-    direct * lamp[c] + fill * (sky[c] * above + ground[c] * (1 - above));
+    direct * LAMP_LIGHT[c] + fill * (SKY_LIGHT[c] * above + GROUND_LIGHT[c] * (1 - above));
   return [channel(0), channel(1), channel(2)];
 }
 
@@ -133,15 +134,18 @@ export interface RoomDeps {
   parent: Container3D;
   /** Ours to free. */
   images: RoomImages;
+  /** Where the furniture comes from. Without it the room is bare. */
+  files?: ModelFiles;
 }
 
 export class Room {
   readonly root: Container3D;
+  private readonly models?: RoomModels;
   private readonly images: RoomImages;
   private readonly materials: FlatMaterial[] = [];
   private readonly shapes: Geometry3D[] = [];
 
-  constructor({ parent, images }: RoomDeps) {
+  constructor({ parent, images, files }: RoomDeps) {
     this.images = images;
     this.root = new Container3D({ parent });
     const { floorY, ceilingY, minX, maxX, minZ, maxZ } = ROOM;
@@ -170,7 +174,12 @@ export class Room {
     for (const x of [inset, WORLD.w - inset - width]) for (const z of [inset, WORLD.h - inset - width]) {
       this.add('leg', plain, LEG_WOOD, boxFaces(vec(x, floorY, z), vec(x + width, bottom, z + width), [1, 8]));
     }
+    if (files !== undefined) this.models = new RoomModels(this.root, files, lightAt);
   }
+
+  /** The furniture is in, or what could not be loaded is left out. */
+  get ready(): Promise<void> { return this.models?.ready ?? Promise.resolve(); }
+  get loading(): boolean { return this.models?.loading ?? false; }
 
   private material(baseColorTexture?: Texture): FlatMaterial {
     const material = new FlatMaterial({ vertexColors: true, ...(baseColorTexture !== undefined && { baseColorTexture }) });
@@ -187,6 +196,7 @@ export class Room {
   /** Before the scene it is in. */
   destroy(): void {
     this.root.destroy({ children: true });
+    this.models?.destroy();
     for (const material of this.materials) material.destroy();
     for (const shape of this.shapes) shape.destroy(true);
     this.images.floor.destroy(true);

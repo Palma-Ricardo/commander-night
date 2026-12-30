@@ -32,3 +32,6 @@ logs/
 /db
 /bridge/db
 .stack/
+
+# Asset packs as downloaded; only the files in use are committed (table/public/models/, sounds/)
+/table/public/assets/*.zip

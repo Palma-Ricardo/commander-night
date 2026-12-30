@@ -22,6 +22,7 @@ export class World2D implements WorldRenderer {
   readonly view = new Container();
   readonly effects = new Effects();
   readonly sharpening = false;   // its text is drawn once, and scaled
+  readonly loading = false;
   // A baked felt texture mapped onto the table's four projected corners, so the whole
   // surface keystones (T4). The fine vertex grid keeps its gradients smooth.
   private readonly feltMesh = new PerspectiveMesh({ texture: Texture.WHITE, verticesX: 20, verticesY: 20 });

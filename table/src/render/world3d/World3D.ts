@@ -26,6 +26,7 @@ import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
 import { camera3d, tableToWorld3d } from './camera3d';
 import { CARD_STRIDE, CardView3D, SharedBakes, type Bake } from './cards';
 import { Room, type RoomImages } from './room';
+import type { ModelFiles } from './room-models';
 import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type UprightView } from './surfaces';
 
 /** Screen px drawn past every edge. The 3D view shows nothing outside its own rectangle,
@@ -46,6 +47,8 @@ export interface World3DTextures {
   bakeFelt(): Texture;
   /** Makes the images of the room around it, at the same time; the room frees them. */
   roomImages(): RoomImages;
+  /** The files of the room's furniture. Without them it has none. */
+  models?: ModelFiles;
   /** Makes a label's image at so many device px per text px, on the GPU already. It is
    *  ours to free too. */
   labelTexture(text: Text, resolution: number): Texture;
@@ -250,7 +253,10 @@ export class World3D implements WorldRenderer, UprightView {
   // ── the felt and the furniture ───────────────────────────────────────────────
 
   setFurniture(model: FurnitureModel): void {
-    this.room ??= new Room({ parent: this.view3d.root, images: this.textures.roomImages() });
+    this.room ??= new Room({
+      parent: this.view3d.root, images: this.textures.roomImages(),
+      ...(this.textures.models !== undefined && { files: this.textures.models }),
+    });
     if (this.felt === undefined) {
       const texture = this.textures.bakeFelt();
       const material = new FlatMaterial({ baseColorTexture: texture, alphaMode: 'blend' });
@@ -277,6 +283,8 @@ export class World3D implements WorldRenderer, UprightView {
   }
 
   get sharpening(): boolean { return this.queue === undefined || this.queue.length > 0; }
+
+  get loading(): boolean { return this.room?.loading ?? false; }
 
   /** Take note of how long the camera has stood still, and of a new pixel ratio. */
   private rest(dtMs: number): void {

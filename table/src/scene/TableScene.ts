@@ -2755,7 +2755,7 @@ export class TableScene implements DirectorSink {
   /** §12 scene accessor — real actor positions + the live camera for the harness.
    *  `animating` is the director's "board caught up" signal (§6.4), or a card
    *  sliding to a new spot, which the director knows nothing about, or text on the 3D
-   *  table that is still to be made sharp. */
+   *  table that is still to be made sharp, or its room's furniture still to come. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
     for (const a of this.actors.values()) {
@@ -2783,7 +2783,7 @@ export class TableScene implements DirectorSink {
       },
       animating: (this.director !== undefined && !this.director.settled)
         || [...this.actors.values()].some(a => a.placement.zone === 'battlefield' && a.travelling)
-        || (this.renderer === '3d' && this.world.sharpening),
+        || (this.renderer === '3d' && (this.world.sharpening || this.world.loading)),
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
         x: preset.x, y: preset.y, scale: preset.scale,

@@ -49,6 +49,8 @@ export interface WorldRenderer extends Projector {
   /** Text is still to be drawn again for the size it now has, so the picture will change
    *  though nothing moves. For the harness. */
   readonly sharpening: boolean;
+  /** Something that does not hold up play is still to arrive, and will change the picture. */
+  readonly loading: boolean;
   destroy(): void;
 }
 
