@@ -6,7 +6,8 @@
 
 import { Texture } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import { samePreset } from '../src/camera/camera';
+import { samePreset, sameShot } from '../src/camera/camera';
+import { poseOf } from '../src/camera/pose';
 import type { ActorPlacement } from '../src/layout/types';
 import { CardActor } from '../src/render/CardActor';
 import type { Projector } from '../src/scene/interaction';
@@ -105,5 +106,19 @@ describe('samePreset', () => {
     const p = { x: 1, y: 2, scale: 3, tilt: 4 };
     expect(samePreset(p, { ...p })).toBe(true);
     for (const k of ['x', 'y', 'scale', 'tilt'] as const) expect(samePreset(p, { ...p, [k]: 9 })).toBe(false);
+  });
+});
+
+describe('sameShot', () => {
+  const preset = { x: 1, y: 2, scale: 0.5, tilt: 0.1 };
+  const pose = poseOf(preset, { w: 1920, h: 1080 });
+
+  it('compares the presets, and the poses once either shot has one', () => {
+    expect(sameShot({ preset }, { preset: { ...preset } })).toBe(true);
+    expect(sameShot({ preset }, { preset: { ...preset, x: 9 } })).toBe(false);
+    expect(sameShot({ preset, pose }, { preset })).toBe(false);
+    expect(sameShot({ preset }, { preset, pose })).toBe(false);
+    expect(sameShot({ preset, pose }, { preset, pose: { ...pose } })).toBe(true);
+    expect(sameShot({ preset, pose }, { preset, pose: { ...pose, yaw: 1 } })).toBe(false);
   });
 });
