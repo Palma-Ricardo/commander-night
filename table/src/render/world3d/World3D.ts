@@ -11,20 +11,22 @@ import { FlatMaterial, PlaneGeometry, View3D } from '@pixi/3d';
 import { Container, type Text, type Texture, type TextureSource } from 'pixi.js';
 import { depthScaleAt, sameShot, screenToWorld, worldToScreen } from '../../camera/camera';
 import {
-  FAR, NEAR, poseOf, project, projectFace, unproject, type CameraPose, type CameraShot, type Projected,
+  FAR, NEAR, poseOf, project, projectFace, rayThrough, unproject,
+  type CameraPose, type CameraShot, type Projected, type Vec3,
 } from '../../camera/pose';
+import { corners, hitCard } from '../../camera/stance';
 import type { Point, Rect, Size } from '../../layout/types';
 import { WORLD } from '../../layout/world';
 import type { FurnitureModel } from '../../scene/furniture';
 import { rectContains, type Projector } from '../../scene/interaction';
-import { samePose, type CardPose } from '../card-pose';
+import { samePose, type CardLayer, type CardPose } from '../card-pose';
 import { Effects } from '../Effects';
 import { FREE_TREE } from '../free';
 import { CardOrder } from '../world/card-order';
 import { cardQuad, quadBounds, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
 import { camera3d, tableToWorld3d } from './camera3d';
-import { CARD_STRIDE, CardView3D, SharedBakes, type Bake } from './cards';
+import { CARD_STRIDE, CardView3D, floating, placed, SharedBakes, type Bake } from './cards';
 import { Room, type RoomImages } from './room';
 import type { ModelFiles } from './room-models';
 import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type UprightView } from './surfaces';
@@ -39,6 +41,11 @@ export const SETTLE_MS = 120;
 export const RASTER_BUDGET_MS = 3;
 
 const TABLE: Rect = { x: 0, y: 0, ...WORLD };
+/** Where each layer of cards starts in the painter's order. */
+const BAND: Record<CardLayer, number> = { 0: ORDER.cards, 1: ORDER.pile, 2: ORDER.hand, 3: ORDER.held };
+const HAND: CardLayer = 2;
+/** From there to the cards leaving that layer, over all that stay. */
+const LEAVING = 50_000;
 /** Leaves table points as they are. */
 const ON_TABLE: Projector = { toScreen: p => p, scaleAt: () => 1 };
 
@@ -66,6 +73,8 @@ const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
 
 export class World3D implements WorldRenderer, UprightView {
   readonly view = new Container();
+  readonly deep = true;
+  offersHand = true;
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
   readonly effects = new Effects(true);
   private readonly view3d: View3D;
@@ -73,16 +82,18 @@ export class World3D implements WorldRenderer, UprightView {
   private room?: Room;
   private felt?: { texture: Texture; material: FlatMaterial };
   private readonly furniture: SurfaceLayer;
-  /** Above the cards whatever their height, so no card can hide a life total. */
+  /** Above the cards on the table, so none of them can hide a life total. */
   private readonly placards: SurfaceLayer;
   private readonly cards = new Map<string, CardView3D>();
-  /** Its quads are where the cards lie on the table. */
+  /** Its quads are where the cards lie on the table; those in the air have none. */
   private readonly order = new CardOrder();
   private readonly bakes: SharedBakes;
   /** Cards drawn since their badges were last made sharp, and those of them drawn since
    *  the last frame, which may still be on the move. */
   private readonly unsharp = new Set<string>();
   private readonly justPut = new Set<string>();
+  /** The furniture was, since the last frame: the placards may be on the move likewise. */
+  private justSet = false;
   private shot: CameraShot = { preset: { x: 0, y: 0, scale: 1, tilt: 0 } };
   viewport: Size = { w: 1, h: 1 };
   /** The camera or the furniture has changed since the last `frame`. */
@@ -118,7 +129,7 @@ export class World3D implements WorldRenderer, UprightView {
   // ── cards ────────────────────────────────────────────────────────────────────
 
   putCard(key: string, pose: CardPose): void {
-    this.order.put(key, cardQuad(pose, { w: pose.texture.width, h: pose.texture.height }, ON_TABLE));
+    this.order.put(key, floating(pose) ? undefined : footprint(pose));
     let card = this.cards.get(key);
     // The scene puts every card when any of them moves. One that looks as it did is left
     // alone: drawing it again would take its badges off their whole pixels.
@@ -126,7 +137,9 @@ export class World3D implements WorldRenderer, UprightView {
     if (card === undefined) {
       card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);
       this.cards.set(key, card);
-      card.order(this.placeOf(key));
+      card.order(this.drawnAt(key, pose));
+    } else if (card.pose.layer !== pose.layer || card.pose.leaving !== pose.leaving) {
+      card.order(this.drawnAt(key, pose));
     }
     card.apply(pose, this);
     this.drawnIn.set(key, this.viewId);
@@ -154,27 +167,45 @@ export class World3D implements WorldRenderer, UprightView {
   }
 
   private applyOrder(): void {
-    for (const [key, card] of this.cards) card.order(this.placeOf(key));
+    for (const [key, card] of this.cards) card.order(this.drawnAt(key, card.pose));
   }
 
-  private placeOf(key: string): number { return ORDER.cards + CARD_STRIDE * this.order.indexOf(key); }
+  private drawnAt(key: string, { layer, leaving }: CardPose): number {
+    return leaving === undefined ? this.placeOf(key, layer) : this.placeOf(key, leaving) + LEAVING;
+  }
+
+  private placeOf(key: string, layer: CardLayer): number {
+    return BAND[layer] + CARD_STRIDE * this.order.indexOf(key);
+  }
 
   cardQuad(key: string): Quad | undefined {
-    const face = this.order.quad(key);
-    if (face === undefined) return undefined;
+    const card = this.cards.get(key);
+    if (card === undefined) return undefined;
     const { pose, viewport } = this;
+    if (floating(card.pose)) return this.faceQuad(corners(placed(card.pose)));
+    const face = this.order.quad(key)!;
     if (pose === undefined || face.every(p => this.scaleAt(p) > 0)) {
       return [this.toScreen(face[0]), this.toScreen(face[1]), this.toScreen(face[2]), this.toScreen(face[3])];
     }
-    const seen = projectFace(pose, viewport, face.map(p => tableToWorld3d(p)));
-    if (seen.length === 0) return undefined;
-    const { left, top, width, height } = quadBounds(seen);
-    const right = left + width, bottom = top + height;
-    return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+    return boxQuad(projectFace(pose, viewport, face.map(p => tableToWorld3d(p))));
   }
 
-  /** On the table, where a card has a shape even if part of it is behind the eye. */
+  /** Of a face in space, cut at the eye like the rest. */
+  private faceQuad(face: readonly [Vec3, Vec3, Vec3, Vec3]): Quad | undefined {
+    const { standing, viewport } = this;
+    const [tl, tr, br, bl] = face.map(p => {
+      const seen = project(standing, viewport, p);
+      return seen === undefined ? undefined : { x: seen.x, y: seen.y };
+    });
+    if (tl !== undefined && tr !== undefined && br !== undefined && bl !== undefined) return [tl, tr, br, bl];
+    return boxQuad(projectFace(standing, viewport, face));
+  }
+
+  /** The cards in the air first, in space. Then on the table, where a card has a shape
+   *  even if part of it is behind the eye. */
   pick(screen: Point): WorldHit | undefined {
+    const [above] = this.floatingAt(screen);
+    if (above !== undefined) return { kind: 'card', key: above };
     const at = this.toWorld(screen);
     if (at === undefined) return undefined;
     const key = this.order.topAt(at);
@@ -184,7 +215,23 @@ export class World3D implements WorldRenderer, UprightView {
 
   cardsAt(screen: Point): string[] {
     const at = this.toWorld(screen);
-    return at === undefined ? [] : this.order.allAt(at);
+    return [...this.floatingAt(screen), ...(at === undefined ? [] : this.order.allAt(at))];
+  }
+
+  /** The cards in the air at a screen point, as drawn: the top one first. */
+  private floatingAt(screen: Point): string[] {
+    const { standing } = this;
+    const ray = rayThrough(standing, this.viewport, screen);
+    return [...this.cards]
+      .filter(([, { pose }]) => {
+        if (!floating(pose)) return false;
+        const hit = hitCard(placed(pose), standing.eye, ray);
+        // The back of a hand card offers nothing, and what is behind it may.
+        return hit !== undefined && (pose.layer !== HAND || (hit.front && this.offersHand));
+      })
+      .map(([key, { pose }]) => ({ key, place: this.drawnAt(key, pose) }))
+      .sort((a, b) => b.place - a.place)
+      .map(({ key }) => key);
   }
 
   // ── the camera ───────────────────────────────────────────────────────────────
@@ -254,7 +301,7 @@ export class World3D implements WorldRenderer, UprightView {
 
   setFurniture(model: FurnitureModel): void {
     this.room ??= new Room({
-      parent: this.view3d.root, images: this.textures.roomImages(),
+      parent: this.view3d.root, images: this.textures.roomImages(), now: () => this.textures.now(),
       ...(this.textures.models !== undefined && { files: this.textures.models }),
     });
     if (this.felt === undefined) {
@@ -265,6 +312,7 @@ export class World3D implements WorldRenderer, UprightView {
     }
     this.furniture.set(model.shapes, model.labels);
     this.placards.set(model.placardShapes, model.placardLabels);
+    this.justSet = true;
     this.queue = undefined;
     this.stale = true;
   }
@@ -315,15 +363,16 @@ export class World3D implements WorldRenderer, UprightView {
         this.queue.shift()!.raster();
         if (this.textures.now() - start >= RASTER_BUDGET_MS) break;
       }
-      // Cards just put may still be on the move: see about them in the next frame.
-      if (this.justPut.size > 0) this.queue = undefined;
+      // What was just put may still be on the move: see about it in the next frame.
+      if (this.justPut.size > 0 || this.justSet) this.queue = undefined;
     }
     this.justPut.clear();
+    this.justSet = false;
   }
 
   /** From the middle of the screen out, as that is where a player points the camera. */
   private softImages(): SoftImage[] {
-    const all = [...this.furniture.soft(this), ...this.placards.soft(this)];
+    const all = [...this.furniture.soft(this), ...(this.justSet ? [] : this.placards.soft(this))];
     for (const key of this.unsharp) {
       if (this.justPut.has(key)) continue;
       const soft = this.cards.get(key)?.soft(this) ?? [];
@@ -340,7 +389,9 @@ export class World3D implements WorldRenderer, UprightView {
 
   *texturesInUse(): Iterable<TextureSource> {
     yield* this.effects.sources();
-    for (const card of this.cards.values()) yield card.texture.source;
+    for (const card of this.cards.values()) {
+      for (const texture of card.textures) yield texture.source;
+    }
   }
 
   destroy(): void {
@@ -355,4 +406,19 @@ export class World3D implements WorldRenderer, UprightView {
     this.felt?.texture.destroy(true);
     this.tile.destroy();
   }
+}
+
+/** Where a lying card is on the table. It looks the same after half a turn, so only what is
+ *  over that counts of its facing: a card at rest keeps the 2D table's corners. */
+function footprint(pose: CardPose): Quad {
+  const { width: w, height: h } = pose.texture;
+  return cardQuad({ ...pose, facing: pose.facing % Math.PI }, { w, h }, ON_TABLE);
+}
+
+/** The box around an outline; nothing around an empty one. */
+function boxQuad(outline: readonly Point[]): Quad | undefined {
+  if (outline.length === 0) return undefined;
+  const { left, top, width, height } = quadBounds(outline);
+  const right = left + width, bottom = top + height;
+  return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
 }

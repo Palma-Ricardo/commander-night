@@ -7,6 +7,11 @@
  *  0.33 is the accepted starting point; Ricardo expects to tune toward 0.25. */
 export const CAST_THRESHOLD = 0.33;
 
+/** How far past the top of the hand's band (px) the pointer takes a dragged hand card
+ *  before it becomes a card of the 3D table, and how far back before it is a hand card on
+ *  the screen again. */
+export const SWAP_HYSTERESIS_PX = 12;
+
 /** Pointer travel (px) before a press on a hand card becomes a drag rather
  *  than a click. Below this, the press stays an ordinary click-to-cast. */
 export const DRAG_SLOP_PX = 6;
@@ -17,6 +22,14 @@ export const HOVER_DWELL_MS = 350;
 
 /** How long a not-cast card takes to slide back into the fan (ms). */
 export const DRAG_HOME_MS = 180;
+
+/** How long the hand's row takes to fade out while the free camera is held, and to come
+ *  back after (ms). */
+export const ROW_FADE_MS = 150;
+
+/** How long the hand's fan on the 3D table takes to appear with the free camera, and to go
+ *  with it (ms). */
+export const FAN_FADE_MS = 150;
 
 /** How long a carousel scroll, a hand-fan scroll, or the hand making room for a
  *  dragged card settles (ms). */

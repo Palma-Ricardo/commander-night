@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { View3D, type FlatMaterial, type Mesh3D } from '@pixi/3d';
 import { RendererType, Text, Texture, TextureSource, type Application, type Renderer } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
+import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
@@ -34,7 +35,7 @@ const VP: Size = { w: 1600, h: 900 };
 const image = (w = 200, h = 280): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
 
 const pose = (over: Partial<CardPose> = {}): CardPose => ({
-  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 },
+  x: 600, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
   texture: image(), tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
   chrome: { counters: [], tapped: false, faceDown: false }, ...over,
 });

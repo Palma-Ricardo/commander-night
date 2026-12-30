@@ -205,8 +205,13 @@ export class CardTextures {
   inUse?: () => ReadonlySet<TextureSource>;
 
   /** Smooth faces for the 3D table, which draws them small and at a slant. Set before any
-   *  face is made; the 2D table samples them plainly. */
+   *  face is made; whatever is drawn on the screen itself samples them plainly. */
   mipmaps = false;
+
+  /** Another cache of the same cards, whose portrait is shown while this one's own is still
+   *  decoding, rather than the text frame. Both must know what is drawn (`inUse`), as each
+   *  evicts its own. */
+  lender?: CardTextures;
 
   constructor(private readonly renderer: Renderer, private readonly resolver: ScryfallResolver) {}
 
@@ -258,7 +263,7 @@ export class CardTextures {
       }
       // Table-logical text frame as the transient fallback: a detail-sized frame is
       // 488×680 at resolution 1 and would render oversized until the art decodes.
-      return this.frameFace(card, 'table');
+      return this.lent(artUrl) ?? this.frameFace(card, 'table');
     }
 
     if (tier === 'artbox') {
@@ -284,7 +289,13 @@ export class CardTextures {
       if (hit !== undefined) return hit;
       this.ensureArt(artUrl);
     }
-    return this.frameFace(card, 'table');
+    return this.lent(artUrl) ?? this.frameFace(card, 'table');
+  }
+
+  /** The lender's portrait, of either tier as both have the same size, if it has one now. */
+  private lent(url: string | undefined): Texture | undefined {
+    if (url === undefined) return undefined;
+    return this.lender?.art.get(url) ?? this.lender?.detailArt.get(url);
   }
 
   /** Art (or text frame) + ability plate, baked once per ability id. Keyed by

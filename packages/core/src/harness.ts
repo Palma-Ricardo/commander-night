@@ -114,8 +114,13 @@ export interface SceneActor {
   /** The card face's on-screen rect, CSS px (table client only); absent when it has none,
    *  as behind the free camera's eye — `x`/`y` are
    *  world coords for felt actors, so a touch test taps through this instead, and
-   *  can aim at the visible strip of an overlapped hand card. */
+   *  can aim at the visible strip of an overlapped hand card. For a card of the stack on
+   *  the 3D table, that of the pile on the screen, also while it waits past the right edge. */
   screen?: { left: number; top: number; width: number; height: number };
+  /** The same for its second drawing, on the 3D table: a card of the stack as it lies in the
+   *  pile at the center, one of my hand as it floats in the fan at my edge, whose `screen` is
+   *  that of the row. Absent for a card that is drawn once, as my hand is at any preset view. */
+  world?: { left: number; top: number; width: number; height: number };
   /** the director is mid-animation on this actor (table client only). */
   animating: boolean;
 }

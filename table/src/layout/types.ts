@@ -5,6 +5,8 @@
 // Transform/ActorPlacement from here for its own use.
 
 import type { Card, Id, Zone } from '@night/core';
+import type { Stance } from '../camera/stance';
+import type { CardLayer } from '../render/card-pose';
 
 export interface Size { w: number; h: number }
 
@@ -37,6 +39,10 @@ export interface ActorPlacement extends Transform {
    *  has none: its printed box already is what resolves. `label` is the gilt header
    *  ("ABILITY" / "MODE"); `lines` the body (empty ⇒ header only). */
   stackEffect?: { label: string; lines: string[] };
+  /** How the card is held on the 3D table; absent, it lies on the felt (`LYING`). */
+  stance?: Stance;
+  /** What the card is part of, for what is drawn over what there; absent, 0. */
+  layer?: CardLayer;
 }
 
 /** Which coordinate space a placement lives in (design §7.1). World actors are

@@ -3,6 +3,7 @@
 // 2D canvas). Pixi-free but for the Texture type, so poses are tested in node.
 
 import type { Texture } from 'pixi.js';
+import type { Stance } from '../camera/stance';
 import type { ActorPlacement } from '../layout/types';
 
 /** The overlays a card wears. A new object whenever any of it (or the texture size
@@ -37,7 +38,13 @@ export interface HighlightSpec {
   fill: number;
 }
 
-export interface CardPose {
+/** What the card is part of, for what is drawn over what on the 3D table: 0 the table,
+ *  1 the stack's pile, 2 the hand, 3 the pointer. Over 0 it is in the air: drawn over the
+ *  placards, and pointed at in space. */
+export type CardLayer = 0 | 1 | 2 | 3;
+
+/** With the 3D table's `height`, `yaw` and `pitch`, which 2D ignores: there every card lies. */
+export interface CardPose extends Stance {
   /** Center in table coordinates (or screen, for a screen-space card), with every
    *  offset folded in except `lift`. */
   x: number; y: number;
@@ -49,11 +56,19 @@ export interface CardPose {
   scale: number;
   /** Scale without the hover growth. The halo and glow are sized from it. */
   restScale: number;
-  /** Height above the table, in table units. 2D draws it as a shift up. */
+  /** A slide toward the far edge, in table units, that looks like a hop from above. No
+   *  height: that is `height`. */
   lift: number;
   /** Squash on landing, on the card's own axes. */
   stretch: { x: number; y: number };
+  layer: CardLayer;
+  /** The layer it has just left for the table, until it lands: it is still drawn there, and
+   *  over all that stayed. Pointed at, one from the pile is on the table already; one that
+   *  was in the pointer's hold or the hand is still high in the air. */
+  leaving?: CardLayer;
   texture: Texture;
+  /** Drawn on the reverse on the 3D table. Without it nothing is seen from behind. */
+  back?: Texture;
   tint: number;
   /** Opacity of the whole card, halo and all: seat dimming, a fan's faded ends. */
   alpha: number;
@@ -66,7 +81,7 @@ export interface CardPose {
   chrome: CardChrome;
 }
 
-/** Whether two poses look the same. Every field counts; the texture and the chrome are
+/** Whether two poses look the same. Every field counts; the textures and the chrome are
  *  compared by identity, which is what changes when they do. */
 export function samePose(a: CardPose, b: CardPose): boolean {
   const { stretch: sa, glow: ga, highlight: ha, ...restA } = a;

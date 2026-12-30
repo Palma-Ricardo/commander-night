@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StackItem } from '@night/core';
 import {
-  handBandHeight, handFanAlphaAt, handSlotAt, layoutHandFan, layoutScreen, stackAnchor, stackEffectText, stackGutterWidth,
+  handBandHeight, handFanAlphaAt, handSlotAt, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, stackEffectText, stackGutterWidth,
 } from '../src/layout/screen';
 import { cid, fourSeats, mkCard, mkPlayer, mkState, SUPPORTED_VIEWPORTS } from './helpers';
 
@@ -34,6 +34,29 @@ describe('handBandHeight', () => {
 });
 
 const hand = (placed: ReturnType<typeof layoutScreen>) => placed.filter(p => p.placement.zone === 'hand');
+
+describe('overSwapLine', () => {
+  const VP = { w: 1600, h: 900 };   // the band's top is at 702
+  /** Which side a pointer that goes through these heights is taken to be on, after each. */
+  const path = (from: boolean, ...ys: number[]): boolean[] => {
+    let over = from;
+    return ys.map(y => (over = overSwapLine(y, VP, over)));
+  };
+
+  it('is crossed a little past it, both ways', () => {
+    expect(path(false, 703, 691, 689, 702, 713, 715, 702, 691)).toEqual([false, false, true, true, true, false, false, false]);
+  });
+
+  it('is not crossed again by a pointer that shakes where it crossed', () => {
+    const shake = (y: number): number[] => Array.from({ length: 20 }, (_, i) => y + (i % 2 === 0 ? -1 : 1));
+    for (const y of [690, 702, 714]) {
+      for (const from of [false, true]) {
+        const seen = [from, ...path(from, ...shake(y))];
+        expect(seen.filter((over, i) => i > 0 && over !== seen[i - 1]).length, `${y} from ${from}`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+});
 
 describe('layoutScreen (the hand)', () => {
   it('places one screen actor per hand card, face up, keyed by id', () => {

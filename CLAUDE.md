@@ -78,11 +78,14 @@ npm run e2e:scenarios             # the scenario specs (e2e/scenarios/, helpers 
 npm run e2e:scenarios:3d          # the same specs on the 3D table; NIGHT_RENDERER=3d does it for any e2e run,
                                   # and a page that fell back to 2D fails
 npm run e2e:parity                # the same boards shot in 2D and 3D: e2e/artifacts/e4a-parity-*.png,
-                                  # and the free camera and a far seat in 3D alone: e4b-*.png
+                                  # and in 3D alone the free camera and a far seat (e4b-*.png), the pile,
+                                  # the hand on the table and a held card (e4c-*.png)
 
 # The 3D table (E4, not the default yet): add ?renderer=3d to any table URL (&renderer=3d after ?scenario=…).
 # Free camera, 3D only: hold the right mouse button to look around; WASD moves and the wheel dollies only
 # while it is held. Letting go leaves the camera there; Esc returns.
+# The stack is a pile at the table's center, and the screen pile is its mirror. Your hand also floats at
+# your edge of the table, but only with the free camera; the row on the screen is always the hand.
 ```
 
 ## Hard constraints

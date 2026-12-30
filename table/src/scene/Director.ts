@@ -24,7 +24,7 @@ import type { GameEvent, GameState } from '@night/core';
 import { seatOfPlayer } from '../layout/world';
 import type { Size } from '../layout/types';
 import {
-  acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
+  acrossSeat, camera, isLeftSeat, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import {
   blendPose, CAMERA_SWING_MS, poseOf, seatPose, turnBetween, type CameraPose, type CameraShot,
@@ -61,12 +61,17 @@ const CAMERA_FOLLOW_MS = 340;
 const DROP_THRESHOLD = 3;           // backlog past which we snap all but the newest
 const MIN_STEP_MS = 90;             // durations never scale below this while animating
 const DEFAULT_FLUSH_MS = 400;       // §6.4 budgeted-flush cap
+/** Screen px (see `placardRoom`). The placard goes up to 57 px under the panel without it,
+ *  from 1280×720 to 1600×900. */
+const PLACARD_ROOM = 72;
 
 export interface DirectorOpts {
   viewport?: Size;
   reducedMotion?: boolean;          // prefers-reduced-motion → every move is a cut
   /** The turn a display seat is viewed with, in radians (3D only); 0 is from my side. */
   facing?: (seat: number) => number;
+  /** The placards slide apart while a spell is on the stack (3D only). */
+  placardsSlide?: boolean;
 }
 
 const ease = (t: number): number => 1 - (1 - t) ** 3;
@@ -76,6 +81,7 @@ const easeInOut = (t: number): number => t * t * (3 - 2 * t);
 export class Director {
   private readonly controller: CameraController;
   private readonly facing: (seat: number) => number;
+  private readonly placardsSlide: boolean;
   // The two independent reasons to frame the whole table for combat (§7.3): attacks
   // standing on the board, and a declaration this seat is being asked to make. Kept
   // apart so neither can clear the other's hold.
@@ -120,6 +126,7 @@ export class Director {
     this.viewport = opts.viewport ?? { w: 1920, h: 1080 };
     this.reducedMotion = opts.reducedMotion ?? false;
     this.facing = opts.facing ?? (() => 0);
+    this.placardsSlide = opts.placardsSlide ?? false;
     this.controller = new CameraController(this.facing);
     this.camFrom = camera(TABLE_VIEW, this.viewport, this.cameraInset());
     this.camTo = this.camFrom;
@@ -211,9 +218,9 @@ export class Director {
     const after = this.controller.view();
     // The pile filling or emptying re-frames the same view (#9): the table slides
     // clear of the stack while a spell is on it, and spreads back when it resolves.
-    const inset = this.cameraInset();
+    const inset = this.cameraInset() + this.placardRoom();
     this.stackSize = state.stack.length;
-    const gutterMoved = this.cameraInset() !== inset;
+    const gutterMoved = this.cameraInset() + this.placardRoom() !== inset;
     if (sameView(before, after) && !gutterMoved) return;
     // The camera glides on its own clock (§7.3, CAMERA_FOLLOW_MS), decoupled from the
     // step animation: a turn change eases in even when the state step itself is a cut
@@ -230,10 +237,23 @@ export class Director {
     return this.rightInset + (this.stackShown ? stackGutterWidth(this.viewport, this.stackSize) : 0);
   }
 
+  /** What a view of a left seat leaves free beside the open log on top of that, for the
+   *  placard that slides toward the viewport panel there. The pile on the screen, while it
+   *  is shown, has made more room than this already. */
+  private placardRoom(): number {
+    return this.placardsSlide && this.stackSize > 0 && !this.stackShown && this.rightInset > 0 ? PLACARD_ROOM : 0;
+  }
+
+  /** The preset for `view`, framed beside all that. */
+  private framed(view: CameraView): CameraPreset {
+    const room = view.kind === 'seat' && isLeftSeat(view.seat) ? this.placardRoom() : 0;
+    return camera(view, this.viewport, this.cameraInset() + room);
+  }
+
   /** Retarget the camera, tweening from its current interpolated preset. A 0
    *  duration (or reduced motion, or a game/first change) cuts. */
   private moveCameraTo(view: CameraView, durationMs: number): void {
-    const to = camera(view, this.viewport, this.cameraInset());
+    const to = this.framed(view);
     const wasTurned = this.turned !== undefined;
     if (durationMs <= 0 || this.reducedMotion) {
       this.turned = this.turnedTo(view, true);
@@ -257,7 +277,7 @@ export class Director {
   private turnedTo(view: CameraView, cut: boolean): Director['turned'] {
     const facing = view.kind === 'seat' ? this.facing(view.seat) : 0;
     if (view.kind === 'table' || facing === 0) return undefined;
-    const to = camera(seatView(acrossSeat(view.seat)), this.viewport, this.cameraInset());
+    const to = this.framed(seatView(acrossSeat(view.seat)));
     return { from: cut || this.turned === undefined ? to : this.eased(this.turned), to, facing };
   }
 

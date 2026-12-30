@@ -4,6 +4,7 @@
 import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import type { Card } from '@night/core';
+import { LYING, type Stance } from '../src/camera/stance';
 import type { ActorPlacement } from '../src/layout/types';
 import { TAP_ANGLE } from '../src/layout/world';
 import { CardActor, handHoverLift } from '../src/render/CardActor';
@@ -31,6 +32,7 @@ describe('CardActor.pose', () => {
     const texture = mkTexture();
     expect(actorAt(at(), bear, texture).pose()).toEqual({
       x: 300, y: 400, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0,
+      height: 0, yaw: 0, pitch: -Math.PI / 2, layer: 0,
       stretch: { x: 1, y: 1 }, texture, tint: 0xffffff, alpha: 1, fade: 1, flash: 0,
       glow: undefined, highlight: undefined,
       chrome: { pt: '2/2', ptEdge: identityColor(bear), counters: [], tapped: false, faceDown: false, stackEffect: undefined },
@@ -144,5 +146,208 @@ describe('CardActor.pose', () => {
     actor.setTexture(texture);
     expect(actor.pose().chrome.counters).toEqual(['1× charge']);
     expect(actor.needsRender).toBe(true);
+  });
+});
+
+const DEG = Math.PI / 180;
+const FRAME = 10;   // ms
+
+/** The poses of `ms` milliseconds of frames, `before` run ahead of each. */
+function film(actor: CardActor, ms: number, before: (frame: number) => void = () => {}) {
+  return Array.from({ length: ms / FRAME }, (_, i) => {
+    before(i + 1);
+    actor.update(FRAME);
+    return actor.pose();
+  });
+}
+
+describe('CardActor stance', () => {
+  const HELD: Stance = { height: 75, yaw: 0, pitch: -75 * DEG };
+
+  it('a card stands up along the tween, on the same curve as its place', () => {
+    const actor = actorAt(at({ x: 0 }));
+    actor.animateTo(at({ x: 100, stance: HELD, layer: 2 }), 200);
+    expect(actor.pose()).toMatchObject({ ...LYING, layer: 2 });   // over the rest from the first frame
+    let last = actor.pose();
+    for (const pose of film(actor, 200)) {
+      expect(pose.height).toBeGreaterThan(last.height);
+      expect(pose.pitch).toBeGreaterThan(last.pitch);
+      expect(pose.yaw).toBe(0);
+      expect(pose.height).toBeCloseTo(0.75 * pose.x, 9);
+      expect(pose.pitch).toBeCloseTo((-90 + 0.15 * pose.x) * DEG, 9);
+      last = pose;
+    }
+    expect(last).toMatchObject(HELD);
+    expect(actor.stanceNow).toEqual(HELD);
+    expect(actor.animating).toBe(false);
+
+    actor.animateTo(at({ x: 0 }), 200);
+    expect(actor.pose()).toMatchObject({ ...HELD, layer: 0 });
+    film(actor, 200);
+    expect(actor.stanceNow).toEqual(LYING);
+  });
+
+  it('a card on its way to the table remembers the layer it left, until it lands', () => {
+    const actor = actorAt(at({ x: 0, layer: 1 }));
+    expect(actor.pose().leaving).toBeUndefined();
+    actor.animateTo(at({ x: 100 }), 200);
+    for (const pose of film(actor, 200).slice(0, -1)) expect(pose).toMatchObject({ layer: 0, leaving: 1 });
+    expect(actor.pose()).not.toHaveProperty('leaving');
+
+    actor.animateTo(at({ x: 0, layer: 1 }), 200);
+    expect(actor.pose()).not.toHaveProperty('leaving');
+    film(actor, 200);
+    actor.animateTo(at({ x: 100 }), 200);
+    film(actor, 100);
+    actor.animateTo(at({ x: 200 }), 200);                  // sent elsewhere in the air
+    actor.follow(at({ x: 210 }));
+    expect(actor.pose()).toMatchObject({ layer: 0, leaving: 1 });
+    actor.snapTo(at({ x: 100 }));
+    expect(actor.pose()).not.toHaveProperty('leaving');
+  });
+
+  it('yaw goes the short way round', () => {
+    const actor = actorAt(at({ stance: { ...LYING, yaw: 3 } }));
+    actor.animateTo(at({ stance: { ...LYING, yaw: -3 } }), 200);
+    let last = 3, turned = 0;
+    for (const { yaw } of film(actor, 200)) {
+      expect(Math.cos(yaw)).toBeLessThanOrEqual(Math.cos(3) + 1e-12);   // near ±π throughout
+      turned += Math.abs(Math.atan2(Math.sin(yaw - last), Math.cos(yaw - last)));
+      last = yaw;
+    }
+    expect(turned).toBeCloseTo(2 * Math.PI - 6, 9);
+    expect(last).toBe(-3);
+  });
+
+  it('snapTo and seedCurrent set it at once; a seed without one keeps it', () => {
+    const actor = actorAt(at({ stance: HELD }));
+    expect(actor.pose()).toMatchObject(HELD);
+    actor.seedCurrent({ x: 1, y: 2, rotation: 0, scale: 1 });
+    expect(actor.stanceNow).toEqual(HELD);
+    const other = { height: 9, yaw: 1, pitch: -1 };
+    actor.seedCurrent({ x: 1, y: 2, rotation: 0, scale: 1 }, 0, other);
+    expect(actor.stanceNow).toEqual(other);
+    actor.snapTo(at());
+    expect(actor.stanceNow).toEqual(LYING);
+  });
+});
+
+describe('CardActor.follow', () => {
+  it('mid-tween it arrives on time, and no frame goes further than the target did', () => {
+    const start = at({ x: 0, y: 0 });
+    const goal = (moved: number) => at({
+      x: 100 + moved, y: 0, stance: { height: 50 + moved, yaw: 1 + moved / 100, pitch: -1 + moved / 100 },
+    });
+    const plain = actorAt(start);
+    plain.animateTo(goal(0), 200);
+    const steps = film(plain, 200);
+    const actor = actorAt(start);
+    actor.animateTo(goal(0), 200);
+    const poses = film(actor, 200, frame => {
+      expect(actor.animating).toBe(true);
+      actor.follow(goal(2 * frame));
+    });
+
+    poses.forEach((pose, i) => {
+      const moved = pose.x - (poses[i - 1]?.x ?? 0);
+      const plainly = steps[i]!.x - (steps[i - 1]?.x ?? 0);
+      expect(moved).toBeGreaterThan(0);
+      expect(moved).toBeLessThanOrEqual(plainly + 2 + 1e-9);
+    });
+    expect(actor.animating).toBe(false);
+    expect(actor.pos.x).toBeCloseTo(140, 9);
+    expect(actor.stanceNow).toEqual(goal(40).stance);
+  });
+
+  it('ends in the same place at any frame rate', () => {
+    // The target moves with time, 0.2 a ms, as the camera does.
+    const run = (dt: number) => {
+      const actor = actorAt(at({ x: 0 }));
+      actor.animateTo(at({ x: 100 }), 240);
+      for (let t = dt; t <= 120; t += dt) { actor.follow(at({ x: 100 + 0.2 * t })); actor.update(dt); }
+      return actor.pos.x;
+    };
+    expect(run(8)).toBeCloseTo(run(24), 9);
+    expect(run(8)).toBeCloseTo(100 * 0.875 + 24, 9);
+  });
+
+  it('a half turn keeps the side it set out on while its target moves', () => {
+    for (const by of [0.01, -0.01]) {
+      const actor = actorAt(at());
+      actor.animateTo(at({ stance: { ...LYING, yaw: Math.PI } }), 200);
+      let last = 0;
+      for (const { yaw } of film(actor, 190, frame =>
+        actor.follow(at({ stance: { ...LYING, yaw: Math.PI + by * frame } })))) {
+        expect(Math.abs(yaw - last)).toBeLessThan(0.5);
+        last = yaw;
+      }
+      expect(last).toBeGreaterThan(2.9);
+    }
+  });
+
+  it('a target whose yaw wraps does not turn the card round', () => {
+    const actor = actorAt(at({ stance: { ...LYING, yaw: 3 } }));
+    actor.animateTo(at({ stance: { ...LYING, yaw: 3.1 } }), 200);
+    actor.update(100);
+    actor.follow(at({ stance: { ...LYING, yaw: -3.1 } }));   // 0.083 further on
+    expect(actor.stanceNow.yaw).toBeCloseTo(3.0875 + 2 * Math.PI - 6.2, 9);
+    actor.update(100);
+    expect(actor.stanceNow.yaw).toBe(-3.1);
+  });
+
+  it('at rest it is there at once', () => {
+    const actor = actorAt(at());
+    const stance = { height: 6, yaw: 2, pitch: -1 };
+    actor.follow(at({ x: 7, y: 8, rotation: 0.1, scale: 0.7, stance, layer: 1 }));
+    expect(actor.pose()).toMatchObject({ x: 7, y: 8, rotation: 0.1, scale: 0.7, ...stance, layer: 1 });
+    expect(actor.animating).toBe(false);
+  });
+
+  it('a smaller target mid-tween never makes the card less than nothing', () => {
+    const actor = actorAt(at({ scale: 0.1 }));
+    actor.animateTo(at({ scale: 1 }), 200);
+    actor.update(FRAME);
+    actor.follow(at({ scale: 0.2 }));
+    for (const { scale } of film(actor, 190)) expect(scale).toBeGreaterThan(0.1);
+    expect(actor.scaleNow).toBeCloseTo(0.2, 9);
+  });
+});
+
+describe('CardActor.wear', () => {
+  it('a mirror takes the look and the identity, and keeps its own place', () => {
+    const stackEffect = { label: 'ABILITY', lines: ['Draw a card.'] };
+    const from = actorAt(at({ zone: 'stack', stackEffect }), bear);
+    from.setHighlight({ color: 0x7aa2f7, selected: true });
+    from.clickable = true;
+    from.sparkGlow(0x00ff00, 100);
+    const mirror = new CardActor('m', undefined, mkTexture());
+    mirror.snapTo(at({ x: 9, zone: 'stack', faceUp: false }));
+
+    const alike = () => {
+      const { texture, highlight, glow, chrome } = from.pose();
+      expect(mirror.pose()).toMatchObject({ x: 9, highlight, glow, chrome });
+      expect(mirror.pose().texture).toBe(texture);
+    };
+    mirror.wear(from);
+    alike();
+    expect(mirror).toMatchObject({ card: bear, objectId: 'id', clickable: true });
+    for (const actor of [from, mirror]) { actor.update(100); actor.update(100); }   // past the hold: both fade alike
+    expect(from.pose().glow!.amount).toBeLessThan(1);
+    alike();
+
+    from.setHighlight(undefined);
+    from.clickable = false;
+    from.update(1000);
+    mirror.wear(from);
+    expect(mirror.pose()).toMatchObject({ highlight: undefined, glow: undefined });
+    expect(mirror.clickable).toBe(false);
+  });
+
+  it('a back is drawn on the reverse once it has one', () => {
+    const actor = actorAt(at());
+    expect(actor.pose().back).toBeUndefined();
+    const back = mkTexture();
+    actor.back = back;
+    expect(actor.pose().back).toBe(back);
   });
 });

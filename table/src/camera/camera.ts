@@ -161,6 +161,9 @@ function seatCorner(seat: number): { left: boolean; bottom: boolean } {
   }
 }
 
+/** Whether a seat's view is framed against the window's left edge. */
+export const isLeftSeat = (seat: number): boolean => seatCorner(seat).left;
+
 /** The seat diagonally across the table: from its own side, a far seat lies on the screen
  *  where this near one does from mine. */
 export const acrossSeat = (seat: number): number => (seat + 2) % 4;

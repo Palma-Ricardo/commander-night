@@ -49,14 +49,16 @@ const pointOn = async (page: Page, id: string): Promise<{ x: number; y: number }
   return at;
 };
 
-/** Bare felt with neither a card nor the open preview over it. */
+/** Bare felt with neither a card, in either drawing of it, nor the open preview over it. */
 const bareFelt = async (page: Page): Promise<{ x: number; y: number }> => {
   const panel = (await preview(page).boundingBox())!;
+  const drawn = (await page.evaluate(() => window.__night!.scene().actors)).flatMap(a => [a.screen ?? [], a.world ?? []].flat());
   for (let y = 100; y < 700; y += 50) {
     for (let x = 100; x < 1500; x += 50) {
       const onPanel = x >= panel.x && x <= panel.x + panel.width && y >= panel.y && y <= panel.y + panel.height;
+      const onCard = drawn.some(r => x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height);
       const over = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName, [x, y] as const);
-      if (!onPanel && over === 'CANVAS' && await cardUnder(page, { x, y }) === null) return { x, y };
+      if (!onPanel && !onCard && over === 'CANVAS' && await cardUnder(page, { x, y }) === null) return { x, y };
     }
   }
   throw new Error('no bare felt on screen');

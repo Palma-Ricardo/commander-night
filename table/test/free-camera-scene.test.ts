@@ -6,13 +6,15 @@ import type { GameState } from '@night/core';
 import { Texture, TextureSource } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
-import { CAMERA_SWING_MS, poseOf, type CameraPose } from '../src/camera/pose';
+import { basis, CAMERA_SWING_MS, poseOf, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import type { RendererKind } from '../src/render/world3d/load';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import { LOOK_WHEEL_STEP } from '../src/scene/look';
 import type { TableScene } from '../src/scene/TableScene';
+import { ROW_FADE_MS } from '../src/tuning';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -35,7 +37,7 @@ const board = (active = 'p1'): GameState => {
 interface Glue {
   pointer?: Point; pointerOverKey?: string; hoveredKey?: string; previewActorKey?: string;
   lookDown(e: { button: number; pointerType: string }, p: Point): boolean;
-  lookMove(e: { buttons: number }, p: Point): void;
+  lookMove(e: { buttons: number }, p: Point): boolean;
   endLook(): void;
   tick(dtMs: number): void;
   handlePointerDown(): void;
@@ -149,6 +151,85 @@ describe('the right button', () => {
       expect(t.pose()!.eye).not.toEqual(TABLE.eye);
       t.release('p1-bear');
       expect(t.onInspect).not.toHaveBeenCalled();
+    }
+  });
+
+  it('raises the hand card it ends over, though the pointer does not move again', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    t.press(by(p, -40));
+    t.move(p);
+    expect(t.glue.hoveredKey).toBeUndefined();
+    t.release();                            // and one frame
+    expect(t.glue.hoveredKey).toBe('h2');
+  });
+
+  it('raises it as soon as the row it is in can be seen again', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    t.press(by(p, -40));
+    t.move(p);
+    t.run(ROW_FADE_MS + 50);
+    t.release();
+    expect(t.actor('h2').view.eventMode).toBe('none');
+    expect(t.glue.hoveredKey).toBeUndefined();
+    t.run(ROW_FADE_MS / 2 + 16);
+    expect(t.actor('h2').view.eventMode).toBe('static');
+    expect(t.glue.hoveredKey).toBe('h2');
+  });
+
+  it('raises it though the mouse drifts a pixel as the button comes up', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    t.press(by(p, -40));
+    t.move(p);
+    t.glue.endLook();
+    t.glue.pointer = by(p, 1);              // before the next frame
+    t.glue.tick(16);
+    expect(t.glue.hoveredKey).toBe('h2');
+  });
+
+  it('raises it though the mouse drifts a pixel while the row comes back, and then rests', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    t.press(by(p, -40));
+    t.move(p);
+    t.run(ROW_FADE_MS + 50);
+    t.release();
+    t.move(by(p, 1), 0);
+    expect(t.actor('h2').view.eventMode).toBe('none');
+    expect(t.glue.hoveredKey).toBeUndefined();
+    t.run(ROW_FADE_MS);
+    expect(t.glue.hoveredKey).toBe('h2');
+  });
+
+  it('raises no card that comes under a still pointer later', () => {
+    const t = fly();
+    const p = t.middle('h2');
+    const empty = board();
+    empty.me.hand = [];
+    t.scene.present(empty);
+    t.run(1000);
+    t.press(by(p, -40));
+    t.move(p);
+    t.release();
+    t.run(ROW_FADE_MS);
+    t.scene.present(board());
+    t.run(1000);
+    expect(t.scene.scene().pickAt!(p)).toBe('h2');
+    expect(t.glue.hoveredKey).toBeUndefined();
+  });
+
+  it.each([
+    ['px', 0, -100, 1], ['lines', 1, -3, 0.99], ['pages', 2, -1, 3], ['px, back', 0, 50, -0.5],
+  ])('moves the eye by the wheel’s %s', (_, deltaMode, deltaY, notches) => {
+    const t = fly();
+    t.press({ x: 5, y: 500 });
+    t.glue.handleWheel({ deltaY, deltaX: 0, deltaMode, altKey: false, preventDefault() {} });
+    t.glue.tick(16);
+    const { eye } = t.pose()!, { forward } = basis(TABLE);
+    for (const k of ['x', 'y', 'z'] as const) {
+      expect(eye[k]).toBeCloseTo(TABLE.eye[k] + forward[k] * notches * LOOK_WHEEL_STEP, 6);
     }
   });
 

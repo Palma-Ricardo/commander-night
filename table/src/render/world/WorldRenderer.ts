@@ -19,6 +19,8 @@ export interface WorldRenderer extends Projector {
   /** Everything the renderer draws; the bottom of the stage. The scene listens for the
    *  pointer here, and asks `pick` what it met: nothing inside is an event target. */
   readonly view: Container;
+  /** Whether a card can have a height and stand: the 3D table. */
+  readonly deep: boolean;
   readonly effects: WorldEffects;
 
   /** Draw a card, creating it if the key is new. */
@@ -35,6 +37,9 @@ export interface WorldRenderer extends Projector {
   /** Where a card's face is on the screen, as last put. Undefined when it is not drawn or
    *  is behind the eye; for one that reaches past the eye, the box of what is in front. */
   cardQuad(key: string): Quad | undefined;
+  /** Whether `pick` and `cardsAt` find the cards of my hand's fan (`CardPose.layer` 2). Off
+   *  while they fade, when what is behind them counts. */
+  offersHand: boolean;
   /** The topmost card at a screen point, else the table there. Undefined off the table. */
   pick(screen: Point): WorldHit | undefined;
   /** Every card at a screen point, the top one first. */

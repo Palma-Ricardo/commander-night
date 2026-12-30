@@ -15,7 +15,9 @@
 
 import { Rectangle, type Container, type Texture } from 'pixi.js';
 import type { Card } from '@night/core';
-import type { CardChrome, CardPose, HighlightSpec as HaloSpec } from './card-pose';
+import { turnBetween } from '../camera/pose';
+import { LYING, type Stance } from '../camera/stance';
+import type { CardChrome, CardLayer, CardPose, HighlightSpec as HaloSpec } from './card-pose';
 import { CardView2D } from './CardView2D';
 import { identityColor } from './textures';
 import { quadBounds } from './world/geometry';
@@ -70,6 +72,11 @@ function angleDelta(a: number, b: number): number {
   return d;
 }
 
+/** What a tween moves. The stance is seen on the 3D table only. */
+type Spot = Transform & Stance;
+
+const spot = (): Spot => ({ x: 0, y: 0, rotation: 0, scale: 1, ...LYING });
+
 export class CardActor {
   /** Draws the card off the table. Made on first use. */
   private view2d: CardView2D | undefined;
@@ -77,13 +84,17 @@ export class CardActor {
   private highlightSpec: HighlightSpec | undefined;
   private chrome: CardChrome = { counters: [], tapped: false, faceDown: false };
   private chromeSig = '';                            // guards chrome rebuilds (like highlight)
-  private readonly from: Transform = { x: 0, y: 0, rotation: 0, scale: 1 };
-  private readonly current: Transform = { x: 0, y: 0, rotation: 0, scale: 1 };
-  private readonly target: Transform = { x: 0, y: 0, rotation: 0, scale: 1 };
+  private readonly from = spot();
+  private readonly current = spot();
+  private readonly target = spot();
+  /** The turns from `from` to `target`. Kept, not worked out each frame: near half a turn
+   *  a rounding would send the card back the other way while its target moves. */
+  private readonly span = { rotation: 0, yaw: 0 };
   private elapsed = 0;
   private duration = 0;        // ms; 0 ⇒ settled
   // ── §9 juice channels: each decays to 0 on its own, advanced every frame ──
   private arc = 0;             // upward bow of the current tween's path (own-space units)
+  private leaving: CardLayer = 0;   // the layer it is flying from to the table, 0 ⇒ none
   private lastT = 1;           // last eased tween progress, for the arc sample
   private squash = 0;          // 0..1 landing squash (vertical compress + horizontal spread)
   private spin = 0;            // radians of rotation overshoot (tap/untap), decays
@@ -109,6 +120,7 @@ export class CardActor {
   private turnFrom = 0;
   private turnTo = 0;
   private offersClick = false;
+  private backTexture: Texture | undefined;
   // What `render` draws may differ from what it last drew. Every mutator raises
   // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
   // juice channel (`moving`), must join in or its change is never painted.
@@ -195,6 +207,14 @@ export class CardActor {
     this.refreshChrome();          // texture size drives badge placement; card may have changed
   }
 
+  /** What the 3D table draws on the card's reverse; nothing without it. */
+  get back(): Texture | undefined { return this.backTexture; }
+  set back(back: Texture | undefined) {
+    if (back === this.backTexture) return;
+    this.backTexture = back;
+    this.stale = true;
+  }
+
   /** The card's native texture size (portrait table tier or the shorter art box). */
   private get texW(): number { return this.texture.width; }
   private get texH(): number { return this.texture.height; }
@@ -263,6 +283,12 @@ export class CardActor {
    *  re-projecting a card across the world↔screen seam (§6.2). */
   get scaleNow(): number { return this.current.scale; }
 
+  /** How the card is held on the 3D table now. */
+  get stanceNow(): Stance {
+    const { height, yaw, pitch } = this.current;
+    return { height, yaw, pitch };
+  }
+
   /** The actor's current turn as drawn on the 3D table, juice aside. */
   get yawNow(): number { return this.current.rotation + this.turn; }
 
@@ -282,12 +308,18 @@ export class CardActor {
     this.vanishing = false;
   }
 
+  /** On its way to the table, a card is still drawn over what it leaves. */
+  private noteLayer(p: ActorPlacement): void {
+    this.leaving = (p.layer ?? 0) === 0 ? this.placement.layer || this.leaving : 0;
+  }
+
   /** Jump instantly to `p` — first sight, snap steps, or the reduced-motion cut. */
   snapTo(p: ActorPlacement): void {
     this.stale = true;
     this.noteZone(p.zone);
     this.placement = p;
-    Object.assign(this.target, transformOf(p));
+    this.leaving = 0;
+    Object.assign(this.target, spotOf(p));
     Object.assign(this.current, this.target);
     this.turn = this.turnTo;
     this.duration = 0;
@@ -304,16 +336,89 @@ export class CardActor {
   animateTo(p: ActorPlacement, durationMs: number, arc = 0): void {
     this.stale = true;
     this.noteZone(p.zone);
+    this.noteLayer(p);
     this.placement = p;
-    Object.assign(this.target, transformOf(p));
+    Object.assign(this.target, spotOf(p));
     if (durationMs <= 0) { this.snapTo(p); return; }
     Object.assign(this.from, this.current);
+    this.measureTurns();
     this.turnFrom = this.turn;
     this.duration = durationMs;
     this.elapsed = 0;
     this.arc = arc;
     this.lastT = 0;
     this.refreshChrome();   // chrome doesn't tween — it belongs to the whole card
+  }
+
+  /** Move where the card is going without restarting the clock, for a target that moves
+   *  with the camera. At rest the card is there at once. In a tween the rest of the path
+   *  moves along with the target, so the card still lands on time and never lags; keep the
+   *  steps small, as each is seen in full. An equal placement changes nothing.
+   *
+   *  Give it the whole placement the layout made, as `{ ...p, stance }`. One without its
+   *  `stackEffect`, followed by a `wear` that puts it back, changes the chrome twice a
+   *  frame, and the table never rests. And leave out a card that a drag holds: that one is
+   *  only seeded under the pointer, and a target that moves would take it from there. */
+  follow(p: ActorPlacement): void {
+    const old = this.placement;
+    this.noteZone(p.zone);   // a new zone wakes it
+    if (this.duration > 0) this.noteLayer(p);
+    this.placement = p;
+    this.refreshChrome();
+    if (p.tapped !== old.tapped || (p.layer ?? 0) !== (old.layer ?? 0)) this.stale = true;
+    const { from, current, target } = this;
+    const to = spotOf(p);
+    if (sameSpot(to, target)) return;
+    this.stale = true;
+    if (this.duration > 0) {
+      const by = {
+        x: to.x - target.x, y: to.y - target.y, rotation: angleDelta(target.rotation, to.rotation),
+        height: to.height - target.height, yaw: turnBetween(target.yaw, to.yaw), pitch: to.pitch - target.pitch,
+      };
+      // Not the scale: moved along, a small one could fall below 0. It bends to the new target.
+      for (const k of Object.keys(by) as (keyof typeof by)[]) { from[k] += by[k]; current[k] += by[k]; }
+    } else {
+      Object.assign(current, to);
+    }
+    Object.assign(target, to);
+  }
+
+  /** Take another actor's look and identity, as its second drawing: the face, the
+   *  affordance, the glow and the stack effect are worked out once, on `from`. Where the
+   *  card is, its opacity and its other juice stay its own. `face` is its own picture of
+   *  the same face, if it needs one. */
+  wear(from: CardActor, face = from.texture): void {
+    this.card = from.card;
+    this.objectId = from.objectId;
+    const { faceUp, stackEffect } = from.placement;
+    this.placement = { ...this.placement, faceUp, stackEffect };
+    this.setTexture(face);   // and the chrome, from all of the above
+    this.setHighlight(from.highlightSpec);
+    this.clickable = from.clickable;
+    if (this.glowAmt !== from.glowAmt || this.glowColor !== from.glowColor) this.stale = true;
+    this.glowAmt = from.glowAmt;
+    this.glowHold = from.glowHold;
+    this.glowColor = from.glowColor;
+  }
+
+  /** Give it to whoever holds it: `p` says what it is and where it belongs, but it goes
+   *  nowhere until it is sent. The holder says where it is, with `seedCurrent`. */
+  hold(p: ActorPlacement): void {
+    this.stale = true;
+    this.noteZone(p.zone);
+    this.placement = p;
+    this.leaving = 0;
+    Object.assign(this.target, spotOf(p));
+    this.turn = this.turnTo;
+    this.duration = 0;
+    this.arc = 0;
+    this.lastT = 1;
+    this.refreshChrome();
+  }
+
+  private measureTurns(): void {
+    this.span.rotation = angleDelta(this.from.rotation, this.target.rotation);
+    this.span.yaw = turnBetween(this.from.yaw, this.target.yaw);
   }
 
   // ── §9 juice — one-shot impulses the scene fires off the event stream ─────────
@@ -414,12 +519,29 @@ export class CardActor {
     this.stale = true;
   }
 
+  /** How far the hover-lift has raised a card of this scale, in its own-space units. */
+  hoverRise(scale: number): number { return handHoverLift(this.texH, scale, this.hoverAmt).lift; }
+
+  /** Make what is left of the hover-lift part of where and how large the card is, for a
+   *  trip off the screen that begins there. */
+  settleHover(): void {
+    const { scale, lift } = handHoverLift(this.texH, this.current.scale, this.hoverAmt);
+    const y = this.current.y - (this.pointerHeld ? 0 : lift);
+    this.seedCurrent({ ...this.current, y, scale });
+    this.hoverAmt = this.hoverTarget = 0;
+  }
+
+  /** Held over the 3D table. There whoever holds it has taken the hover's rise into
+   *  account: `lift` would slide the card along the table. */
+  private get pointerHeld(): boolean { return this.placement.layer === 3; }
+
   /** Place the actor's *current* position without touching its target — used to
    *  seed a freshly-created actor at its entry origin before animating it in. With
-   *  `facing` it has that turn on the 3D table at once. */
-  seedCurrent(t: Transform, facing?: number): void {
-    Object.assign(this.current, t);
-    Object.assign(this.from, t);
+   *  `facing` it has that turn on the 3D table at once, and with `stance` that stance. */
+  seedCurrent(t: Transform, facing?: number, stance?: Stance): void {
+    Object.assign(this.current, t, stance);
+    Object.assign(this.from, t, stance);
+    this.measureTurns();
     if (facing !== undefined) this.turn = this.turnFrom = this.turnTo = facing;
     this.stale = true;
   }
@@ -436,9 +558,20 @@ export class CardActor {
     this.current.x = this.from.x + (this.target.x - this.from.x) * t;
     this.current.y = this.from.y + (this.target.y - this.from.y) * t;
     this.current.scale = this.from.scale + (this.target.scale - this.from.scale) * t;
-    this.current.rotation = this.from.rotation + angleDelta(this.from.rotation, this.target.rotation) * t;
+    this.current.rotation = this.from.rotation + this.span.rotation * t;
+    this.current.height = this.from.height + (this.target.height - this.from.height) * t;
+    this.current.pitch = this.from.pitch + (this.target.pitch - this.from.pitch) * t;
+    this.current.yaw = this.from.yaw + this.span.yaw * t;
     this.turn = this.turnFrom + (this.turnTo - this.turnFrom) * t;
-    if (this.elapsed >= this.duration) { this.duration = 0; return false; }
+    if (this.elapsed >= this.duration) {
+      this.duration = 0;
+      this.leaving = 0;
+      // Exactly: a card that lands lies as flat as one that never moved.
+      const { height, yaw, pitch } = this.target;
+      Object.assign(this.current, { height, yaw, pitch });
+      this.turn = this.turnTo;
+      return false;
+    }
     return true;
   }
 
@@ -492,10 +625,14 @@ export class CardActor {
       scale: hover.scale,
       restScale: this.current.scale,
       // `arc` bows the path up mid-tween
-      lift: Math.sin(Math.PI * this.lastT) * this.arc + hover.lift,
+      lift: Math.sin(Math.PI * this.lastT) * this.arc + (this.pointerHeld ? 0 : hover.lift),
+      ...this.stanceNow,
+      layer: this.placement.layer ?? 0,
+      ...(this.leaving !== 0 && { leaving: this.leaving }),
       // `squash` compresses the face vertically on landing
       stretch: { x: 1 + 0.16 * this.squash, y: 1 - 0.26 * this.squash },
       texture: this.texture,
+      back: this.backTexture,
       tint,
       alpha: this.opacity,
       fade: (1 - 0.45 * this.chillAmt) * (1 - this.vanishAmt) * (1 - PENDING_TAP_FADE * this.pendingTapAmt),
@@ -586,8 +723,13 @@ function cursorFor(clickable: boolean): 'pointer' | 'default' {
   return clickable ? 'pointer' : 'default';
 }
 
-function transformOf(p: ActorPlacement): Transform {
-  return { x: p.x, y: p.y, rotation: p.rotation, scale: p.scale };
+function spotOf(p: ActorPlacement): Spot {
+  const { height, yaw, pitch } = p.stance ?? LYING;
+  return { x: p.x, y: p.y, rotation: p.rotation, scale: p.scale, height, yaw, pitch };
+}
+
+function sameSpot(a: Spot, b: Spot): boolean {
+  return (Object.keys(a) as (keyof Spot)[]).every(k => a[k] === b[k]);
 }
 
 function sameHighlight(a: HighlightSpec | undefined, b: HighlightSpec | undefined): boolean {

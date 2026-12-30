@@ -12,7 +12,7 @@ import { WORLD } from '../src/layout/world';
 import { LAMP, lightAt, Room, TABLE_BODY } from '../src/render/world3d/room';
 import { EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
 import {
-  boxOf, FURNITURE, MODELS, partsOf, SCALE, shaded, sharedFiles, urlOf, type ModelFiles, type ModelName, type Part,
+  boxOf, FURNITURE, MODELS, MODELS_WAIT_MS, partsOf, SCALE, shaded, sharedFiles, urlOf, type ModelFiles, type ModelName, type Part,
 } from '../src/render/world3d/room-models';
 import { World3D } from '../src/render/world3d/World3D';
 import { standInCanvas } from './scene-harness';
@@ -256,9 +256,12 @@ const meshesUnder = (root: Container3D): Mesh3D[] => {
 function furnish() {
   const view = new View3D({ width: 1600, height: 900 });
   const hand = byHand();
-  const room = new Room({ parent: view.root, images: { floor: image(), wall: image() }, files: hand.files });
+  const clock = { now: 5000 };
+  const room = new Room({
+    parent: view.root, images: { floor: image(), wall: image() }, files: hand.files, now: () => clock.now,
+  });
   const pieces = () => meshesUnder(room.root).filter(m => m.label !== null && m.label in MODELS);
-  return { view, room, pieces, ...hand };
+  return { view, room, pieces, clock, ...hand };
 }
 
 describe('Room.ready', () => {
@@ -272,6 +275,21 @@ describe('Room.ready', () => {
     await Promise.all(NAMES.filter(n => n !== 'chair').map(t.arrive));
     await t.room.ready;
     expect(t.pieces().map(m => m.label).sort()).toEqual([...NAMES].sort());
+    expect(t.room.loading).toBe(false);
+  });
+
+  it('waits only so long for a model that never comes, and still takes one that comes late', async () => {
+    const t = furnish();
+    await Promise.all(NAMES.filter(n => n !== 'books').map(t.arrive));
+    await turnOfTheLoop();
+    t.clock.now = 5000 + MODELS_WAIT_MS - 1;
+    expect([MODELS_WAIT_MS, t.room.loading]).toEqual([15_000, true]);
+    t.clock.now += 1;
+    expect(t.room.loading).toBe(false);
+    t.clock.now = 25_000;
+    await t.arrive('books');
+    await t.room.ready;
+    expect(t.pieces().map(m => m.label)).toContain('books');
     expect(t.room.loading).toBe(false);
   });
 

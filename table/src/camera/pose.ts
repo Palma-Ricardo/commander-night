@@ -82,7 +82,7 @@ export function seatPose(preset: CameraPreset, viewport: Size, facing: number): 
 }
 
 /** The camera's own axes, as unit vectors. It never rolls, so `right` stays level. */
-export function basis(pose: CameraPose): { right: Vec3; up: Vec3; forward: Vec3 } {
+export function basis(pose: Pick<CameraPose, 'yaw' | 'pitch'>): { right: Vec3; up: Vec3; forward: Vec3 } {
   const sy = Math.sin(pose.yaw), cy = Math.cos(pose.yaw);
   const sp = Math.sin(pose.pitch), cp = Math.cos(pose.pitch);
   return {

@@ -149,6 +149,8 @@ export interface RoomDeps {
   images: RoomImages;
   /** Where the furniture comes from. Without it the room is bare. */
   files?: ModelFiles;
+  /** The time in ms, from any start. */
+  now(): number;
 }
 
 export class Room {
@@ -158,7 +160,7 @@ export class Room {
   private readonly materials: FlatMaterial[] = [];
   private readonly shapes: Geometry3D[] = [];
 
-  constructor({ parent, images, files }: RoomDeps) {
+  constructor({ parent, images, files, now }: RoomDeps) {
     this.images = images;
     this.root = new Container3D({ parent });
     const { floorY, ceilingY, minX, maxX, minZ, maxZ } = ROOM;
@@ -188,11 +190,12 @@ export class Room {
     for (const x of [inset, WORLD.w - inset - width]) for (const z of [inset, WORLD.h - inset - width]) {
       this.add('leg', plain, LEG_WOOD, boxFaces(vec(x, floorY, z), vec(x + width, bottom, z + width), [1, 8]));
     }
-    if (files !== undefined) this.models = new RoomModels(this.root, files, lightAt);
+    if (files !== undefined) this.models = new RoomModels(this.root, files, lightAt, now);
   }
 
-  /** The furniture is in, or what could not be loaded is left out. */
+  /** Settles when the furniture is in, or what could not be loaded is left out. */
   get ready(): Promise<void> { return this.models?.ready ?? Promise.resolve(); }
+  /** Whether to wait for the furniture: not for long (`MODELS_WAIT_MS`). */
   get loading(): boolean { return this.models?.loading ?? false; }
 
   private material(baseColorTexture?: Texture): FlatMaterial {

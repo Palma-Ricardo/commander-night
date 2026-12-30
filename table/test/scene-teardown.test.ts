@@ -192,6 +192,21 @@ describe('a 3D table that starts but fails at its first frame', () => {
     t.scene.destroy();
   });
 
+  it('tells the 3D table while the free camera is held', async () => {
+    const t = await start();
+    const { lookHeld } = (t.world as { textures: { lookHeld(): boolean } }).textures;
+    const look = t.scene as unknown as {
+      lookDown(e: object, p: object): boolean; lookMove(e: object, p: object): boolean; endLook(): void;
+    };
+    expect(lookHeld()).toBe(false);
+    look.lookDown({ button: 2, pointerType: 'mouse' }, { x: 5, y: 5 });
+    look.lookMove({ buttons: 2 }, { x: 90, y: 5 });
+    expect(lookHeld()).toBe(true);
+    look.endLook();
+    expect(lookHeld()).toBe(false);
+    t.scene.destroy();
+  });
+
   it.each([
     ['the frame throws', { render: () => { throw new Error('no such pipe'); } }, () => {}],
     // Pixi does not throw for a shader that does not compile: the draw is refused.
