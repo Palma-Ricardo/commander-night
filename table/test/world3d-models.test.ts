@@ -9,10 +9,10 @@ import { Assets, Texture, TextureSource } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, seatPose } from '../src/camera/pose';
 import { WORLD } from '../src/layout/world';
-import { LAMP, lightAt, Room } from '../src/render/world3d/room';
+import { LAMP, lightAt, Room, WAINSCOT } from '../src/render/world3d/room';
 import { EYE_BOUNDS, ROOM, TABLE_BODY } from '../src/render/world3d/room-bounds';
 import {
-  boxOf, FURNITURE, MODELS, MODELS_WAIT_MS, partsOf, SCALE, shaded, sharedFiles, urlOf, type ModelFiles, type ModelName, type Part,
+  boxOf, FURNITURE, LOCAL_LIGHTS, MODELS, MODELS_WAIT_MS, PANE, partsOf, SCALE, shaded, sharedFiles, urlOf, type ModelFiles, type ModelName, type Part,
 } from '../src/render/world3d/room-models';
 import { World3D } from '../src/render/world3d/World3D';
 import { standInCanvas } from './scene-harness';
@@ -115,6 +115,59 @@ describe('where the furniture stands', () => {
     expect(boxOf(placed('lampSquareCeiling')[0]!).min.y).toBeGreaterThan(LAMP.y);
   });
 
+  it('has a door in the middle of the west wall, from the floor up, and a lamp on each side of it', () => {
+    const [door, ...more] = placed('doorway').map(boxOf);
+    expect(more).toEqual([]);
+    expect([door!.min.x, door!.min.y]).toEqual([ROOM.minX, ROOM.floorY]);
+    expect((door!.min.z + door!.max.z) / 2).toBeCloseTo((ROOM.minZ + ROOM.maxZ) / 2, 6);
+    const width = door!.max.z - door!.min.z;
+    expect(width).toBeGreaterThan(door!.max.x - door!.min.x);   // it lies along the wall
+    const lamps = placed('lampWall').map(boxOf);
+    expect(lamps).toHaveLength(2);
+    expect(lamps.map(l => Math.sign(l.min.z - CENTER.z))).toEqual([-1, 1]);
+    for (const { min, max } of lamps) {
+      expect(min.x).toBeCloseTo(ROOM.minX, 6);
+      expect(Math.abs((min.z + max.z) / 2 - CENTER.z)).toBeCloseTo(1.5 * width, 6);
+      expect((min.y + max.y) / 2 - ROOM.floorY).toBeCloseTo(0.72 * (door!.max.y - ROOM.floorY), 6);
+    }
+  });
+
+  it('has a window in the middle of the east wall, over its paneling', () => {
+    const [window, ...more] = placed('wallWindow').map(boxOf);
+    expect(more).toEqual([]);
+    expect(window!.max.x).toBeCloseTo(ROOM.maxX, 6);
+    expect((window!.min.z + window!.max.z) / 2).toBeCloseTo((ROOM.minZ + ROOM.maxZ) / 2, 6);
+    expect(window!.max.z - window!.min.z).toBeGreaterThan(window!.max.x - window!.min.x);
+    expect(window!.min.y).toBeGreaterThan(ROOM.floorY + WAINSCOT);
+  });
+
+  it('has a bookcase in the middle of the south wall, facing the table, with its books in it', () => {
+    const south = placed('bookcaseClosedWide').filter(p => p.z > CENTER.z);
+    expect(south.map(({ x, y, turn }) => [x, y, turn])).toEqual([[(ROOM.minX + ROOM.maxX) / 2, ROOM.floorY, Math.PI]]);
+    const box = boxOf(south[0]!);
+    expect(box.max.z).toBeCloseTo(ROOM.maxZ, 6);
+    const books = placed('books').filter(p => p.z > CENTER.z).map(boxOf);
+    expect(books.length).toBeGreaterThan(4);
+    for (const { min, max } of books) {
+      expect(min.x).toBeGreaterThan(box.min.x);
+      expect(max.x).toBeLessThan(box.max.x);
+      expect(min.z).toBeGreaterThan(box.min.z);
+      expect(max.z).toBeLessThan(box.max.z);
+    }
+  });
+
+  it('has a light at each wall lamp and at the window, none of which reaches the table', () => {
+    const pieces = [...placed('lampWall'), ...placed('wallWindow')].map(boxOf);
+    expect(LOCAL_LIGHTS).toHaveLength(3);
+    LOCAL_LIGHTS.forEach(({ at, radius }, i) => {
+      const { min, max } = pieces[i]!;
+      expect([at.y, at.z]).toEqual([(min.y + max.y) / 2, (min.z + max.z) / 2]);
+      expect(at.x > ROOM.minX && at.x < ROOM.maxX).toBe(true);
+      const dx = Math.max(-TABLE_BODY.rim - at.x, at.x - WORLD.w - TABLE_BODY.rim);
+      expect(dx).toBeGreaterThan(radius);
+    });
+  });
+
   it('has the table model exactly where the room\'s own table stands', async () => {
     const [table, ...more] = placed('tableCloth');
     expect(more).toEqual([]);
@@ -162,8 +215,9 @@ describe('where the furniture stands', () => {
       // The bookcases are too high to look over, but the eye and the whole table are both
       // on the same side of them.
       for (const piece of [...placed('bookcaseClosedWide'), ...placed('books')]) {
-        const { max } = boxOf(piece);
-        expect(max.z).toBeLessThan(Math.min(eye.z, -TABLE_BODY.rim));
+        const { min, max } = boxOf(piece);
+        if (piece.z < CENTER.z) expect(max.z).toBeLessThan(Math.min(eye.z, -TABLE_BODY.rim));
+        else expect(min.z).toBeGreaterThan(Math.max(eye.z, WORLD.h + TABLE_BODY.rim));
       }
     }
   });
@@ -194,6 +248,25 @@ describe('partsOf', () => {
   it('leaves out what reaches past the piece of the file we want', async () => {
     const [part] = partsOf(await nested({ translation: [0.15, 0, 0] }, {}), 'chair');
     expect(part!.indices).toHaveLength(0);
+  });
+
+  it('has a window without the kit\'s wall around it, its glass lit, and nine slats before it', async () => {
+    const parts = partsOf(await read(urlOf('wallWindow')), 'wallWindow').filter(p => p.indices.length > 0);
+    const panes = parts.filter(p => p.glows);
+    expect(panes).toHaveLength(1);
+    const span = (list: number[][], k: number): [number, number] => [Math.min(...list.map(c => c[k]!)), Math.max(...list.map(c => c[k]!))];
+    const pane = cornersOf(panes[0]!), slats = cornersOf(parts.at(-1)!);
+    expect(panes[0]!.color).toEqual(partsOf(await nested({}, {}, 'glass'), 'chair')[0]!.color);
+    expect(PANE).toBe(0xbfd4ff);
+    expect(slats).toHaveLength(9 * 12 * 3);
+    expect(new Set(slats.map(c => c[1])).size).toBe(18);
+    for (const k of [0, 1]) {
+      expect(span(slats, k)[0]).toBeGreaterThanOrEqual(span(pane, k)[0]);
+      expect(span(slats, k)[1]).toBeLessThanOrEqual(span(pane, k)[1]);
+    }
+    expect(span(slats, 2)[0]).toBeGreaterThan(span(pane, 2)[1]);
+    expect(parts.at(-1)!.color).toEqual(parts.find(p => !p.glows)!.color);
+    expect(parts.at(-1)!.glows).toBe(false);
   });
 
   it('has a color of its own for each material of the kit\'s that is not wood', async () => {
@@ -254,6 +327,8 @@ describe('shaded', () => {
     const { colors } = shaded([deep], [{ model: 'bookcaseClosedWide', x: 0, y: 0, z: 0, turn: 0 }], () => [1, 1, 1]);
     expect(colors[0]).toBeCloseTo(0.5, 5);
     expect(colors[8]).toBeLessThan(0.4);
+    const lit = shaded([{ ...deep, glows: true }], [{ model: 'bookcaseClosedWide', x: 0, y: 0, z: 0, turn: 0 }], () => [1, 1, 1]);
+    expect(lit.colors[8]).toBeCloseTo(lit.colors[0]!, 5);   // what gives light is as bright there
   });
 
   it('cuts a large side up, so that light and shadow fall on it and not just on its corners', () => {

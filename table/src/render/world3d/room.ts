@@ -3,21 +3,23 @@
 // solid, so it is drawn first and writes depth; the felt and what lies on it are drawn after,
 // over the table's top (see ORDER).
 //
-// The one lamp over the table is worked out here, once, into the colors of the corners. None
-// of the room ever moves, and to light each pixel in each frame costs a small GPU more than
-// all the rest of the table does.
+// The light of the lamp over the table, of those on the wall and of the window is worked out
+// here, once, into the colors of the corners. None of the room ever moves, and to light each
+// pixel in each frame costs a small GPU more than all the rest of the table does.
 
-import { Container3D, FlatMaterial, Geometry3D, Mesh3D, srgbToLinear } from '@pixi/3d';
-import { CanvasSource, Color, Texture } from 'pixi.js';
+import { Container3D, FlatMaterial, Geometry3D, Mesh3D } from '@pixi/3d';
+import { CanvasSource, Texture } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
 import { WORLD } from '../../layout/world';
 import { CPU_CANVAS } from '../canvas2d';
 import { ROOM, TABLE_BODY } from './room-bounds';
-import { RoomModels, type ModelFiles } from './room-models';
+import { linear, LOCAL_LIGHTS, RoomModels, type ModelFiles, type Rgb } from './room-models';
 
 const LEG = { width: 110, inset: 70 } as const;
 const HEIGHT = ROOM.ceilingY - ROOM.floorY;
 
+/** How high the paneling along the foot of the walls is. */
+export const WAINSCOT = 1250;
 /** How much of the floor and of a wall one image covers. */
 const FLOOR_TILE = 2100;
 const WALL_TILE = 1050;
@@ -26,6 +28,10 @@ const WHITE = 0xffffff;   // where an image has the color
 const WOOD = 0x2a1d13;
 const LEG_WOOD = 0x5e452d;   // lighter, as only the fill reaches it
 const CEILING = 0x24211e;
+/** What the images of the floor and the walls are painted with, of 255 each. */
+const FLOORBOARDS: Rgb = [69, 48, 32];
+const PLASTER: Rgb = [69, 63, 54];
+const PANELING: Rgb = [69, 50, 36];
 
 // ── the light ────────────────────────────────────────────────────────────────
 
@@ -37,19 +43,14 @@ const LAMP_NEAR = 200;
 /** Its cone, from straight down to where it has faded out: the cosine of 75 degrees. */
 const CONE = Math.cos(75 * Math.PI / 180);
 /** What the lamp does not reach is not quite black: this comes from above, and from below. */
-const FILL = { sky: 0xcfd6e6, ground: 0xe6cfb4, strength: 0.3 } as const;
+export const FILL = { sky: 0xcfd6e6, ground: 0xe6cfb4, strength: 0.38 } as const;
 /** How much of that the table keeps from what is under it. */
 const UNDER_TABLE = 0.35;
 /** The table's shadow fades over this much of the table's edge, in and out. */
 const SHADOW_SOFT = 230;
 
-type Rgb = readonly [number, number, number];
-/** In linear light, which the colors of corners are in. */
-const linear = (color: number): Rgb => {
-  const [r, g, b] = new Color(color).toRgbArray() as [number, number, number];
-  return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
-};
 const LAMP_LIGHT = linear(LAMP_COLOR), SKY_LIGHT = linear(FILL.sky), GROUND_LIGHT = linear(FILL.ground);
+const LOCAL = LOCAL_LIGHTS.map(({ color, ...light }) => ({ ...light, rgb: linear(color) }));
 const smooth = (t: number): number => { const u = Math.min(1, Math.max(0, t)); return u * u * (3 - 2 * u); };
 
 /** How much of the lamp the table keeps from a place: 0 in the open, 1 in its shadow. */
@@ -73,7 +74,15 @@ export function lightAt(at: Vec3, normal: Vec3): [number, number, number] {
   const fill = FILL.strength * (1 - UNDER_TABLE * shade);
   const channel = (c: 0 | 1 | 2): number =>
     direct * LAMP_LIGHT[c] + fill * (SKY_LIGHT[c] * above + GROUND_LIGHT[c] * (1 - above));
-  return [channel(0), channel(1), channel(2)];
+  const light: [number, number, number] = [channel(0), channel(1), channel(2)];
+  for (const { at: from, rgb, strength, radius } of LOCAL) {
+    const dx = from.x - at.x, dy = from.y - at.y, dz = from.z - at.z, away = Math.hypot(dx, dy, dz);
+    if (away >= radius) continue;
+    const facing = Math.max(0, (dx * normal.x + dy * normal.y + dz * normal.z) / (away || 1));
+    const local = strength * facing * smooth(1 - away / radius);
+    for (const c of [0, 1, 2] as const) light[c] += local * rgb[c];
+  }
+  return light;
 }
 
 /** The lamp lights nothing above itself, so the ceiling has a glow of its own around the
@@ -289,7 +298,7 @@ function paintFloor(ctx: Paint): void {
     // edge comes in at the left.
     const first = next() * size, second = first + size * (0.35 + 0.3 * next());
     const board = (from: number, to: number): void => {
-      ctx.fillStyle = shadeOf([62, 43, 29], 0.78 + 0.44 * next());
+      ctx.fillStyle = shadeOf(FLOORBOARDS, 0.78 + 0.44 * next());
       for (const back of [0, size]) ctx.fillRect(from - back, y, to - from, row);
     };
     board(first, second);
@@ -311,10 +320,10 @@ function paintWall(ctx: Paint): void {
   const next = sequence(11);
   const { width: w, height: h } = ctx.canvas;
   const units = h / HEIGHT;
-  const rail = h - 1250 * units;
-  ctx.fillStyle = 'rgb(62 56 48)';
+  const rail = h - WAINSCOT * units;
+  ctx.fillStyle = shadeOf(PLASTER, 1);
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = 'rgb(62 45 32)';
+  ctx.fillStyle = shadeOf(PANELING, 1);
   ctx.fillRect(0, rail, w, h - rail);
   const edge = (x: number, y: number, long: number, high: number, lit: boolean): void => {
     ctx.fillStyle = lit ? 'rgb(255 214 170 / 0.09)' : 'rgb(0 0 0 / 0.4)';

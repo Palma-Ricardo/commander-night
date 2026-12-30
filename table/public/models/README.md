@@ -10,5 +10,8 @@ room's light are put on them as they load (`src/render/world3d/room-models.ts`).
 | `chair.glb` | `chair.glb` | the four seats |
 | `lampSquareCeiling.glb` | `lampSquareCeiling.glb` | the lamp over the table |
 | `rugRectangle.glb` | `rugRectangle.glb` | the rug under it |
-| `bookcaseClosedWide.glb` | `bookcaseClosedWide.glb` | two bookcases at the far wall |
+| `bookcaseClosedWide.glb` | `bookcaseClosedWide.glb` | three bookcases, two at the north wall and one at the south |
 | `books.glb` | `books.glb` | the books in them |
+| `doorway.glb` | `doorway.glb` | the door in the west wall |
+| `lampWall.glb` | `lampWall.glb` | the two lamps beside it |
+| `wallWindow.glb` | `wallWindow.glb` | the window in the east wall: its frame and glass, not the piece of wall around it |

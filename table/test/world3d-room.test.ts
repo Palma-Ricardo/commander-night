@@ -11,8 +11,9 @@ import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
-import { LAMP, lightAt, Room, type RoomImages } from '../src/render/world3d/room';
+import { FILL, LAMP, lightAt, Room, type RoomImages } from '../src/render/world3d/room';
 import { EYE_BOUNDS, ROOM, TABLE_BODY } from '../src/render/world3d/room-bounds';
+import { LOCAL_LIGHTS } from '../src/render/world3d/room-models';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
 import { FROZEN, lyingCorners, seenFrom } from './frozen-view';
@@ -209,10 +210,29 @@ describe('lightAt', () => {
     }
   });
 
+  it('is brighter and warm on the wall by its lamps, and cool by the window', () => {
+    const [lamp, , pane] = LOCAL_LIGHTS;
+    const into = { x: 1, y: 0, z: 0 }, back = { x: -1, y: 0, z: 0 };
+    const warmth = ([r, , b]: readonly number[]): number => r! / b!;
+    const wall = (z: number, y = lamp!.at.y) => lightAt({ x: ROOM.minX, y, z }, into);
+    const sum = (c: readonly number[]): number => c.reduce((a, b) => a + b);
+    const { at, radius } = lamp!;
+    expect(sum(wall(at.z))).toBeGreaterThan(1.2 * sum(wall(at.z - radius)));
+    expect(warmth(wall(at.z))).toBeGreaterThan(warmth(wall(at.z - radius)));
+    const by = lightAt({ x: ROOM.maxX, y: pane!.at.y, z: pane!.at.z }, back);
+    const same = lightAt({ x: ROOM.minX, y: pane!.at.y, z: pane!.at.z }, into);   // the door's side: no light near
+    expect(sum(by)).toBeGreaterThan(1.2 * sum(same));
+    expect(warmth(by)).toBeLessThan(warmth(same));
+  });
+
+  it('fills the room enough to make out what the lamp does not reach', () => {
+    expect(FILL.strength).toBe(0.38);
+  });
+
   it('reaches a side turned away from it only as fill', () => {
     const out = bright(WORLD.w + 14, -30, LAMP.z, { x: 1, y: 0, z: 0 });
     expect(out).toBeGreaterThan(0);
-    expect(out).toBeLessThan(0.32 * 3);
+    expect(out).toBeLessThan(0.38 * 3);
     expect(bright(LAMP.x, TABLE_BODY.top, LAMP.z)).toBeGreaterThan(5 * out);
   });
 });

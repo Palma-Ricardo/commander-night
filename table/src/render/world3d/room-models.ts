@@ -1,5 +1,5 @@
-// The furniture of the room around the 3D table: the table itself, chairs, the lamp, a rug and
-// bookcases, from Kenney's Furniture Kit (public/models/). The kit's materials take no light,
+// The furniture of the room around the 3D table: the table itself, chairs, the lamps, a rug,
+// bookcases, a door and a window, from Kenney's Furniture Kit (public/models/). The kit's materials take no light,
 // and the room has none (see room.ts): so each model is made over into one mesh of our own, for
 // all the places it stands in, with our colors and the room's light in its corners.
 //
@@ -23,7 +23,8 @@ const TABLE_WOOD = 0x3f2d1d;
 /** A dark neutral, so that it stays out of the way of the seats' colors. */
 const CLOTH = 0x2b2622;
 
-export type ModelName = 'tableCloth' | 'chair' | 'lampSquareCeiling' | 'rugRectangle' | 'bookcaseClosedWide' | 'books';
+export type ModelName = 'tableCloth' | 'chair' | 'lampSquareCeiling' | 'rugRectangle' | 'bookcaseClosedWide' | 'books'
+  | 'doorway' | 'lampWall' | 'wallWindow';
 
 /** The box around the part of a file that we want, in the kit's units. What reaches out of
  *  it is left out. */
@@ -37,7 +38,8 @@ interface Model {
   wood?: number;
   /** What `carpet` is. The rug's red, unless said. */
   cloth?: number;
-  /** How much of the light reaches its back, when only its front is open. All, unless said. */
+  /** How much of the light reaches its back, when only its front is open: what is sunk in is
+   *  then darker, which shows the shape of a flat piece too. All, unless said. */
   back?: number;
   /** Light from the walls on the sides turned away from the table, at the top of the piece.
    *  Toward its foot there is less, so that they are not one flat dark slab. No standard view
@@ -53,6 +55,11 @@ export const MODELS: Readonly<Record<ModelName, Model>> = {
   rugRectangle: { w: 1.57, h: 0.01, d: 0.92, edge: 200 },
   bookcaseClosedWide: { w: 0.8, h: 0.79, d: 0.25, edge: 600, wood: 0x6a4a30, back: 0.35 },
   books: { w: 0.15, h: 0.104, d: 0.0945, edge: 600 },
+  // From the back of its frame, so without the handle on the far side.
+  doorway: { low: { x: 0, y: 0, z: -0.0891 }, w: 0.486, h: 1.0095, d: 0.1013, edge: 300, back: 0.2 },
+  lampWall: { low: { x: -0.1133, y: 0, z: 0 }, w: 0.2266, h: 0.0928, d: 0.1503, edge: 600 },
+  // The window's frame alone: in the file it is in a piece of wall, and we have our own.
+  wallWindow: { low: { x: 0.263, y: 0.343, z: -0.0696 }, w: 0.474, h: 0.7635, d: 0.0891, edge: 300, back: 0.4 },
 };
 
 const lowOf = ({ low, d }: Model): Vec3 => low ?? { x: 0, y: 0, z: -d };
@@ -67,17 +74,46 @@ export const urlOf = (name: ModelName): string => `/models/${name}.glb`;
 export interface Placement { model: ModelName; x: number; y: number; z: number; turn: number; scale?: Vec3 }
 const EVEN: Vec3 = { x: SCALE, y: SCALE, z: SCALE };
 
-const { floorY, ceilingY, minZ } = ROOM;
+const { floorY, ceilingY, minX, maxX, minZ, maxZ } = ROOM;
 const MIDDLE = { x: WORLD.w / 2, z: WORLD.h / 2 };
-const CASE_Z = minZ + MODELS.bookcaseClosedWide.d * SCALE / 2;
-const CASES = [MIDDLE.x - 1400, MIDDLE.x + 1400] as const;
+/** How far the middle of a bookcase is from the wall behind it. */
+const CASE_OUT = MODELS.bookcaseClosedWide.d * SCALE / 2;
+/** Two at the north wall and one in the middle of the south wall. */
+const CASES: readonly Placement[] = [
+  { model: 'bookcaseClosedWide', x: MIDDLE.x - 1400, y: floorY, z: minZ + CASE_OUT, turn: 0 },
+  { model: 'bookcaseClosedWide', x: MIDDLE.x + 1400, y: floorY, z: minZ + CASE_OUT, turn: 0 },
+  { model: 'bookcaseClosedWide', x: MIDDLE.x, y: floorY, z: maxZ - CASE_OUT, turn: Math.PI },
+];
 /** The tops of a bookcase's four boards, in the kit's units. */
 const BOARDS = [0.07, 0.31, 0.55, 0.79] as const;
-/** Which bookcase, which board, and how far from its middle. */
-const BOOKS: readonly [0 | 1, 0 | 1 | 2 | 3, number][] = [
+/** Which bookcase, which board, and how far to the right of its middle, seen from its front. */
+const BOOKS: readonly [0 | 1 | 2, 0 | 1 | 2 | 3, number][] = [
   [0, 0, 560], [0, 1, -720], [0, 1, -250], [0, 2, 180], [0, 2, 650], [0, 3, -500],
   [1, 0, -650], [1, 0, -180], [1, 1, 500], [1, 2, -720], [1, 2, -250], [1, 2, 620],
+  [2, 0, -560], [2, 0, 200], [2, 1, -90], [2, 1, 640], [2, 2, -690], [2, 2, -220], [2, 3, 480],
 ];
+
+/** Half as deep as the kit has them, so that they do not stand far out of the wall. */
+const FLAT: Vec3 = { x: SCALE, y: SCALE, z: SCALE / 2 };
+/** The place of a piece with its back to the west or the east wall. */
+const against = (wall: 'west' | 'east', model: ModelName, y: number, z: number, scale = EVEN): Placement => {
+  const out = MODELS[model].d * scale.z / 2;
+  return wall === 'west' ? { model, x: minX + out, y, z, turn: Math.PI / 2, scale }
+    : { model, x: maxX - out, y, z, turn: -Math.PI / 2, scale };
+};
+const WALL_MIDDLE = (minZ + maxZ) / 2;
+const DOOR = against('west', 'doorway', floorY, WALL_MIDDLE, FLAT);
+/** How far the wall lamps are from the middle of the door, in its widths, and how high up
+ *  their middles are, in its heights. */
+const WALL_LAMP = { aside: 1.5, up: 0.72 } as const;
+const WALL_LAMPS = [-1, 1].map(side => against(
+  'west', 'lampWall',
+  floorY + (WALL_LAMP.up * MODELS.doorway.h - MODELS.lampWall.h / 2) * SCALE,
+  WALL_MIDDLE + side * WALL_LAMP.aside * MODELS.doorway.w * SCALE));
+/** The underside of the window's frame: just over the wall's paneling, so that a standing
+ *  eye is at its middle. */
+const WINDOW_Y = 290;
+const WINDOW = against('east', 'wallWindow', WINDOW_Y, WALL_MIDDLE, FLAT);
 
 /** As large as the room's own table, in whose place it comes: its top under the felt and the
  *  rim around it, its feet on the floor. */
@@ -96,9 +132,12 @@ export const FURNITURE: readonly Placement[] = [
     ({ model: 'chair', x, y: floorY, z, turn: z > MIDDLE.z ? Math.PI : 0 }))),
   { model: 'lampSquareCeiling', ...MIDDLE, y: ceilingY - MODELS.lampSquareCeiling.h * SCALE, turn: 0 },
   { model: 'rugRectangle', ...MIDDLE, y: floorY, turn: 0 },
-  ...CASES.map((x): Placement => ({ model: 'bookcaseClosedWide', x, y: floorY, z: CASE_Z, turn: 0 })),
-  ...BOOKS.map(([at, board, along]): Placement =>
-    ({ model: 'books', x: CASES[at] + along, y: floorY + BOARDS[board] * SCALE, z: CASE_Z, turn: 0 })),
+  ...CASES,
+  ...BOOKS.map(([at, board, along]): Placement => {
+    const { x, z, turn } = CASES[at]!;
+    return { model: 'books', x: x + along * Math.cos(turn), y: floorY + BOARDS[board] * SCALE, z, turn };
+  }),
+  DOOR, ...WALL_LAMPS, WINDOW,
 ];
 
 /** The box around a piece where it stands, for quarter turns. */
@@ -112,13 +151,17 @@ export function boxOf({ model, x, y, z, turn, scale = EVEN }: Placement): { min:
 
 // ── the light ────────────────────────────────────────────────────────────────
 
+const LAMP_SHADE = 0xffdca4;
+/** The window's glass, with the evening behind it. */
+export const PANE = 0xbfd4ff;
 /** Our colors, by the names the kit's files give their materials. */
 const COLORS: Readonly<Record<string, number>> = {
   metal: 0x8a744e,
   metalDark: 0x3a3630,
   woodDark: 0x3f2b1c,
   _defaultMat: 0x453f36,   // plaster
-  lamp: 0xffdca4,
+  lamp: LAMP_SHADE,
+  glass: PANE,
   carpet: 0x5c2623,
   carpetDarker: 0x43201f,
   carpetWhite: 0xb8ab90,
@@ -126,16 +169,37 @@ const COLORS: Readonly<Record<string, number>> = {
 };
 /** What `wood` is, and a name we do not know, when the model does not say. */
 const WOOD = 0x6a4a30;
-const GLOWS = 'lamp';
+const GLOWS: readonly string[] = ['lamp', 'glass'];
 
-type Rgb = readonly [number, number, number];
+/** A small light of a wall lamp's or the window's: for what is near it, and nothing past
+ *  `radius`, which falls short of the table and of the ceiling. `strength` is 1 for the lamp over the table, on the floor below it. */
+export interface LocalLight { at: Vec3; color: number; strength: number; radius: number }
+/** How far out of the wall each shines from. */
+const LIGHT_OUT = 450;
+const WALL_LAMP_LIGHT = { color: LAMP_SHADE, strength: 1.2, radius: 1500 } as const;
+const WINDOW_LIGHT = { color: PANE, strength: 1.4, radius: 1200 } as const;
+const lightOf = (piece: Placement, x: number, light: Omit<LocalLight, 'at'>): LocalLight => {
+  const { min, max } = boxOf(piece);
+  return { at: { x, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 }, ...light };
+};
+export const LOCAL_LIGHTS: readonly LocalLight[] = [
+  ...WALL_LAMPS.map(lamp => lightOf(lamp, minX + LIGHT_OUT, WALL_LAMP_LIGHT)),
+  lightOf(WINDOW, maxX - LIGHT_OUT, WINDOW_LIGHT),
+];
+
+export type Rgb = readonly [number, number, number];
+/** In linear light, which the colors of corners are in. */
+export const linear = (color: number): Rgb => {
+  const [r, g, b] = new Color(color).toRgbArray() as [number, number, number];
+  return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
+};
 export type Light = (at: Vec3, normal: Vec3) => Rgb;
 
 /** The part of a model that has one color, in linear light. */
 export interface Part {
   positions: Float32Array; normals: Float32Array; indices: ArrayLike<number>;
   color: Rgb;
-  /** It gives the light: the lamp's own does not fall on it. */
+  /** It gives light, as a lamp's shade and the window's glass do: the room's does not fall on it. */
   glows: boolean;
 }
 
@@ -156,7 +220,43 @@ function within(name: ModelName, positions: Float32Array, indices: ArrayLike<num
   return kept;
 }
 
-/** The model's parts, each where its nodes in the file put it. */
+/** The window's blinds, which the kit has none of: slats across its glass, between the glass
+ *  and the face of its frame. All in the kit's units, where the file's window is. */
+const BLINDS = {
+  count: 9, thick: 0.016,
+  left: 0.3625, right: 0.6375, bottom: 0.4425, top: 1.007, back: -0.0225, front: -0.0145,
+} as const;
+function blinds(): Part {
+  const { count, thick, left, right, bottom, top, back, front } = BLINDS;
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  const pitch = (top - bottom) / count;
+  for (let slat = 0; slat < count; slat++) {
+    const y = bottom + (slat + 0.5) * pitch;
+    const low = [left, y - thick / 2, back], high = [right, y + thick / 2, front];
+    // Each side of the box: the axis it faces along, and the other two in the order that has
+    // its corners run counterclockwise seen from outside.
+    for (const axis of [0, 1, 2]) for (const out of [-1, 1]) {
+      const u = (axis + (out > 0 ? 1 : 2)) % 3, v = (axis + (out > 0 ? 2 : 1)) % 3;
+      const first = positions.length / 3;
+      for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 1]] as const) {
+        const at = [0, 0, 0], normal = [0, 0, 0];
+        at[axis] = (out > 0 ? high : low)[axis]!;
+        at[u] = (a ? high : low)[u]!;
+        at[v] = (b ? high : low)[v]!;
+        normal[axis] = out;
+        positions.push(...at);
+        normals.push(...normal);
+      }
+      indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    }
+  }
+  return {
+    positions: new Float32Array(positions), normals: new Float32Array(normals), indices,
+    color: linear(MODELS.wallWindow.wood ?? WOOD), glows: false,
+  };
+}
+
+/** The model's parts, each where its nodes in the file put it, and the window's blinds. */
 export function partsOf(source: Scene3DSource, name: ModelName): Part[] {
   const parts: Part[] = [];
   const model = new Model3D({ source });
@@ -175,18 +275,18 @@ export function partsOf(source: Scene3DSource, name: ModelName): Part[] {
     const positions = each(getAttributeData(geometry, 'aPosition', 3), v => v.applyMatrix4(place));
     const { wood = WOOD, cloth } = MODELS[name];
     const ours = (label === 'carpet' ? cloth : undefined) ?? COLORS[label ?? ''] ?? wood;
-    const [r, g, b] = new Color(ours).toRgbArray() as [number, number, number];
     parts.push({
       positions, normals: each(getAttributeData(geometry, 'aNormal', 3), v => v.applyMatrix3(turn).normalize()),
       indices: within(name, positions, geometry.indices ?? [...Array(positions.length / 3).keys()]),
-      color: [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)], glows: label === GLOWS,
+      color: linear(ours), glows: GLOWS.includes(label ?? ''),
     });
   });
   model.destroy({ children: true });
+  if (name === 'wallWindow') parts.push(blinds());
   return parts;
 }
 
-/** The shade, a little different on each side so that its shape shows. */
+/** A shade or the glass, a little different on each side so that its shape shows. */
 function glow({ y, z }: Vec3): Rgb {
   const g = 0.7 + 0.2 * Math.abs(z) - 0.1 * y;
   return [g, g, g];
@@ -243,7 +343,8 @@ export function shaded(
         const [r, g, b] = glows ? glow(normal) : light(at, normal);
         positions.push(at.x, at.y, at.z);
         const more = glows ? 0 : bounce * awayFromTable(at, normal) * (at.y - y) / (h * scale.y);
-        colors.push(color[0] * (r + more) * reach, color[1] * (g + more) * reach, color[2] * (b + more) * reach, 1);
+        const part = glows ? 1 : reach;
+        colors.push(color[0] * (r + more) * part, color[1] * (g + more) * part, color[2] * (b + more) * part, 1);
       };
       for (let i = 0; i < indices.length; i += 3) {
         cut(corner(indices[i]!), corner(indices[i + 1]!), corner(indices[i + 2]!), edge, take);
