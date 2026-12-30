@@ -176,7 +176,10 @@ test('a buried spell is targeted by a click on its strip in the pile', async ({ 
 test('the hand is on the table too, and a card is cast from there with the camera free', async ({ page }) => {
   const opt = (await card(page, 'Opt', HAND)).id;
   const { promptId } = (await waitForPrompt(page, 'priority')).pending;
-  const from = await pointOn(page, opt, 'world');   // at a preset view, beside the row
+  expect((await actorOf(page, opt)).world, 'at my own seat’s view, though the row covers it').toBeDefined();
+  await page.keyboard.press('0');                    // there it is clear of the row
+  await expect.poll(() => page.evaluate(() => window.__night!.scene().camera!.view), { timeout: STEP_MS }).toBe('table');
+  const from = await pointOn(page, opt, 'world');
   await dragTo(page, from, from.y - 20);
   await releaseForNothing(page, opt, promptId);
 
