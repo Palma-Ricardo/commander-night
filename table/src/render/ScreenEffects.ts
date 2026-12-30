@@ -30,6 +30,8 @@ const RIBBON_OUT = 300;
 // never trails the game by more than one dwell.
 const RIBBON_COALESCE = 170;
 const RIBBON_DWELL = 520;
+/** The most the shake moves the stage, in screen px either way. */
+export const SHAKE_MAX = 22;
 const clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t);
 
 /** Fade in, long hold, fade out — the ribbon's whole envelope, by age in ms. */
@@ -85,7 +87,7 @@ export class ScreenEffects {
   /** Kick the screen-shake up to `px` (kept if a bigger hit lands mid-decay). */
   addShake(px: number): void {
     this.kicks += 1;
-    this.shake = Math.max(this.shake, Math.min(px, 22));
+    this.shake = Math.max(this.shake, Math.min(px, SHAKE_MAX));
   }
 
   /** Announce a phase across the screen (design §9 `step`). `inset` is the gutter

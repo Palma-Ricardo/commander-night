@@ -594,7 +594,8 @@ export class TableScene implements DirectorSink {
         this.moveToSpace(actor, p.space);
         // Fly in from the zone the move names, else appear at the target.
         const origin = duration > 0 ? this.entryOrigin(p, entry?.from, to) : undefined;
-        actor.seedCurrent(origin ?? this.transformOf(p));
+        actor.seedCurrent(origin ?? this.transformOf(p), origin !== undefined && p.space === 'world'
+          ? this.zoneFacing(entry!.from, p.placement.ownerId, to) : facingOf(p, to, seats));
       } else {
         this.refreshTexture(actor, p);
         if (actor.space !== p.space) {
@@ -797,7 +798,8 @@ export class TableScene implements DirectorSink {
       const flight = Math.max(HIDDEN_FLYER_MIN_MS, duration);
       for (let i = 0; i < Math.min(e.count, HIDDEN_FLYERS_MAX); i++) {
         this.after(i * 90, () =>
-          this.world.effects.flyIn(this.textures.faceDown(), from, seat.handFan, OPP_HAND_SCALE, flight));
+          this.world.effects.flyIn(
+            this.textures.faceDown(), from, seat.handFan, OPP_HAND_SCALE, flight, seatFacing(seat)));
       }
     }
   }
@@ -890,7 +892,8 @@ export class TableScene implements DirectorSink {
             src.sparkGlow(col);
             this.world.effects.triggerRibbon(from, stack, col);
             if (src.card !== undefined) {
-              this.world.effects.ghost(this.textures.face(src.card, 'table', 1), from, stack, src.placement.scale * 0.9);
+              this.world.effects.ghost(
+                this.textures.face(src.card, 'table', 1), from, stack, src.placement.scale * 0.9, src.facing);
             }
           }
           break;
@@ -1288,17 +1291,20 @@ export class TableScene implements DirectorSink {
 
   /** Convert an actor's live transform into the space it is moving to, so a card
    *  crossing the world↔screen seam (a cast lifting off the hand, a draw sliding
-   *  into it) stays visually continuous through the reparent (design §6.2). */
+   *  into it) stays visually continuous through the reparent (design §6.2). In 3D it
+   *  keeps its turn too, all of it as rotation, since a card may lie facing another
+   *  seat. */
   private reproject(actor: CardActor, to: PlacedActor): void {
     const p = actor.pos;
+    const rotation = this.renderer === '3d' ? actor.yawNow : 0;
     if (to.space === 'world') {
       const w = this.world.toWorld(p) ?? to.placement;
       const f = this.world.scaleAt(w);   // screen px per world unit here
-      actor.seedCurrent({ x: w.x, y: w.y, rotation: 0, scale: actor.scaleNow / f });
+      actor.seedCurrent({ x: w.x, y: w.y, rotation, scale: actor.scaleNow / f }, 0);
     } else {
       const s = this.world.toScreen(p);
       const f = this.world.scaleAt(p);
-      actor.seedCurrent({ x: s.x, y: s.y, rotation: 0, scale: actor.scaleNow * f });
+      actor.seedCurrent({ x: s.x, y: s.y, rotation, scale: actor.scaleNow * f }, 0);
     }
   }
 
@@ -1311,9 +1317,16 @@ export class TableScene implements DirectorSink {
     if (world === undefined) return undefined;
     if (p.space === 'screen') {
       const s = this.world.toScreen(world);
-      return { x: s.x, y: s.y, rotation: 0, scale: p.placement.scale };
+      const rotation = this.renderer === '3d' ? this.zoneFacing(from, p.placement.ownerId, to) : 0;
+      return { x: s.x, y: s.y, rotation, scale: p.placement.scale };
     }
     return { x: world.x, y: world.y, rotation: 0, scale: p.placement.scale };
+  }
+
+  /** Which way the owner's cards face in a zone on the 3D table. The stack is no seat's. */
+  private zoneFacing(zone: Zone, ownerId: Id | undefined, state: GameState): number {
+    const seat = zone === 'stack' ? undefined : seatLayouts(state).find(s => s.player.id === ownerId);
+    return seat === undefined ? 0 : seatFacing(seat);
   }
 
   private zoneAnchorWorld(zone: string, ownerId: Id | undefined, state: GameState): Point | undefined {

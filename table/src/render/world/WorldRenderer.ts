@@ -56,8 +56,8 @@ export interface WorldEffects {
   impactFlash(world: Point, scale?: number): void;
   attackArrow(from: Point, to: Point, color?: number): void;
   triggerRibbon(from: Point, to: Point, color: number): void;
-  ghost(texture: Texture, from: Point, to: Point, scale: number): void;
-  flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl?: number): void;
+  ghost(texture: Texture, from: Point, to: Point, scale: number, facing?: number): void;
+  flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl?: number, facing?: number): void;
   shatter(texture: Texture, world: Point, scale: number): void;
   implosion(world: Point, color?: number): void;
 }

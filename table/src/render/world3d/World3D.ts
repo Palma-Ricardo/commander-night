@@ -27,6 +27,9 @@ import { layTile, ORDER, SurfaceLayer, type UprightView } from './surfaces';
 /** The table lies about 1100 to 2000 units from the eye, at every preset. */
 const NEAR = 100;
 const FAR = 5000;
+/** Screen px drawn past every edge. The 3D view shows nothing outside its own rectangle,
+ *  and a screen shake moves that with the stage. Whole px at the usual pixel ratios. */
+const OVERSCAN = 24;
 
 export interface World3DTextures {
   /** Makes the felt texture, when the table is first laid; it is ours to free. */
@@ -39,12 +42,12 @@ export interface World3DTextures {
   resolution(): number;
 }
 
-const defaultView = (): View3D => new View3D({ autoResize: true, toneMapping: 'none' });
+const defaultView = (): View3D => new View3D({ toneMapping: 'none' });
 
 export class World3D implements WorldRenderer, UprightView {
   readonly view = new Container();
   /** Still drawn flat, over the 3D view, and projected through this renderer. */
-  readonly effects = new Effects();
+  readonly effects = new Effects(true);
   private readonly view3d: View3D;
   private readonly tile = new PlaneGeometry({ flipV: true });   // 1×1, for every surface
   private felt?: { texture: Texture; material: FlatMaterial };
@@ -139,7 +142,11 @@ export class World3D implements WorldRenderer, UprightView {
   get resolution(): number { return this.pixelRatio; }
 
   private aimCamera(): void {
-    const { position, target, fovY, viewOffset } = camera3d(this.preset, this.viewport);
+    const { x, y } = this.preset;
+    const size = { w: this.viewport.w + 2 * OVERSCAN, h: this.viewport.h + 2 * OVERSCAN };
+    this.view3d.position.set(-OVERSCAN);
+    this.view3d.setSize(size.w, size.h);
+    const { position, target, fovY, viewOffset } = camera3d({ ...this.preset, x: x + OVERSCAN, y: y + OVERSCAN }, size);
     const { camera } = this.view3d;
     camera.fov = fovY * 180 / Math.PI;
     camera.position.set(position.x, position.y, position.z);   // before lookAt, which turns it from here

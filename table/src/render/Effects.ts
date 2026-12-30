@@ -47,7 +47,8 @@ export class Effects implements WorldEffects {
   private readonly list: Fx[] = [];
   private seed = 0;   // one-shot jitter source (never used for frame-stable values)
 
-  constructor() {
+  /** `faced`: a card's effects turn with it. The 2D table draws every card upright. */
+  constructor(private readonly faced = false) {
     this.worldFx.eventMode = 'none';
   }
 
@@ -74,6 +75,16 @@ export class Effects implements WorldEffects {
   /** Project every effect for this frame's camera. */
   render(proj: Projector): void {
     for (const fx of this.list) fx.render(proj);
+  }
+
+  /** The corners of a card lying at `at` with its half extents, as a mesh takes them. */
+  private lay(mesh: PerspectiveMesh, proj: Projector, at: Point, hw: number, hh: number, facing: number): void {
+    const cos = this.faced ? Math.cos(facing) : 1;
+    const sin = this.faced ? Math.sin(facing) : 0;
+    const c = (dx: number, dy: number): Point =>
+      proj.toScreen({ x: at.x + dx * hw * cos - dy * hh * sin, y: at.y + dx * hw * sin + dy * hh * cos });
+    const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);
+    mesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
   }
 
   /** Whether any effect is on screen, and so needs re-rendering every frame. */
@@ -266,8 +277,9 @@ export class Effects implements WorldEffects {
   }
 
   /** An ephemeral ghost of a permanent that flies to the stack and fades — a
-   *  triggered/activated ability, so the real card never moves (design §9). */
-  ghost(texture: Texture, from: Point, to: Point, scale: number): void {
+   *  triggered/activated ability, so the real card never moves (design §9).
+   *  `facing` is the permanent's. */
+  ghost(texture: Texture, from: Point, to: Point, scale: number, facing = 0): void {
     const mesh = new PerspectiveMesh({ texture, verticesX: 4, verticesY: 4 });
     let t = 0;
     const ttl = 640;
@@ -280,9 +292,7 @@ export class Effects implements WorldEffects {
         const k = ease(clamp01(t / ttl));
         const w = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k - 50 * Math.sin(Math.PI * k) };
         const sc = 1 - 0.35 * k;
-        const c = (dx: number, dy: number): Point => proj.toScreen({ x: w.x + dx * hw * sc, y: w.y + dy * hh * sc });
-        const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);
-        mesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
+        this.lay(mesh, proj, w, hw * sc, hh * sc, facing);
         mesh.alpha = 0.7 * (1 - clamp01((k - 0.4) / 0.6));
         mesh.tint = 0xbfd0ff;   // faint cold ghost tint
       },
@@ -293,8 +303,9 @@ export class Effects implements WorldEffects {
    *  `ghost` this one *arrives*: it holds full opacity for the flight and dissolves
    *  only in the last fifth, where the fan it joins is already drawn — so it reads
    *  as a card being taken, not as a spirit passing through. Used for an opponent's
-   *  draw when their fan is at the #11 cap and gains no back of its own. */
-  flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl = 420): void {
+   *  draw when their fan is at the #11 cap and gains no back of its own. `facing` is
+   *  that of the fan. */
+  flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl = 420, facing = 0): void {
     const mesh = new PerspectiveMesh({ texture, verticesX: 4, verticesY: 4 });
     let t = 0;
     const hw = texture.width * scale / 2;
@@ -308,9 +319,7 @@ export class Effects implements WorldEffects {
           x: from.x + (to.x - from.x) * k,
           y: from.y + (to.y - from.y) * k - 44 * Math.sin(Math.PI * k),
         };
-        const c = (dx: number, dy: number): Point => proj.toScreen({ x: w.x + dx * hw, y: w.y + dy * hh });
-        const tl = c(-1, -1); const tr = c(1, -1); const br = c(1, 1); const bl = c(-1, 1);
-        mesh.setCorners(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y);
+        this.lay(mesh, proj, w, hw, hh, facing);
         mesh.alpha = 1 - clamp01((k - 0.8) / 0.2);
       },
     });

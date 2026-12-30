@@ -105,7 +105,9 @@ export class CardActor {
   private hoverAmt = 0;        // 0..1 hand hover-lift (eases toward hoverTarget)
   private hoverTarget = 0;     // the scene sets this: 1 while a hand card is pointed at
   private opacity = 1;
-  private turn = 0;
+  private turn = 0;            // radians the card is turned now, toward `turnTo`
+  private turnFrom = 0;
+  private turnTo = 0;
   private offersClick = false;
   // What `render` draws may differ from what it last drew. Every mutator raises
   // it; `render` lowers it once nothing is left in motion. A new mutator, or a new
@@ -172,11 +174,14 @@ export class CardActor {
     this.stale = true;
   }
 
-  /** Which way the card faces on the 3D table: 0, or half a turn. */
+  /** Which way the card faces on the 3D table now: 0, or half a turn, or in between
+   *  while it turns. A new facing is reached with the tween in progress, else at once. */
   get facing(): number { return this.turn; }
   set facing(facing: number) {
-    if (facing === this.turn) return;
-    this.turn = facing;
+    if (facing === this.turnTo) return;
+    this.turnFrom = this.turn;
+    this.turnTo = facing;
+    if (this.duration <= 0) this.turn = facing;
     this.stale = true;
   }
 
@@ -258,6 +263,9 @@ export class CardActor {
    *  re-projecting a card across the world↔screen seam (§6.2). */
   get scaleNow(): number { return this.current.scale; }
 
+  /** The actor's current turn as drawn on the 3D table, juice aside. */
+  get yawNow(): number { return this.current.rotation + this.turn; }
+
   /** The live face texture — the shatter effect (§9 counter) cuts its shards
    *  from whatever the card is showing right now. */
   get faceTexture(): Texture { return this.texture; }
@@ -281,6 +289,7 @@ export class CardActor {
     this.placement = p;
     Object.assign(this.target, transformOf(p));
     Object.assign(this.current, this.target);
+    this.turn = this.turnTo;
     this.duration = 0;
     this.elapsed = 0;
     this.arc = 0;
@@ -299,6 +308,7 @@ export class CardActor {
     Object.assign(this.target, transformOf(p));
     if (durationMs <= 0) { this.snapTo(p); return; }
     Object.assign(this.from, this.current);
+    this.turnFrom = this.turn;
     this.duration = durationMs;
     this.elapsed = 0;
     this.arc = arc;
@@ -405,10 +415,12 @@ export class CardActor {
   }
 
   /** Place the actor's *current* position without touching its target — used to
-   *  seed a freshly-created actor at its entry origin before animating it in. */
-  seedCurrent(t: Transform): void {
+   *  seed a freshly-created actor at its entry origin before animating it in. With
+   *  `facing` it has that turn on the 3D table at once. */
+  seedCurrent(t: Transform, facing?: number): void {
     Object.assign(this.current, t);
     Object.assign(this.from, t);
+    if (facing !== undefined) this.turn = this.turnFrom = this.turnTo = facing;
     this.stale = true;
   }
 
@@ -425,6 +437,7 @@ export class CardActor {
     this.current.y = this.from.y + (this.target.y - this.from.y) * t;
     this.current.scale = this.from.scale + (this.target.scale - this.from.scale) * t;
     this.current.rotation = this.from.rotation + angleDelta(this.from.rotation, this.target.rotation) * t;
+    this.turn = this.turnFrom + (this.turnTo - this.turnFrom) * t;
     if (this.elapsed >= this.duration) { this.duration = 0; return false; }
     return true;
   }

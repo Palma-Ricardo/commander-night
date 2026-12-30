@@ -7,6 +7,7 @@ import { BrowserAdapter, DOMAdapter, Texture, TextureSource } from 'pixi.js';
 import type { FederatedPointerEvent, ICanvas } from 'pixi.js';
 import type { CardActor } from '../src/render/CardActor';
 import { World2D } from '../src/render/world/World2D';
+import type { RendererKind } from '../src/render/world3d/load';
 import { BASE_STEP_MS, Director } from '../src/scene/Director';
 import type { ScreenAnchor } from '../src/scene/interaction';
 import { TableScene } from '../src/scene/TableScene';
@@ -47,16 +48,20 @@ interface Internals {
   actors: Map<string, CardActor>;
 }
 
-/** `face` is every card's texture, so it sets their size. */
-export function mountScene(face: Texture = Texture.WHITE) {
+/** `face` is every card's texture, so it sets their size. With `renderer` '3d' the scene
+ *  treats `world`, still a 2D one, as the 3D table. */
+export function mountScene(
+  face: Texture = Texture.WHITE, { renderer = '2d' as RendererKind, world = new World2D(() => Texture.WHITE) } = {},
+) {
   const scene = new TableScene();
+  scene.renderer = renderer;
   const inner = scene as unknown as Internals;
   inner.app = {
     screen: { width: 1920, height: 1080 }, stage: { position: { set() {} } },
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
   };
   inner.textures = { face: () => face, faceDown: () => face };
-  inner.world = new World2D(() => Texture.WHITE);
+  inner.world = world;
   inner.listenToWorld();
   inner.director = new Director(scene);
   return {

@@ -9,6 +9,7 @@ import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
+import { SHAKE_MAX } from '../src/render/ScreenEffects';
 import { World2D } from '../src/render/world/World2D';
 import { startApp, startWorld3D } from '../src/render/world3d/load';
 import { labelRect, ORDER, shapeTransform, strokeStrips } from '../src/render/world3d/surfaces';
@@ -108,6 +109,18 @@ describe('World3D', () => {
       expect(Math.hypot(got.x - want.x, got.y - want.y)).toBeLessThan(0.5);
       expect(world.toScreen(p)).toEqual(want);
       expect(world.scaleAt(p)).toBe(flat.scaleAt(p));
+    }
+  });
+
+  it('draws past every edge of the screen as far as a shake can move it in', () => {
+    const { world, view3d } = mount();
+    for (const { w, h } of [VP, { w: 900, h: 700 }]) {
+      world.setCamera(camera(TABLE_VIEW, { w, h }), { w, h });
+      world.frame(0);
+      const { x, y } = view3d.position;
+      expect(Math.max(x, y)).toBeLessThanOrEqual(-SHAKE_MAX);
+      expect(x + view3d.width).toBeGreaterThanOrEqual(w + SHAKE_MAX);
+      expect(y + view3d.height).toBeGreaterThanOrEqual(h + SHAKE_MAX);
     }
   });
 
