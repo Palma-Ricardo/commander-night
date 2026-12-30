@@ -294,6 +294,8 @@ export class TableScene implements DirectorSink {
   /** Where the pointer was when its card slid away from under it. Pixi reports
    *  nothing until the pointer moves, so till then the scene looks for the next. */
   private lostCardAt: Point | undefined;
+  /** Where the pointer was when a look ended, till the row has been asked for a card there. */
+  private lookEndedAt: Point | undefined;
   private altHeld = false;
   /** Any mouse button is down, or a finger. */
   private buttonHeld = false;
@@ -1558,8 +1560,9 @@ export class TableScene implements DirectorSink {
   }
 
   /** The texture for a card drawn in this space: resolved art (or its text-frame
-   *  placeholder) for a visible card, else the back, one for both spaces. Honours `faceUp` so a face-down
-   *  card never leaks its front, and requests art at the zone's priority (§9). */
+   *  placeholder) for a visible card, else the back, which is one for both spaces. Honours
+   *  `faceUp` so a face-down card never leaks its front, and requests art at the zone's
+   *  priority (§9). */
   private textureFor(space: ActorSpace, card: Card | undefined, { zone, faceUp }: ActorPlacement): Texture {
     if (card === undefined || !faceUp) return this.textures.faceDown();
     if (space === 'screen') return this.screenTextures.face(card, imgTier(zone), imgPriority(zone));
@@ -2732,7 +2735,9 @@ export class TableScene implements DirectorSink {
     return wanted ? player.id : undefined;
   }
 
-  private handleActorOver(actor: CardActor, e: FederatedPointerEvent, inFan = false): void {
+  private handleActorOver(
+    actor: CardActor, e: Pick<FederatedPointerEvent, 'pointerType' | 'buttons'>, inFan = false,
+  ): void {
     // A finger "hovers" only by pressing (touch fires pointerover on contact), so
     // the hover lift and the preview are mouse-only; touch reads through the
     // inspect sheet (long-press / tap) instead.
@@ -2905,6 +2910,7 @@ export class TableScene implements DirectorSink {
    *     and held only while the pointer is over that card or over the preview
    *     panel's own rect, with a grace to bridge the gap; otherwise it hides. */
   private verifyHover(dtMs: number): void {
+    this.raiseAfterLook();
     if (this.hoveredKey !== undefined) {
       const actor = this.actors.get(this.hoveredKey);
       // A card that has left the hand gets no pointerout, and only a hand card's
@@ -2940,6 +2946,16 @@ export class TableScene implements DirectorSink {
       else if (onCard || onPanel) this.previewGrace = HOVER_GRACE_MS;
       else if ((this.previewGrace -= dtMs) <= 0) this.hidePreview();
     }
+  }
+
+  /** Raise the card of the row that a look ended over, once the row can be seen again. A
+   *  card that comes under a still pointer in any other way stays down. */
+  private raiseAfterLook(): void {
+    const p = this.lookEndedAt;
+    if (p === undefined) return;
+    const card = p === this.pointer ? this.screenCardAt(p) : undefined;
+    if (card !== undefined && this.inRow(card)) this.handleActorOver(card, { pointerType: 'mouse', buttons: 0 });
+    if (card !== undefined || p !== this.pointer || this.rowFade === 1) this.lookEndedAt = undefined;
   }
 
   /** A card that reads by the preview panel: any face-up one outside my hand, and there one
@@ -3135,6 +3151,7 @@ export class TableScene implements DirectorSink {
   /** A button went down on the canvas; whether a look may come of it. */
   private lookDown(e: { button: number; pointerType: string }, p: Point): boolean {
     this.look.clear();
+    this.lookEndedAt = undefined;
     if (this.renderer !== '3d' || e.button !== 2 || e.pointerType !== 'mouse') return false;
     this.look.press(p);
     return true;
@@ -3144,14 +3161,18 @@ export class TableScene implements DirectorSink {
   private lookMove(e: { buttons: number }, p: Point): boolean {
     const { active } = this.look;
     this.look.move(p, e.buttons);
-    if (active && !this.look.active) this.lostCardAt = this.pointer;   // as in `endLook`
+    if (active && !this.look.active) this.findCardAfterLook();
     return this.look.active;
   }
 
   private endLook(): void {
-    if (this.look.active) this.lostCardAt = this.pointer;   // see what card is there now
+    if (this.look.active) this.findCardAfterLook();
     this.look.end();
   }
+
+  /** The pointer may be on another card now. Pixi has told of it already, or will tell only
+   *  when the pointer moves: so `verifyHover` looks. */
+  private findCardAfterLook(): void { this.lostCardAt = this.lookEndedAt = this.pointer; }
 
   /** A key went down or up, by its place on the keyboard; whether the look takes it. */
   lookKey(code: string, down: boolean): boolean { return this.look.key(code, down); }

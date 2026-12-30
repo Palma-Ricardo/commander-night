@@ -59,7 +59,7 @@ const facings = ({ geometry }: Mesh3D): number[][] => {
 function build() {
   const view = new View3D({ width: VP.w, height: VP.h });
   const images = roomImages();
-  const room = new Room({ parent: view.root, images });
+  const room = new Room({ parent: view.root, images, now: () => 0 });
   const named = (label: string): Mesh3D[] => meshesUnder(room.root).filter(m => m.label === label);
   return { view, images, room, named, meshes: meshesUnder(room.root) };
 }

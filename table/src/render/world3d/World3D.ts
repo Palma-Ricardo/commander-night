@@ -301,7 +301,7 @@ export class World3D implements WorldRenderer, UprightView {
 
   setFurniture(model: FurnitureModel): void {
     this.room ??= new Room({
-      parent: this.view3d.root, images: this.textures.roomImages(),
+      parent: this.view3d.root, images: this.textures.roomImages(), now: () => this.textures.now(),
       ...(this.textures.models !== undefined && { files: this.textures.models }),
     });
     if (this.felt === undefined) {

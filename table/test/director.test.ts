@@ -537,6 +537,38 @@ describe('Director — a far seat is seen from its own side', () => {
     expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
   });
 
+  it('goes on without a new start when it is sent to the other far seat on the way', () => {
+    const [dir, undisturbed] = [start(), start()];
+    for (const d of [dir, undisturbed]) { d.focusSeat(1); run(d, 350); }
+    const mid = dir.lookFrom();
+    dir.focusSeat(2);
+    expect(dir.lookFrom()).toEqual(mid);
+    for (let t = 350; t < CAMERA_SWING_MS; t += 10) {
+      expect(dir.lookFrom().yaw).toBeCloseTo(undisturbed.lookFrom().yaw, 9);
+      expect(dir.lookFrom()).not.toEqual(sideOf(2));
+      dir.tick(10);
+      undisturbed.tick(10);
+    }
+    expect(dir.cameraShot()).toEqual({ preset: camera(seatView(2), VP), pose: sideOf(2) });
+  });
+
+  it('starts from rest when it is sent back on the way, and takes a whole swing', () => {
+    const dir = start();
+    dir.showTable();
+    run(dir, CAMERA_SWING_MS);
+    dir.focusSeat(1);
+    run(dir, 550);
+    const { yaw } = dir.lookFrom();
+    dir.showTable();
+    expect(dir.lookFrom().yaw).toBe(yaw);
+    dir.tick(10);
+    expect(Math.abs(dir.lookFrom().yaw - yaw)).toBeLessThan(0.01);
+    run(dir, CAMERA_SWING_MS - 20);
+    expect(dir.cameraShot().pose).toBeDefined();
+    dir.tick(10);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(TABLE_VIEW, VP) });
+  });
+
   it('makes room at the right of the screen as a near seat does', () => {
     const dir = start();
     dir.focusSeat(1);

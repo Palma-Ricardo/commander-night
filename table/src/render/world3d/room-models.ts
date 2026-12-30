@@ -223,20 +223,32 @@ export const modelFiles: ModelFiles = sharedFiles({
   unload: url => Assets.unload(url),
 });
 
+/** How long the table is not at rest for the sake of a model: longer than a slow line takes,
+ *  and far less than the e2e's patience. */
+export const MODELS_WAIT_MS = 15_000;
+
 export class RoomModels {
   /** All are in, or have failed. It never rejects. */
   readonly ready: Promise<void>;
-  loading = true;
+  private settled = false;
+  private readonly asked: number;
   private readonly material = new FlatMaterial({ vertexColors: true });
   private readonly shapes: Geometry3D[] = [];
   private readonly loaded: string[] = [];
   private gone = false;
 
-  /** `parent` destroys the meshes. */
-  constructor(private readonly parent: Container3D, private readonly files: ModelFiles, private readonly light: Light) {
+  /** `parent` destroys the meshes. `now` is the time in ms, from any start. */
+  constructor(
+    private readonly parent: Container3D, private readonly files: ModelFiles, private readonly light: Light,
+    private readonly now: () => number,
+  ) {
+    this.asked = now();
     const names = Object.keys(MODELS) as ModelName[];
-    this.ready = Promise.all(names.map(name => this.bring(name))).then(() => { this.loading = false; });
+    this.ready = Promise.all(names.map(name => this.bring(name))).then(() => { this.settled = true; });
   }
+
+  /** Some are still on their way, and not for too long. One that is late is still added. */
+  get loading(): boolean { return !this.settled && this.now() - this.asked < MODELS_WAIT_MS; }
 
   private async bring(name: ModelName): Promise<void> {
     const url = urlOf(name);
