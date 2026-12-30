@@ -39,10 +39,6 @@ export const PAN_RISE_MS = 90;
 export const PAN_SETTLE_MS = 260;
 export const PAN_OVERSHOOT = 0.04;
 
-/** How long the hand's row takes to fade out while the free camera is held, and to come
- *  back after (ms). */
-export const ROW_FADE_MS = 150;
-
 /** How long the hand's fan on the 3D table takes to appear when I first have a hand (ms). */
 export const FAN_FADE_MS = 150;
 

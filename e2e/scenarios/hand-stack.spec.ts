@@ -186,20 +186,21 @@ test('the hand is on the table too, and a card is cast from there with the camer
   await releaseToCast(page, opt);
 });
 
-test('the row makes way while the right button looks around, and is back when it is let go', async ({ page }) => {
+test('the row stays, and takes the pointer, while the right button looks around', async ({ page }) => {
   const opt = (await card(page, 'Opt', HAND)).id;
   const at = await pointOn(page, opt, 'screen');
   await page.mouse.move(700, 420);
   await page.mouse.down({ button: 'right' });
   await page.mouse.move(900, 420);
-  await expect.poll(() => cardUnder(page, at), { timeout: STEP_MS }).not.toBe(opt);
+  await expect.poll(() => page.evaluate(() => window.__night!.scene().camera!.free), { timeout: STEP_MS }).toBe(true);
   // The table is not at rest while the button is down: its text waits for that. So, frames.
   for (let i = 0; i < 10; i++) {
     await nextFrames(page);
-    expect(await cardUnder(page, at), 'for as long as it is held').not.toBe(opt);
+    expect(await cardUnder(page, at), 'for as long as it is held').toBe(opt);
   }
   await page.mouse.up({ button: 'right' });
-  await expect.poll(() => cardUnder(page, at), { timeout: STEP_MS }).toBe(opt);
+  await nextFrames(page);
+  expect(await cardUnder(page, at), 'and after').toBe(opt);
 });
 
 test('the pile turns to whoever looks at it: from a far seat the buried card still peeks out above', async ({ page }) => {

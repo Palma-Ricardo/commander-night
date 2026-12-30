@@ -13,7 +13,6 @@ import { SETTLE_MS } from '../src/render/world3d/World3D';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { LOOK_WHEEL_STEP } from '../src/scene/look';
 import type { TableScene } from '../src/scene/TableScene';
-import { ROW_FADE_MS } from '../src/tuning';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
@@ -157,22 +156,9 @@ describe('the right button', () => {
     const p = t.middle('h2');
     t.press(by(p, -40));
     t.move(p);
+    t.run(300);                             // however long it was
     expect(t.glue.hoveredKey).toBeUndefined();
     t.release();                            // and one frame
-    expect(t.glue.hoveredKey).toBe('h2');
-  });
-
-  it('raises it as soon as the row it is in can be seen again', () => {
-    const t = fly();
-    const p = t.middle('h2');
-    t.press(by(p, -40));
-    t.move(p);
-    t.run(ROW_FADE_MS + 50);
-    t.release();
-    expect(t.actor('h2').view.eventMode).toBe('none');
-    expect(t.glue.hoveredKey).toBeUndefined();
-    t.run(ROW_FADE_MS / 2 + 16);
-    expect(t.actor('h2').view.eventMode).toBe('static');
     expect(t.glue.hoveredKey).toBe('h2');
   });
 
@@ -187,20 +173,6 @@ describe('the right button', () => {
     expect(t.glue.hoveredKey).toBe('h2');
   });
 
-  it('raises it though the mouse drifts a pixel while the row comes back, and then rests', () => {
-    const t = fly();
-    const p = t.middle('h2');
-    t.press(by(p, -40));
-    t.move(p);
-    t.run(ROW_FADE_MS + 50);
-    t.release();
-    t.move(by(p, 1), 0);
-    expect(t.actor('h2').view.eventMode).toBe('none');
-    expect(t.glue.hoveredKey).toBeUndefined();
-    t.run(ROW_FADE_MS);
-    expect(t.glue.hoveredKey).toBe('h2');
-  });
-
   it('raises no card that comes under a still pointer later', () => {
     const t = fly();
     const p = t.middle('h2');
@@ -211,7 +183,6 @@ describe('the right button', () => {
     t.press(by(p, -40));
     t.move(p);
     t.release();
-    t.run(ROW_FADE_MS);
     t.scene.present(board());
     t.run(1000);
     expect(t.scene.scene().pickAt!(p)).toBe('h2');

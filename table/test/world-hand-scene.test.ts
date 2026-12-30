@@ -3,7 +3,6 @@
 
 import type { GameEvent, GameState, Id, PromptStoreState } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
-import type { Container, Graphics } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { CAMERA_SWING_MS, poseOf } from '../src/camera/pose';
@@ -13,7 +12,7 @@ import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import { setHandOffset } from '../src/scene/carousel-store';
 import type { ScreenAnchor } from '../src/scene/interaction';
-import { FAN_FADE_MS, HOVER_DWELL_MS, ROW_FADE_MS } from '../src/tuning';
+import { FAN_FADE_MS, HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { boxOnScreen, cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
@@ -46,7 +45,6 @@ const NOTHING = { selected: [], inflight: false, cantPay: [] } as unknown as Pro
 interface Glue {
   handMirrors: Map<string, CardActor>;
   pointer: Point | undefined; hoveredKey?: string; previewActorKey?: string; drag?: object;
-  screenActors: Container; heldWindow: Graphics;
   tick(dtMs: number): void; endDrag(e: object): void;
   lookDown(e: object, p: Point): boolean; lookMove(e: object, p: Point): boolean; endLook(): void;
 }
@@ -510,63 +508,19 @@ describe('the row while the free camera is held', () => {
     t.glue.lookMove({ buttons: 2 }, { x, y });
   };
 
-  it('fades out and takes no pointer, and is back after', () => {
+  it('stays as it is and takes the pointer, from the first turn to after the last', () => {
     const t = setup(3);
     const p = t.middle(t.seen('h1').screen);
+    const expectThere = (): void => {
+      for (const id of ids(3)) expect([t.card(id).alpha, t.card(id).view.eventMode]).toEqual([1, 'static']);
+      expect(t.scene.scene().pickAt!(p)).toBe('h1');
+    };
     look(t, { x: 100, y: 100 });
     turn(t, 160, 100);
-    t.glue.tick(16);
-    expect(t.card('h1').alpha).toBeCloseTo(1 - 16 / ROW_FADE_MS, 9);
-    expect(t.scene.scene().animating).toBe(true);
-    t.run(300);                                        // the placards too
-    for (const id of ids(3)) {
-      expect(t.card(id).alpha).toBe(0);
-      expect(t.card(id).view.eventMode).toBe('none');
-      expect(t.glue.handMirrors.get(id)!.alpha).toBe(1);
-      expect(t.seen(id).screen).toBeDefined();
-    }
-    expect(t.scene.scene().pickAt!({ x: p.x, y: 890 })).not.toBe('h1');
+    t.run(300, expectThere);
     expect(t.scene.scene().animating).toBe(false);
     t.glue.endLook();
-    t.glue.tick(16);
-    expect(t.scene.scene().animating).toBe(true);      // nothing else moves
-    t.run(ROW_FADE_MS / 2 - 16);
-    expect(t.card('h1').alpha).toBeGreaterThan(0.3);
-    expect(t.card('h1').alpha).toBeLessThan(0.8);
-    t.run(ROW_FADE_MS);
-    expect(t.card('h1').alpha).toBe(1);
-    expect(t.card('h1').view.eventMode).toBe('static');
-    expect(t.scene.scene().pickAt!(p)).toBe('h1');
-    t.run(300);
-    expect(t.scene.scene().animating).toBe(false);
-  });
-
-  it('is not faded by the button alone', () => {
-    const t = setup(3);
-    look(t, { x: 100, y: 100 });
-    turn(t, 103, 100);
-    t.run(300);
-    expect(t.card('h1').alpha).toBe(1);
-  });
-
-  it('comes back with a hole in it for a card already held', () => {
-    const t = setup(3, { prompt: priority('h1') });
-    look(t, { x: 100, y: 100 });
-    turn(t, 160, 100);
-    t.run(300);
-    t.scene.scene().setPose!(CHAIR);
-    t.run(16);
-    t.glue.endLook();
-    const p = t.middle(t.seen('h1').world);
-    t.on('fan', 'pointerdown', p);
-    t.to(p.x, 650);
-    t.to(p.x, 700);
-    expect(t.card('h0').alpha).toBeLessThan(0.5);
-    expect(t.card('h1').alpha).toBe(1);
-    expect(t.glue.screenActors.mask).toBe(t.glue.heldWindow);
-    t.run(ROW_FADE_MS + 16);
-    expect(t.card('h0').alpha).toBe(1);
-    expect(t.glue.screenActors.mask).toBe(t.glue.heldWindow);
+    t.run(300, expectThere);
   });
 });
 

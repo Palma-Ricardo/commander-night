@@ -58,7 +58,7 @@ import { listenForLook } from './look-input';
 import { splitStack } from './mirrors';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
 import {
-  CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, FAN_FADE_MS, HOVER_DWELL_MS, PAGE_TURN_MS, ROW_FADE_MS,
+  CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, FAN_FADE_MS, HOVER_DWELL_MS, PAGE_TURN_MS,
 } from '../tuning';
 import {
   handBandHeight, handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, type HandFan,
@@ -197,8 +197,6 @@ export class TableScene implements DirectorSink {
   /** How much of the fan is seen: it fades in when I first have a hand. */
   private fanFade = 0;
   private mySeat: SeatLayout | undefined;
-  /** How much of the row is seen: it makes way for the fan while the free camera is held. */
-  private rowFade = 1;
   // The carousel browser (prompts-on-the-table §4.4): a screen-space fan above
   // the hand, its own actor map — its cards are not part of the keyframe layout
   // (a library look's cards exist nowhere else), so the director's diff never
@@ -883,23 +881,17 @@ export class TableScene implements DirectorSink {
     if (added) this.world.setCardOrder(this.feltOrder);   // a card back on the table has lost its place
   }
 
-  /** How much of the row should be seen. */
-  private rowFadeTarget(): number { return this.look.active ? 0 : 1; }
-
   /** How much of the fan should be: all of it at every view, once I have a seat and a hand. */
   private fanFadeTarget(): number {
     return this.mySeat !== undefined && (this.shownState?.me.hand.length ?? 0) > 0 ? 1 : 0;
   }
 
-  private fadeHands(dtMs: number): void {
-    const toward = (now: number, target: number, ms: number): number => {
-      if (now === target) return now;
-      this.repaint = true;
-      const step = this.reducedMotion ? 1 : dtMs / ms;
-      return target === 0 ? Math.max(0, now - step) : Math.min(1, now + step);
-    };
-    this.rowFade = toward(this.rowFade, this.rowFadeTarget(), ROW_FADE_MS);
-    this.fanFade = toward(this.fanFade, this.fanFadeTarget(), FAN_FADE_MS);
+  private fadeFan(dtMs: number): void {
+    const target = this.fanFadeTarget();
+    if (this.fanFade === target) return;
+    this.repaint = true;
+    const step = this.reducedMotion ? 1 : dtMs / FAN_FADE_MS;
+    this.fanFade = target === 0 ? Math.max(0, this.fanFade - step) : Math.min(1, this.fanFade + step);
   }
 
   /** How far the placards should be from their places. The free camera can turn the pile
@@ -935,7 +927,7 @@ export class TableScene implements DirectorSink {
     for (const a of this.carouselActors.values()) a.update(dtMs);
     this.turnPile(shot);
     this.tiltFan(shot);
-    this.fadeHands(dtMs);
+    this.fadeFan(dtMs);
     if (this.slidePlacards(dtMs)) {
       this.drawFurniture(this.shownState!);
       this.repaint = true;   // the arrows
@@ -1003,8 +995,7 @@ export class TableScene implements DirectorSink {
    *  card scrolling in from beyond the run fades up as it travels rather than
    *  arriving already lit. A card faded past legibility also stops taking clicks and
    *  drags — it is outside the reading window. The card being dragged is exempt: it
-   *  is pinned under the pointer, wherever that is, and must stay solid. While the free
-   *  camera is held all of the row but that card is faded besides. */
+   *  is pinned under the pointer, wherever that is, and must stay solid. */
   private fadeHandEnds(): void {
     const fan = this.handFan;
     if (fan === undefined) return;
@@ -1012,7 +1003,7 @@ export class TableScene implements DirectorSink {
     for (const a of this.actors.values()) {
       if (a.space !== 'screen' || a.placement.zone !== 'hand') continue;
       if (a.key === dragKey) { a.alpha = 1; a.view.eventMode = 'static'; continue; }
-      const alpha = handFanAlphaAt(fan, a.pos.x) * this.rowFade;
+      const alpha = handFanAlphaAt(fan, a.pos.x);
       a.alpha = alpha;
       const mode = alpha > CAROUSEL_LIVE_ALPHA ? 'static' : 'none';
       if (a.view.eventMode !== mode) a.view.eventMode = mode;
@@ -2853,14 +2844,14 @@ export class TableScene implements DirectorSink {
     }
   }
 
-  /** Raise the card of the row under the pointer after a look, once the row can be seen again;
-   *  a mouse drifts as its button comes up, so wherever it is by then. A card that comes
-   *  under a still pointer in any other way stays down. */
+  /** Raise the card of the row under the pointer after a look; a mouse drifts as its button
+   *  comes up, so wherever it is in the next frame. A card that comes under a still pointer in
+   *  any other way stays down. */
   private raiseAfterLook(): void {
     if (!this.lookEnded) return;
+    this.lookEnded = false;
     const card = this.pointer !== undefined ? this.screenCardAt(this.pointer) : undefined;
     if (card !== undefined && this.inRow(card)) this.handleActorOver(card, { pointerType: 'mouse', buttons: 0 });
-    if (card !== undefined || this.rowFade === 1) this.lookEnded = false;
   }
 
   /** A card that reads by the preview panel: any face-up one outside my hand, and there one
@@ -3230,7 +3221,7 @@ export class TableScene implements DirectorSink {
    *  `animating` is the director's "board caught up" signal (§6.4), or a card
    *  sliding to a new spot, which the director knows nothing about, or a stack card in
    *  either of its drawings on the 3D table, or the placards making room for the pile there,
-   *  or my hand's fan there moving or fading, or its row fading, or text on that table that is still to be
+   *  or my hand's fan there moving or fading in, or text on that table that is still to be
    *  made sharp, or its room's furniture still to come. */
   scene(): NightScene {
     const actors: SceneActor[] = [];
@@ -3263,7 +3254,7 @@ export class TableScene implements DirectorSink {
           || (inPile(a.placement) && a.animating))
         || (this.director !== undefined && this.slide.now !== this.slideTarget())
         || [...this.stackMirrors.values(), ...this.handMirrors.values()].some(a => a.animating)
-        || this.rowFade !== this.rowFadeTarget() || this.fanFade !== this.fanFadeTarget()
+        || this.fanFade !== this.fanFadeTarget()
         || this.world.sharpening || this.world.loading,
       camera: {
         view: view.kind === 'table' ? 'table' : `seat:${view.seat}`,
