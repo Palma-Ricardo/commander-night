@@ -29,6 +29,15 @@ const read = (url: string): Promise<Scene3DSource> => {
   return loadGlb.load(`data:model/gltf-binary;base64,${bytes.toString('base64')}`, undefined, Assets.loader);
 };
 
+/** Where the eye is in the five standard views, a far seat's from its own side too. */
+const standardEyes = () => [{ w: 1600, h: 900 }, { w: 844, h: 390 }, { w: 2560, h: 1080 }].flatMap(size => [
+  poseOf(camera(TABLE_VIEW, size), size),
+  ...[0, 1, 2, 3].flatMap(seat => {
+    const preset = camera(seatView(seat as 0 | 1 | 2 | 3), size);
+    return [poseOf(preset, size), seatPose(preset, size, 0), seatPose(preset, size, Math.PI)];
+  }),
+].map(({ eye }) => eye));
+
 describe('where the furniture stands', () => {
   it('has a chair at each of the four seats, facing the table', () => {
     expect(placed('chair').map(({ x, z, turn }) => [x, z, turn])).toEqual([
@@ -85,15 +94,8 @@ describe('where the furniture stands', () => {
   });
 
   it('covers no part of the table in any of the five standard views', () => {
-    for (const size of [{ w: 1600, h: 900 }, { w: 844, h: 390 }, { w: 2560, h: 1080 }]) {
-      const poses = [
-        poseOf(camera(TABLE_VIEW, size), size),
-        ...[0, 1, 2, 3].flatMap(seat => {
-          const preset = camera(seatView(seat as 0 | 1 | 2 | 3), size);
-          return [poseOf(preset, size), seatPose(preset, size, 0), seatPose(preset, size, Math.PI)];
-        }),
-      ];
-      for (const { eye } of poses) for (const piece of placed('chair')) {
+    for (const eye of standardEyes()) {
+      for (const piece of placed('chair')) {
         const { min, max } = boxOf(piece);
         expect(eye.y).toBeGreaterThan(max.y);
         expect(eye.y).toBeLessThan(boxOf(placed('lampSquareCeiling')[0]!).min.y);
@@ -104,6 +106,12 @@ describe('where the furniture stands', () => {
         const thrown = eye.z + (edge - eye.z) * eye.y / (eye.y - max.y);
         if (far) expect(thrown).toBeLessThan(-TABLE_BODY.rim);
         else expect(thrown).toBeGreaterThan(WORLD.h + TABLE_BODY.rim);
+      }
+      // The bookcases are too high to look over, but the eye and the whole table are both
+      // on the same side of them.
+      for (const piece of [...placed('bookcaseClosedWide'), ...placed('books')]) {
+        const { max } = boxOf(piece);
+        expect(max.z).toBeLessThan(Math.min(eye.z, -TABLE_BODY.rim));
       }
     }
   });
@@ -174,6 +182,44 @@ describe('shaded', () => {
     const top = Math.min(...level(ROOM.floorY + 0.47 * SCALE)), underSeat = Math.max(...level(ROOM.floorY + 0.19 * SCALE));
     expect(top).toBeGreaterThan(2 * underSeat);
     expect(underSeat).toBeGreaterThan(0);
+  });
+});
+
+describe('the chairs\' backs', () => {
+  type Point = readonly [number, number, number];
+  /** Each triangle of the four chairs: its corners, the way it faces and its corners' red. */
+  const sides = async () => {
+    const [part, ...more] = partsOf(await read(urlOf('chair')), 'chair');
+    expect(more).toEqual([]);
+    const { positions, colors } = shaded([part!], placed('chair'), lightAt);
+    return { red: part!.color[0], list: [...Array(positions.length / 9).keys()].map(t => {
+      const at = [0, 1, 2].map(k => [...positions.subarray(t * 9 + k * 3, t * 9 + k * 3 + 3)]) as unknown as [Point, Point, Point];
+      const [a, b, c] = at;
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const, v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]] as const;
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]] as const;
+      const long = Math.hypot(...n);
+      return { at, n: { x: n[0] / long, y: n[1] / long, z: n[2] / long }, lit: [0, 1, 2].map(k => colors[t * 12 + k * 4]!) };
+    }) };
+  };
+
+  it('get lighter from the foot up where they face away from the table', async () => {
+    const { list } = await sides();
+    const behind = list.filter(s => s.n.z > 0.99 && s.at[0][2] > CENTER.z);
+    const corners = behind.flatMap(s => s.at.map((p, k) => ({ y: p[1], lit: s.lit[k]! })));
+    const top = Math.max(...corners.map(c => c.y));
+    const high = Math.min(...corners.filter(c => c.y > top - 1).map(c => c.lit));
+    const low = Math.max(...corners.filter(c => c.y < ROOM.floorY + 1).map(c => c.lit));
+    expect(high).toBeGreaterThan(1.5 * low);
+  });
+
+  it('are not seen in a standard view: every side that is has the room\'s light alone', async () => {
+    const { red, list } = await sides();
+    for (const eye of standardEyes()) {
+      const seen = list.filter(({ at: [p], n }) => (eye.x - p[0]) * n.x + (eye.y - p[1]) * n.y + (eye.z - p[2]) * n.z > 1);
+      expect(seen.length).toBeGreaterThan(100);
+      const off = Math.max(...seen.flatMap(s => s.at.map(([x, y, z], k) => Math.abs(s.lit[k]! - red * lightAt({ x, y, z }, s.n)[0]))));
+      expect(off).toBeLessThan(1e-3);
+    }
   });
 });
 

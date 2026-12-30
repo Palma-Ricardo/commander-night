@@ -142,6 +142,21 @@ describe('Room', () => {
     [...colors.subarray(at * 4, at * 4 + 4)].forEach((c, i) => expect(c).toBeCloseTo([...want, 1][i]!, 6));
   });
 
+  it('has a ceiling lit warmly around the lamp\'s mount, and dark away from it', () => {
+    const { geometry } = build().named('ceiling')[0]!;
+    const positions = getAttributeData(geometry, 'aPosition', 3), colors = getAttributeData(geometry, 'aColor', 4);
+    const corners = [...Array(positions.length / 3).keys()].map(i => ({
+      far: Math.hypot(positions[3 * i]! - LAMP.x, positions[3 * i + 2]! - LAMP.z), red: colors[4 * i]!, blue: colors[4 * i + 2]!,
+    })).sort((a, b) => a.far - b.far);
+    const mount = corners[0]!;
+    expect(mount.far).toBeLessThan(150);
+    expect(mount.red).toBeGreaterThan(2 * mount.blue);
+    corners.reduce((a, b) => { expect(b.red).toBeLessThanOrEqual(a.red + 1e-6); return b; });
+    const away = corners.filter(c => c.far > 3000);
+    expect(away.length).toBeGreaterThan(100);
+    for (const { red } of away) expect(red).toBeLessThan(mount.red / 10);
+  });
+
   it('frees each mesh, material, geometry and image it made once, and nothing else', () => {
     const { room, meshes, images, view } = build();
     const ours = new Set<Mesh3D | BaseMaterial3D | Geometry3D | Texture>([

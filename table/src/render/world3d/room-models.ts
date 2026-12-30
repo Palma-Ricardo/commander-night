@@ -28,11 +28,15 @@ interface Model {
   wood?: number;
   /** How much of the light reaches its back, when only its front is open. All, unless said. */
   back?: number;
+  /** Light from the walls on the sides turned away from the table, at the top of the piece.
+   *  Toward its foot there is less, so that they are not one flat dark slab. No standard view
+   *  shows those sides. None, unless said. */
+  bounce?: number;
 }
 /** The chairs stand right under the lamp, beside the felt: wood as light as the bookcases'
  *  would outshine it. */
 export const MODELS: Readonly<Record<ModelName, Model>> = {
-  chair: { w: 0.2, h: 0.47, d: 0.2, edge: 200, wood: 0x422d1d },
+  chair: { w: 0.2, h: 0.47, d: 0.2, edge: 200, wood: 0x422d1d, bounce: 0.4 },
   lampSquareCeiling: { w: 0.12, h: 0.23, d: 0.12, edge: 600 },
   rugRectangle: { w: 1.57, h: 0.01, d: 0.92, edge: 200 },
   bookcaseClosedWide: { w: 0.8, h: 0.79, d: 0.25, edge: 600, wood: 0x6a4a30, back: 0.35 },
@@ -145,13 +149,19 @@ function cut(a: Corner, b: Corner, c: Corner, edge: number, take: (corner: Corne
   cut(half, b, c, edge, take);
 }
 
+/** How much a side is turned away from the middle of the table: 0 when it is not, up to 1. */
+function awayFromTable({ x, z }: Vec3, normal: Vec3): number {
+  const dx = x - MIDDLE.x, dz = z - MIDDLE.z;
+  return Math.max(0, (normal.x * dx + normal.z * dz) / (Math.hypot(dx, dz) || 1));
+}
+
 /** A model in all its places as one list of triangles, with the light there in its colors. */
 export function shaded(
   parts: readonly Part[], places: readonly Placement[], light: Light,
 ): { positions: Float32Array; colors: Float32Array } {
   const positions: number[] = [], colors: number[] = [];
   for (const { model, x, y, z, turn } of places) {
-    const { w, d, edge, back = 1 } = MODELS[model];
+    const { w, h, d, edge, back = 1, bounce = 0 } = MODELS[model];
     const sin = Math.sin(turn), cos = Math.cos(turn);
     const turned = (px: number, py: number, pz: number): Vec3 => ({ x: px * cos + pz * sin, y: py, z: pz * cos - px * sin });
     for (const { positions: p, normals: n, indices, color, glows } of parts) {
@@ -166,7 +176,8 @@ export function shaded(
       const take = ({ at, normal, reach }: Corner): void => {
         const [r, g, b] = glows ? glow(normal) : light(at, normal);
         positions.push(at.x, at.y, at.z);
-        colors.push(color[0] * r * reach, color[1] * g * reach, color[2] * b * reach, 1);
+        const more = glows ? 0 : bounce * awayFromTable(at, normal) * (at.y - y) / (h * SCALE);
+        colors.push(color[0] * (r + more) * reach, color[1] * (g + more) * reach, color[2] * (b + more) * reach, 1);
       };
       for (let i = 0; i < indices.length; i += 3) {
         cut(corner(indices[i]!), corner(indices[i + 1]!), corner(indices[i + 2]!), edge, take);

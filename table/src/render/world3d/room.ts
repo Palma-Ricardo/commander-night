@@ -78,6 +78,19 @@ export function lightAt(at: Vec3, normal: Vec3): [number, number, number] {
   return [channel(0), channel(1), channel(2)];
 }
 
+/** The lamp lights nothing above itself, so the ceiling has a glow of its own around the
+ *  lamp's mount, as from the top of the shade: how bright it is there, and how far out it is
+ *  down to a third of that. */
+const GLOW = { strength: 6, radius: 620 } as const;
+
+/** The light on the ceiling. */
+function ceilingLight(at: Vec3, normal: Vec3): [number, number, number] {
+  const out = Math.hypot(at.x - LAMP.x, at.z - LAMP.z) / GLOW.radius;
+  const glow = GLOW.strength * (1 + out * out) ** -1.5;
+  const [r, g, b] = lightAt(at, normal);
+  return [r + glow * LAMP_LIGHT[0], g + glow * LAMP_LIGHT[1], b + glow * LAMP_LIGHT[2]];
+}
+
 // ── the shapes ───────────────────────────────────────────────────────────────
 
 /** A flat piece, seen from the side where `right` runs to the right and `down` down from
@@ -88,7 +101,7 @@ interface Face { corner: Vec3; right: Vec3; down: Vec3; steps: [number, number];
 const vec = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
 const lengthOf = ({ x, y, z }: Vec3): number => Math.hypot(x, y, z);
 
-function shapeOf(faces: readonly Face[], color: number): Geometry3D {
+function shapeOf(faces: readonly Face[], color: number, lightOn: typeof lightAt): Geometry3D {
   const positions: number[] = [], uvs: number[] = [], colors: number[] = [], indices: number[] = [];
   const own = linear(color);
   for (const { corner, right: r, down: d, steps: [across, along], tile = { w: 1, h: 1 } } of faces) {
@@ -101,7 +114,7 @@ function shapeOf(faces: readonly Face[], color: number): Geometry3D {
       const at = vec(corner.x + r.x * u + d.x * v, corner.y + r.y * u + d.y * v, corner.z + r.z * u + d.z * v);
       positions.push(at.x, at.y, at.z);
       uvs.push(u * w / tile.w, v * h / tile.h);
-      const light = lightAt(at, normal);
+      const light = lightOn(at, normal);
       colors.push(own[0] * light[0], own[1] * light[1], own[2] * light[2], 1);
       if (i === across || j === along) continue;
       const a = first + j * (across + 1) + i, below = a + across + 1;
@@ -166,7 +179,8 @@ export class Room {
 
     const plain = this.material();
     this.add('ceiling', plain, CEILING,
-      [{ corner: vec(minX, ceilingY, maxZ), right: vec(w, 0, 0), down: vec(0, 0, -d), steps: [1, 1] }]);
+      [{ corner: vec(minX, ceilingY, maxZ), right: vec(w, 0, 0), down: vec(0, 0, -d), steps: [48, 48] }],
+      ceilingLight);
     const { top, bottom, rim } = TABLE_BODY;
     this.add('table', plain, WOOD,
       boxFaces(vec(-rim, bottom, -rim), vec(WORLD.w + rim, top, WORLD.h + rim), [8, 8]));
@@ -187,8 +201,10 @@ export class Room {
     return material;
   }
 
-  private add(label: string, material: FlatMaterial, color: number, faces: readonly Face[]): void {
-    const geometry = shapeOf(faces, color);
+  private add(
+    label: string, material: FlatMaterial, color: number, faces: readonly Face[], lightOn = lightAt,
+  ): void {
+    const geometry = shapeOf(faces, color, lightOn);
     this.shapes.push(geometry);
     new Mesh3D({ label, geometry, material, parent: this.root });
   }
