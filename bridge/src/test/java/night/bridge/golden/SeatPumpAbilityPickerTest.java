@@ -50,6 +50,7 @@ class SeatPumpAbilityPickerTest {
     private final List<String> sent = new CopyOnWriteArrayList<>();
     private final List<ServerMsg> toClient = new CopyOnWriteArrayList<>();
     private UUID gameId;
+    private SeatSession seat;
     private SeatPump pump;
 
     @BeforeEach
@@ -65,8 +66,9 @@ class SeatPumpAbilityPickerTest {
                     Class<?> r = method.getReturnType();
                     return r == boolean.class ? false : r == int.class ? 0 : r == Optional.class ? Optional.empty() : null;
                 });
+        seat = new SeatSession("seat", session);
         pump = new GameCoordinator("PICKER", new Games(), null, 60_000).addSeat("u", "Ricardo",
-                new SeatSession("seat", session), toClient::add, 200, 50, 100, () -> false);
+                seat, toClient::add, 200, 50, 100, () -> false);
         // the callbacks before the first ask: the game has started, XMage waits for nothing
         List<ClientCallback> opening = new ArrayList<>();
         GoldenFixtures.readTap(GoldenFixtures.DIR.resolve("replay/k32zyq-ai1-opening.ser"), opening::add);
@@ -82,6 +84,7 @@ class SeatPumpAbilityPickerTest {
     @AfterEach
     void stop() {
         pump.close();
+        seat.close();   // ends a reconnect that a test began
     }
 
     @Test
