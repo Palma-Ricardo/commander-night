@@ -809,7 +809,7 @@ export class TableScene implements DirectorSink {
     this.syncPendingTaps();
     this.refreshAffordances();   // newly-created actors need their §7 highlights
     this.syncCarousel();         // browse contents live-update; prompt fans re-lay
-    this.syncCameraFocus(to);    // §14: widen for a cross-board stack target, no prompt needed
+    this.syncCameraFocus();      // §14: widen for a cross-board stack target, no prompt needed
     this.announcePhase(events);  // outside the juice gate on purpose — see below
     if (duration > 0 && !this.reducedMotion) {
       this.playHiddenArrivals(hiddenIn, flewIn, to, duration);
@@ -1898,7 +1898,7 @@ export class TableScene implements DirectorSink {
       pendingAsk?.kind === 'priority' && pendingAsk.combat !== undefined);
     if (changed) {
       if (prompt?.pending !== undefined) this.director.flush();   // §6.4: input never waits on animation
-      this.syncCameraFocus(this.director.presented);   // §14: pull back for off-screen refs, restore when clear
+      this.syncCameraFocus();   // §14: pull back for off-screen refs, restore when clear
     }
     this.lastPromptId = newId;
   }
@@ -3210,21 +3210,26 @@ export class TableScene implements DirectorSink {
 
   /** §14: keep everything that must be seen in shot — pull back to the whole table
    *  while any of it sits off-screen under the pinned/followed view, and ease back
-   *  once it's all visible again. Two orthogonal sources of "must be seen":
+   *  once it's all visible again. Three orthogonal sources of "must be seen":
    *   • the current prompt's named objects (forced choices / combat declaration) —
    *     what *you* must see to act; and
    *   • every target of anything on the stack — a cross-battlefield effect (the
    *     active player casting removal at another seat's creature while you follow the
    *     caster) that would otherwise resolve off-screen. A target on the framed
-   *     board is already in shot, so a same-seat effect never widens the lens.
-   *  Recomputed on every prompt change *and* every state transition, so the pull-back
+   *     board is already in shot, so a same-seat effect never widens the lens; and
+   *   • the four placards, where they make room for the stack while it holds anything: a
+   *     long row moves them so far apart that a seat's view would cut the outer ones off,
+   *     or have them under the viewport panel.
+   *  Recomputed on every prompt change *and* every state transition, and when the log or
+   *  the stack's mirror takes room or gives it back, so the pull-back
    *  tracks the live stack and never outlives its reason (the spell resolves off the
    *  stack → its target drops out → the lens returns to the pin/follow). Screen-space
    *  objects (your hand) are always visible, and so is the stack, which the screen shows
-   *  when it is asked for: the pile at the 3D table's center widens no view, nor does the
-   *  hand's fan at its edge. Only felt anchors — a permanent's placement or a targeted player's placard — contribute
-   *  points. */
-  private syncCameraFocus(state: GameState | undefined): void {
+   *  when it is asked for: the row at the 3D table's center widens no view by itself, nor does
+   *  the hand's fan at its edge. Only felt anchors — a permanent's placement or a placard —
+   *  contribute points. */
+  private syncCameraFocus(): void {
+    const state = this.shownState;
     const pts: Point[] = [];
     const prompt = this.currentPrompt;
     if (prompt?.pending !== undefined) {
@@ -3240,6 +3245,11 @@ export class TableScene implements DirectorSink {
         if (this.actorByObject(tid)?.placement.zone === 'stack') continue;
         const p = this.worldPointOf(tid) ?? this.seatPoint(tid, state);
         if (p !== undefined) pts.push(p);
+      }
+      if (state.stack.length > 0) {
+        for (const { placard: { x, y, w, h } } of slideSeats(seatLayouts(state), this.slideTarget())) {
+          pts.push({ x, y }, { x: x + w, y }, { x, y: y + h }, { x: x + w, y: y + h });
+        }
       }
     }
     this.director.keepVisible(pts);
@@ -3333,6 +3343,7 @@ export class TableScene implements DirectorSink {
     this.rightInset = inset;
     this.updateCarouselMask();
     this.recentreHand();
+    if (this.shownState !== undefined) this.syncCameraFocus();
   }
 
   /** The strip's clip rect: the felt left of the log gutter, full height (the
@@ -3376,6 +3387,7 @@ export class TableScene implements DirectorSink {
   setStackHidden(hidden: boolean): void {
     this.stackHidden = hidden;
     this.relayStackPile();
+    if (this.shownState !== undefined) this.syncCameraFocus();
   }
 
   private relayStackPile(): void {

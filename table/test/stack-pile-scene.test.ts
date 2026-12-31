@@ -7,7 +7,7 @@ import type { ScenePose } from '@night/core/harness';
 import { describe, expect, it, vi } from 'vitest';
 import { seatView } from '../src/camera/camera';
 import { CAMERA_SWING_MS } from '../src/camera/pose';
-import { layoutScreen } from '../src/layout/screen';
+import { handBandHeight, layoutScreen } from '../src/layout/screen';
 import { PLACARD_SLIDE_MS, pilePlace, STACK_CARD_SCALE, stackSpan } from '../src/layout/stack-pile';
 import type { Point } from '../src/layout/types';
 import { MIDDLE, PLACARD, PLACARD_GAP } from '../src/layout/world';
@@ -404,10 +404,12 @@ describe('the placards and the viewport panel', () => {
     (t.inner.app as { screen: object }).screen = { width: w, height: h };
     t.scene.resize();
   };
-  /** The right end of the placard farthest to the right. */
-  const reach = (t: Table): number => Math.max(...t.scene.scene().placards.flatMap(({ rect: r }) =>
+  /** Where the corners of the placards are on the screen. */
+  const corners = (t: Table): Point[] => t.scene.scene().placards.flatMap(({ rect: r }) =>
     [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]
-      .map(([x, y]) => t.scene.scene().toScreen!({ x: x!, y: y! })!.x)));
+      .map(([x, y]) => t.scene.scene().toScreen!({ x: x!, y: y! })!));
+  /** The right end of the placard farthest to the right. */
+  const reach = (t: Table): number => Math.max(...corners(t).map(p => p.x));
 
   // A far seat is framed from its own side as the near one across from it: 2 as 0.
   it.each([
@@ -436,6 +438,62 @@ describe('the placards and the viewport panel', () => {
       t.run(1000);
       expect(t.inner.director.cameraShot()).toEqual({ preset, ...(pose && { pose }) });
     });
+
+  /** Every placard is whole on the screen, over the hand and left of the log and the panel. */
+  const whole = (t: Table, w: number, h: number, log: number, how: string): void => {
+    for (const { x, y } of corners(t)) {
+      expect(x, how).toBeGreaterThanOrEqual(0);
+      expect(x, how).toBeLessThanOrEqual(w - log - PANEL);
+      expect(y, how).toBeGreaterThanOrEqual(0);
+      expect(y, how).toBeLessThanOrEqual(h - handBandHeight({ w, h }));
+    }
+  };
+
+  it.each([[1600, 900], [1920, 1080]].flatMap(([w, h]) => [LOG, 0].flatMap(log => [true, false].map(hidden => ({ w: w!, h: h!, log, hidden })))))(
+    'stay whole on the screen however far the stack has moved them, at every seat’s view ($w×$h, log $log, mirror hidden: $hidden)',
+    ({ w, h, log, hidden }) => {
+      const t = setup(table(), { hidden });
+      resized(t, w, h);
+      t.scene.setLogInset(log);
+      for (const seat of [0, 1, 2, 3]) {
+        t.scene.focusSeat(seat);
+        t.run(1000);
+        const { preset, pose } = t.inner.director.cameraShot();
+        for (const n of [1, 4, 9]) {
+          t.scene.present(table(spells(n)));
+          t.run(1000);
+          whole(t, w, h, log, `seat ${seat}, ${n} items`);
+          if (n === 1) expect(t.inner.director.cameraView()).toEqual(seatView(seat));   // no wider than it has to be
+          t.scene.present(table());
+          t.run(1000);
+          expect(t.inner.director.cameraShot()).toEqual({ preset, ...(pose && { pose }) });
+        }
+      }
+    });
+
+  it('stay so when the log opens or the mirror is hidden over a deep stack', () => {
+    const t = setup(table(), { hidden: false });
+    t.scene.focusSeat(0);
+    t.scene.present(table(spells(9)));
+    for (const [act, log] of [
+      [() => t.scene.setLogInset(LOG), LOG], [() => t.scene.setStackHidden(true), LOG], [() => t.scene.setLogInset(0), 0],
+    ] as const) {
+      act();
+      t.run(1000);
+      whole(t, VP.w, VP.h, log, String(act));
+    }
+  });
+
+  it('stay so when an ask comes while the stack is still filling', () => {
+    const t = setup(table(), { hidden: true });
+    t.scene.setLogInset(LOG);
+    t.scene.focusSeat(0);
+    t.run(1000);
+    t.scene.present(table(spells(9)), cast('c8'));
+    t.scene.setPrompt(asking(['p1-bear']));
+    t.run(1000);
+    whole(t, VP.w, VP.h, LOG, 'after the ask');
+  });
 
   it('move the camera for no spell while its mirror is hidden', () => {
     const shotOf = (stack: StackItem[], { log = LOG, seat = 0, hidden = true } = {}) => {
@@ -592,7 +650,7 @@ describe('the pile and the camera', () => {
     expect(['theirs', 'mine', 'gone', 'bare'].map(id => t.card(id).yawNow)).toEqual([Math.PI, 0, 0, 0]);
   });
 
-  it('is no reason to widen the view: with a spell there, one asked for or one aimed at', () => {
+  it('is no reason to widen the view by itself: with a spell there, one asked for or one aimed at', () => {
     const viewOf = (stack: StackItem[], prompt?: PromptStoreState) => {
       const t = setup(table(stack));
       t.scene.releaseCamera();
@@ -601,7 +659,8 @@ describe('the pile and the camera', () => {
       t.scene.present(table(stack), [{ k: 'step', activePlayerId: 'p1' } as GameEvent]);
       t.run(1000);
       expect(named.mock.calls.length).toBeGreaterThan(0);
-      for (const [points] of named.mock.calls) expect(points).toEqual([]);   // the center is in every view as it is
+      // The center is in every view as it is, so only the placards are named: their 16 corners.
+      for (const [points] of named.mock.calls) expect(points).toHaveLength(stack.length > 0 ? 16 : 0);
       return t.inner.director.cameraView();
     };
     const bare = viewOf([]);
