@@ -43,6 +43,7 @@ import night.bridge.translate.LogTranslator;
 import night.bridge.translate.PromptNames;
 import night.bridge.translate.PromptTranslator;
 import night.bridge.translate.RevealLatch;
+import night.bridge.translate.StackControllers;
 import night.bridge.translate.ViewTranslator;
 import night.bridge.xmage.SeatPrefs;
 import night.bridge.xmage.SeatSession;
@@ -916,8 +917,9 @@ public final class SeatPump implements AutoCloseable {
         GameState prev = lastState;
         // The raw view's reveal windows flicker (server clears them after every
         // fire) — the latch stabilizes them before anything downstream looks.
-        lastState = revealLatch.apply(
-                ViewTranslator.translate(view, gameIdStr, playerId, this::displayName));
+        // The stack's controllers are worked out against the state before this one.
+        lastState = StackControllers.fill(prev, revealLatch.apply(
+                ViewTranslator.translate(view, gameIdStr, playerId, this::displayName)), pendingLog);
         List<GameEvent> events = EventDeriver.derive(prev, lastState, pendingLog);
         List<ServerMsg> msgs = store.update(gameIdStr, lastState, keyframesOnly.getAsBoolean(), events);
         if (!msgs.isEmpty()) {

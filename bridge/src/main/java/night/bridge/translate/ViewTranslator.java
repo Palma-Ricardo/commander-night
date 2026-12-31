@@ -261,7 +261,7 @@ public final class ViewTranslator {
             } else {
                 items.add(new StackItem(
                         e.getKey().toString(),
-                        null,   // spell views carry no controller (protocol §6 note)
+                        null,   // spell views carry no controller; StackControllers names it
                         StackItem.Kind.SPELL,
                         cardScraped(cv),
                         rules(scrapeOnly(cv.getRules())),
@@ -274,7 +274,7 @@ public final class ViewTranslator {
         return items;
     }
 
-    /** Best-effort: an ability's source permanent sits on its controller's battlefield. */
+    /** An ability's source permanent sits on its controller's battlefield; StackControllers knows the other cases. */
     private static String controllerOf(GameView view, CardView source) {
         if (source == null) {
             return null;

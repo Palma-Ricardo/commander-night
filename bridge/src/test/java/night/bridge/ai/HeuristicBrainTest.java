@@ -56,6 +56,19 @@ class HeuristicBrainTest {
     }
 
     @Test
+    void letsItsOwnSpellResolveButActsOverAnOpponents() {
+        Card bolt = Boards.spell("bolt", "{0}", 0, "INSTANT", "Draw a card.");
+        for (String caster : List.of(ME, OPP)) {
+            GameState state = Boards.state(List.of(bolt),
+                    List.of(Boards.stackSpell("s1", caster, Boards.spell("s1", "{2}", 2, "SORCERY"))),
+                    seat(ME, 40, List.of()), seat(OPP, 40, List.of()));
+            Answer expected = caster.equals(ME) ? new Answer.Confirm(false) : new Answer.Pick("bolt");
+            assertEquals(expected, new HeuristicBrain()
+                    .decide(state, GamePrompt.priority(1, "You may play", cast("bolt")), new BrainContext()), caster);
+        }
+    }
+
+    @Test
     void doesNotRetryTheSameCastAtTheSameLandLevel() {
         GameState state = handState(List.of(creatureCard("big", 4, 4, 3)));
         GamePrompt p = GamePrompt.priority(1, "You may play", cast("big"));

@@ -71,6 +71,7 @@ bridge/
                SeatPump.java       # the seat's single-thread executor + ownership boundary
                PromptFsm.java      # pending prompt, promptId fencing, compound answers (§8)
     translate/ ViewTranslator.java # GameView → GameState (trim rules of protocol §6)
+    translate/ StackControllers.java # who controls each stack item (§7)
                PromptTranslator.java  # callback → Prompt kind (protocol §15 table)
                LogTranslator.java  # CHATMESSAGE/INFORM → game.log; HTML strip; refs extraction
                CommanderDamage.java   # CommanderInfoWatcher info-text scrape (§7 here)
@@ -191,6 +192,7 @@ ClientCallback
       → ViewTranslator.trim    — protocol §6 rules: maps→arrays, render hints dropped,
                                  interaction hints stripped (they live in the prompt),
                                  commander fields structured (scrape below)
+      → StackControllers       — names each stack item's controller (below)
       → EventDeriver           — join buffered log ⋈ (prev,next) trimmed delta → events (M6, below)
       → StateStore + Differ    — RFC 6902 vs previous trimmed tree; empty diff → emit nothing;
                                  events? ride on the patch/keyframe that carries the transition
@@ -241,6 +243,16 @@ carries no mark, and the bridge does not infer one.
 structure announcements, strip HTML, extract `object_id='…'` attributes into `refs`,
 `GAME_INFORM_PERSONAL` → `kind:'personal'`. Every entry lands in the seat's ring buffer
 (capacity 200) for resume backfill.
+
+**Who controls a stack item** (`StackControllers`; protocol §6 `StackItem.controllerId`): XMage's
+stack views name no controller. The pump works it out when an item first shows, from the previous
+state, the new one and the buffered log, and copies it forward from `lastState` while the item stays.
+A new spell is the priority holder's. If a card left none of the holder's zones and something was
+already on the stack, the item on top was resolving (a copy, cascade), and the spell goes to that
+item's controller. The cast line can't serve alone: XMage logs it once the costs are paid, after
+the spell is on the stack. An ability is its source permanent's controller's; with no permanent, the
+"Ability triggers" line names the player, then the spell it came from, then the zone the source is
+in. Checked over 31 captured seats of 1.4.63 V2: 316 of 316 logged casts.
 
 **Event derivation** (`EventDeriver`; implemented M6, protocol §7.1, table-client design §4–§5):
 the advisory `events?` on `game.state`/`game.patch`. Between translation and emit, the pump joins
