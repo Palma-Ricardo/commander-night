@@ -2364,8 +2364,8 @@ export class TableScene implements DirectorSink {
     return p.y < this.size.h * (1 - CAST_THRESHOLD);
   }
 
-  /** Whether letting go at `p` means to cast. The free camera can show the hand's fan above
-   *  the line, so a card taken from there must have been lifted too. */
+  /** Whether letting go at `p` means to cast. The hand's fan can show above the
+   *  line, so a card taken from there must have been lifted too. */
   private meansCast(d: NonNullable<TableScene['drag']>, p: Point): boolean {
     return this.overCastLine(p) && (d.fan !== true || d.startY - p.y >= handBandHeight(this.size) / 2);
   }

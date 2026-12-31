@@ -133,7 +133,9 @@ test('a click on the pip of a card with counters opens the sheet, which lists th
   const beetle = (await card(page, 'Clockwork Beetle', MINE)).id;
   await pointOn(page, beetle);   // it lies still, and nothing covers it
   const { left, top, width, height } = (await actorOf(page, beetle)).screen!;
-  // The pip is 26 of the 200 texture px that the card is wide, against its right border.
+  // The pip is 26 of the 200 texture px that the card is wide, against its right border:
+  // PIP_DIAMETER + 2 * PIP_RING of `pipRect` in table/src/render/card-chrome.ts, and the width
+  // of its art box in textures.ts. The specs bundle nothing, so they cannot import them.
   const pip = { x: left + width * (1 - 13 / 200), y: top + height / 2 };
   const sheet = page.locator('[data-testid="inspect-sheet"]');
   const promptId = (await snapshot(page))!.promptId;

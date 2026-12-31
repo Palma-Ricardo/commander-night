@@ -232,7 +232,7 @@ describe('lightAt', () => {
   it('reaches a side turned away from it only as fill', () => {
     const out = bright(WORLD.w + 14, -30, LAMP.z, { x: 1, y: 0, z: 0 });
     expect(out).toBeGreaterThan(0);
-    expect(out).toBeLessThan(0.38 * 3);
+    expect(out).toBeLessThan(FILL.strength * 3);
     expect(bright(LAMP.x, TABLE_BODY.top, LAMP.z)).toBeGreaterThan(5 * out);
   });
 });

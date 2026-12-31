@@ -8,12 +8,12 @@
 // pixel in each frame costs a small GPU more than all the rest of the table does.
 
 import { Container3D, FlatMaterial, Geometry3D, Mesh3D } from '@pixi/3d';
-import { CanvasSource, Texture } from 'pixi.js';
+import { CanvasSource, Color, Texture } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
 import { WORLD } from '../../layout/world';
 import { CPU_CANVAS } from '../canvas2d';
 import { ROOM, TABLE_BODY } from './room-bounds';
-import { linear, LOCAL_LIGHTS, RoomModels, type ModelFiles, type Rgb } from './room-models';
+import { linear, LOCAL_LIGHTS, PLASTER, RoomModels, type ModelFiles, type Rgb } from './room-models';
 
 const LEG = { width: 110, inset: 70 } as const;
 const HEIGHT = ROOM.ceilingY - ROOM.floorY;
@@ -30,7 +30,6 @@ const LEG_WOOD = 0x5e452d;   // lighter, as only the fill reaches it
 const CEILING = 0x24211e;
 /** What the images of the floor and the walls are painted with, of 255 each. */
 const FLOORBOARDS: Rgb = [69, 48, 32];
-const PLASTER: Rgb = [69, 63, 54];
 const PANELING: Rgb = [69, 50, 36];
 
 // ── the light ────────────────────────────────────────────────────────────────
@@ -201,7 +200,9 @@ export class Room {
         this.add('leg', plain, LEG_WOOD, boxFaces(vec(x, floorY, z), vec(x + width, bottom, z + width), [1, 8])));
     }
     if (files !== undefined) {
-      this.models = new RoomModels(this.root, files, lightAt, now, name => { if (name === 'tableCloth') this.clearOwnTable(); });
+      this.models = new RoomModels(this.root, files, lightAt, now, name => {
+        if (name === 'tableCloth') this.clearOwnTable();
+      });
     }
   }
 
@@ -321,7 +322,7 @@ function paintWall(ctx: Paint): void {
   const { width: w, height: h } = ctx.canvas;
   const units = h / HEIGHT;
   const rail = h - WAINSCOT * units;
-  ctx.fillStyle = shadeOf(PLASTER, 1);
+  ctx.fillStyle = new Color(PLASTER).toHex();
   ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = shadeOf(PANELING, 1);
   ctx.fillRect(0, rail, w, h - rail);

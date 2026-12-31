@@ -154,12 +154,14 @@ export function boxOf({ model, x, y, z, turn, scale = EVEN }: Placement): { min:
 const LAMP_SHADE = 0xffdca4;
 /** The window's glass, with the evening behind it. */
 export const PANE = 0xbfd4ff;
+/** Of the walls, and of what the kit's files give no name. */
+export const PLASTER = 0x453f36;
 /** Our colors, by the names the kit's files give their materials. */
 const COLORS: Readonly<Record<string, number>> = {
   metal: 0x8a744e,
   metalDark: 0x3a3630,
   woodDark: 0x3f2b1c,
-  _defaultMat: 0x453f36,   // plaster
+  _defaultMat: PLASTER,
   lamp: LAMP_SHADE,
   glass: PANE,
   carpet: 0x5c2623,
@@ -172,7 +174,8 @@ const WOOD = 0x6a4a30;
 const GLOWS: readonly string[] = ['lamp', 'glass'];
 
 /** A small light of a wall lamp's or the window's: for what is near it, and nothing past
- *  `radius`, which falls short of the table and of the ceiling. `strength` is 1 for the lamp over the table, on the floor below it. */
+ *  `radius`, which falls short of the table and of the ceiling. `strength` is 1 for the lamp
+ *  over the table, on the floor below it. */
 export interface LocalLight { at: Vec3; color: number; strength: number; radius: number }
 /** How far out of the wall each shines from. */
 const LIGHT_OUT = 450;

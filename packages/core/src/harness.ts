@@ -119,7 +119,7 @@ export interface SceneActor {
   screen?: { left: number; top: number; width: number; height: number };
   /** The same for its second drawing, on the 3D table: a card of the stack as it lies in the
    *  pile at the center, one of my hand as it floats in the fan at my edge, whose `screen` is
-   *  that of the row. Absent for a card that is drawn once, as my hand is at any preset view. */
+   *  that of the row. Absent for a card that is drawn once, as one on the battlefield is. */
   world?: { left: number; top: number; width: number; height: number };
   /** the director is mid-animation on this actor (table client only). */
   animating: boolean;

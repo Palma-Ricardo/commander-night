@@ -105,8 +105,8 @@ function ptBadge(pt: string, w: number, h: number, edge: number): Container {
  *  ("ABILITY" / "MODE") over the effect that's actually on the stack — a triggered/
  *  activated ability's own rules, or a modal spell's chosen mode(s) — so it doesn't
  *  read as the source permanent's full box or all of a modal's modes. Keeps the
- *  card's name + art above it visible. Sized to the card texture, billboarded and
- *  scaled with the face by `render`. */
+ *  card's name + art above it visible. Sized to the card texture; it lies on the
+ *  face, and turns and scales with it. */
 function stackEffectPanel(w: number, h: number, label: string, lines: string[]): Container {
   const c = new Container();
   const panelW = w * 0.88;
@@ -158,7 +158,8 @@ function stackEffectPanel(w: number, h: number, label: string, lines: string[]):
   return c;
 }
 
-// The counters' pip, in texture px: a blue dot, and a ring around it.
+// The counters' pip, in texture px: a blue dot, and a ring around it. The click on it in
+// e2e/scenarios/dressing.spec.ts has these two as a number: change them together.
 export const PIP_BLUE = 0x4aa3ff;
 const PIP_DIAMETER = 22;
 const PIP_RING = 2;

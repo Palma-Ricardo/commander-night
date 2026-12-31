@@ -635,7 +635,8 @@ was settled while building:
   - The inspect sheet, which a right-click and a click on a name in the log open.
   - `CardView2D` and both texture caches: the hand row, the screen pile and drag ghosts are still Pixi
     sprites, and they need pictures without mipmaps.
-  - `FurnitureLabels`, `offersHand`, `sharpening` and `loading`, which the 3D world uses itself.
+  - `FurnitureLabels`, `sharpening` and `loading`, which the 3D world uses itself. *(Changed in the
+    follow-ups: `offersHand` was on this list, and is deleted.)*
   - The record of a pressed card, which Quick Tap needs to swallow a press that began before Q.
   - The `WorldRenderer` interface, for the stand-ins in the tests.
   - "No pose" never meant 2D. It means that the camera is at a preset, and those branches all stay.

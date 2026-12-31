@@ -193,7 +193,8 @@ describe('where the furniture stands', () => {
       back = Math.max(back, y);
       if (z > -TABLE_BODY.rim && z < WORLD.h + TABLE_BODY.rim && x > 0 && x < WORLD.w) highest = Math.max(highest, y);
     }
-    const cloth = ROOM.floorY + (TABLE_BODY.top - ROOM.floorY) * 0.2297 / MODELS.tableCloth.h;
+    const CLOTH_EDGE = 0.2297;   // the height of the cloth's lower edge in tableCloth.glb
+    const cloth = ROOM.floorY + (TABLE_BODY.top - ROOM.floorY) * CLOTH_EDGE / MODELS.tableCloth.h;
     expect(highest).toBeLessThan(cloth);
     expect(back).toBeCloseTo(316, 0);
   });
