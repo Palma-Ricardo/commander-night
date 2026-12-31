@@ -79,18 +79,19 @@ Built on 2026-12-30; the plan is `2026-12-30-expanded-client-followups-round1-pl
 
 Calls made, each cheap to change:
 
-- **Orbit (A2).** *(Redone after Ricardo tried it: a pivot that stayed behind when the keys or the wheel moved
-  the eye, or that was pulled in to the table, swung the picture, and a wall or the ceiling pulled the eye in.)*
-  The model is Tabletop Simulator's camera. The pivot is always on the line through the middle of the window:
-  where it meets the table's plane, or 4000 units ahead (`ORBIT_REACH`) when it looks at a wall. The wheel goes
-  along the same line. At a wall, the ceiling or the felt the turn and the wheel stop. The eye stays above the
-  table, so one can hardly tilt above the horizon.
+- **Orbit (A2).** *(Redone after Ricardo tried it: a pivot that stayed behind when the keys or the wheel
+  moved the eye, or that was pulled in to the table, swung the picture, and a wall or the ceiling pulled the
+  eye in.)* The model is Tabletop Simulator's camera. The pivot is always on the line through the middle of
+  the window: where it meets the table's plane, or 4000 units ahead (`ORBIT_REACH`) when it looks at a wall.
+  The wheel goes along the same line. At a wall, the ceiling or the felt the turn and the wheel stop. The
+  eye stays above the table, so one can hardly tilt above the horizon.
 - **Settle (A1).** The overshoot is 4% of the way from letting go of the key to the stop, about 4 units.
   That may be too little to see (`PAN_OVERSHOOT`).
-- **WASD and the wheel without the right button.** *(Asked for after Round 1.)* They move the camera at any time
-  in a game; the first use takes the free camera from the view on the screen, and Esc returns. The wheel still
-  scrolls the open carousel, and a long hand while the pointer is on its row; Alt and the wheel zoom a card. `A` no longer attacks with
-  everything: that has its button. Letting go of the right button does not stop a key that is still down.
+- **WASD and the wheel without the right button.** *(Asked for after Round 1.)* They move the camera at any
+  time in a game; the first use takes the free camera from the view on the screen, and Esc returns. The
+  wheel still scrolls the open carousel, and a long hand while the pointer is on its row; Alt and the wheel
+  zoom a card. `A` no longer attacks with everything: that has its button. Letting go of the right button
+  does not stop a key that is still down.
 - **Clockwise (A3).** Only turns of more than a quarter turn. They always take 700 ms, so a glide from the
   free camera that has to turn up to three quarters of a circle looks faster.
 - **Holding the side (A4).** On a far player's turn I choose my blocks from their side. A pull-back from a far
@@ -115,6 +116,31 @@ Calls made, each cheap to change:
 - **Cast as the only choice (B6).** The bridge answers XMage's picker itself. For a split or double-faced card
   with one castable face, it casts that face without showing which. While a seat reconnects the picker is
   shown as before.
+
+After Round 1: the camera. Ricardo tried it and asked for the feel of Tabletop Simulator's camera.
+
+- A turn goes about the point on the line through the middle of the window, and takes a new one once the
+  keys or the wheel have moved the eye.
+- A turn stops where the eye would leave the room. Nothing pulls the eye in, so its distance to the point
+  stays the same.
+- The wheel goes along that same line, and stops at the same bounds. It takes only the vertical part of a
+  swipe: a sideways one scrolls a long hand or the open carousel, and is nothing to the camera.
+- W, A, S and D and the wheel work without the right button. An open preview closes as they move the camera.
+- `A` no longer declares all attackers. The button does.
+- The free camera looks through the middle of the window. A view slides its picture to make room for the
+  panels, which made a door's foot look nearer than its top. That slide is eased out in 260 ms
+  (`FREE_CENTER_MS`), without moving what the middle of the window shows, and comes back with the view.
+- A new game ends the look: a key or the button still down has to be pressed again.
+
+Known:
+
+- Shift+Ctrl+W is the browser's shortcut for closing the window, and a page cannot block it. A W
+  while Full Control is held is enough.
+- The keys go by their position. On an AZERTY keyboard the keys at W and A are Z and Q, so the bindings on
+  Q and Z are lost there.
+- A stray key or tick of the wheel takes the free camera, until Esc or Follow.
+- A trackpad's swipe runs on for a while after the fingers are up, so it can take the free camera again
+  right after Esc.
 
 For Ricardo to look at, in a real browser on a real GPU, as everything was drawn by software here:
 

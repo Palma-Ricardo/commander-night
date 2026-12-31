@@ -372,9 +372,43 @@ describe('W A S D without the right button', () => {
     const p = t.middle('p1-bear');
     t.glue.pointer = p;
     t.emit(t.actor('p1-bear'), 'pointerover', { buttons: 0, pointerType: 'mouse', global: p });
-    (t.glue as unknown as { trackCard(key?: string): void; dwellMs: number }).dwellMs = 50;
+    (t.glue as unknown as { dwellMs: number }).dwellMs = 50;
     t.glue.tick(16);
     expect(t.onObjectHover).not.toHaveBeenCalled();
+  });
+
+  it('close an open preview at once, whose card moves away under it', () => {
+    const t = fly();
+    const p = t.middle('p1-bear');
+    t.glue.pointer = p;
+    t.emit(t.actor('p1-bear'), 'pointerover', { buttons: 0, pointerType: 'mouse', global: p });
+    t.run(200);
+    expect(t.glue.previewActorKey).toBeDefined();
+    t.scene.lookKey('KeyW', true);
+    t.glue.tick(16);
+    expect(t.glue.previewActorKey).toBeUndefined();
+    expect(t.onObjectHover.mock.calls.at(-1)).toEqual([undefined]);
+  });
+
+  it.each([
+    ['a key', () => {}, (t: ReturnType<typeof fly>) => { t.scene.lookKey('KeyW', true); }],   // it repeats
+    ['the button', (t: ReturnType<typeof fly>) => { t.press({ x: 5, y: 500 }); },
+      (t: ReturnType<typeof fly>, x: number) => { t.move({ x, y: 500 }); }],
+  ])('are over when a new game starts, though %s is still down', (_, begin, go) => {
+    const t = fly();
+    const { director } = t.inner;
+    begin(t);
+    go(t, 105);
+    t.run(160);
+    expect(director.isFree()).toBe(true);
+    t.scene.present({ ...board(), gameId: 'another' });
+    go(t, 205);
+    t.run(160);
+    expect(director.isFree()).toBe(false);
+    t.scene.lookKey('KeyW', false);
+    t.scene.lookKey('KeyW', true);
+    t.run(160);
+    expect(director.isFree()).toBe(true);
   });
 
   it('are Esc’s to end before the first frame too', () => {
@@ -441,6 +475,28 @@ describe('the wheel without the right button', () => {
     expect(t.wheel()).toBe(true);
     expect(t.moved()).toBeCloseTo(LOOK_WHEEL_STEP, 6);
     expect(t.zoom).not.toHaveBeenCalled();
+    expect(t.glue.previewActorKey).toBeUndefined();   // its card is somewhere else now
+  });
+
+  it('leaves the camera for a sideways swipe, with the button held too', () => {
+    const t = setup();
+    const sideways = { deltaY: 0, deltaX: 120 };
+    expect(t.wheel(sideways)).toBe(false);
+    t.press({ x: 5, y: 500 });
+    t.wheel(sideways);
+    expect([t.moved(), t.inner.director.isFree()]).toEqual([0, false]);
+    t.wheel({ deltaX: 120 });                         // and takes only the rest of a slanted one
+    expect(t.moved()).toBeCloseTo(LOOK_WHEEL_STEP, 6);
+  });
+
+  it('scrolls a long hand, or the open carousel, by a sideways swipe', () => {
+    const t = setup('h2');
+    expect(t.wheel({ deltaY: 0, deltaX: 120 })).toBe(true);
+    expect(t.scroll.mock.calls).toEqual([[120]]);
+    const strip = vi.spyOn(t.scene, 'scrollCarouselBy').mockReturnValue(true);
+    Object.assign(t.scene, { carouselKey: 'p1:graveyard' });
+    t.wheel({ deltaY: 0, deltaX: -120 });
+    expect(strip.mock.calls).toEqual([[-120]]);
   });
 
   it('zooms the preview with Alt, and leaves the camera', () => {

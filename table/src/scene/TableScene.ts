@@ -595,11 +595,13 @@ export class TableScene implements DirectorSink {
 
   applyTransition(
     to: GameState,
-    _from: GameState | undefined,
+    from: GameState | undefined,
     events: readonly GameEvent[],
     duration: number,
     links: StackLinks,
   ): void {
+    // Or a key or the button still down would take the free camera in the new game at once.
+    if (from !== undefined && from.gameId !== to.gameId) this.look.spend();
     this.shownState = to;
     this.updateStackPile();   // before the layout and the camera preset, which read it
     const size = this.size;
@@ -2022,8 +2024,9 @@ export class TableScene implements DirectorSink {
   private handleWheel(e: WheelEvent): void {
     this.dwellMs = Math.min(this.dwellMs, 0);   // a spent rest stays spent
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-    const dolly = (): void => { this.look.wheel(delta, e.deltaMode); e.preventDefault(); };
-    if (this.look.held) { dolly(); return; }
+    /** By `deltaY` alone: a sideways swipe scrolls a row, and is nothing to the camera. */
+    const dolly = (): void => { if (e.deltaY !== 0) this.look.wheel(e.deltaY, e.deltaMode); };
+    if (this.look.held) { dolly(); e.preventDefault(); return; }
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
       // panel (§9), so the lift *is* its preview. Otherwise any open preview
@@ -2039,13 +2042,17 @@ export class TableScene implements DirectorSink {
       return;
     }
     // Bare wheel: scroll the open carousel, else the hand fan (#8). Both are the same
-    // push-the-row gesture. A hand that fits has nothing to scroll.
+    // push-the-row gesture. A hand that fits has nothing to scroll. An open carousel is the
+    // active surface: it takes the wheel also when all of its strip fits, and the camera stays.
     if (this.carouselKey !== undefined) {
       if (this.scrollCarouselBy(delta)) e.preventDefault();
       return;
     }
     if (this.isOverRow() && this.scrollHandBy(delta)) { e.preventDefault(); return; }
-    if (this.latestState !== undefined && !e.ctrlKey && !e.metaKey) dolly();   // with those it is the browser's zoom
+    // With Ctrl or Meta it is the browser's zoom.
+    if (this.latestState === undefined || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
+    dolly();
+    e.preventDefault();
   }
 
   /** The pointer is on a card of the hand's row. One scrolled out of the fan's window is not
@@ -3078,17 +3085,13 @@ export class TableScene implements DirectorSink {
   }
 
   private stepLook(dtMs: number): void {
-    if (this.look.active) {
-      this.hidePreview();
-      this.lowerHand();
-    } else if (this.look.flying) {
-      // From a view, the first key or turn of the wheel takes the free camera.
-    } else if (!this.look.settling) {
-      return;
-    } else if (!this.director.isFree()) {
-      this.look.spend();   // a new game ends it too, or the next look would finish it
-      return;
-    }
+    const { active, flying, settling } = this.look;
+    if (!active && !flying && !settling) return;
+    // Only a look, a key or the wheel takes the free camera from a view. An eye that was coming
+    // to rest when the camera was taken away does not, nor does the next look finish that.
+    if (!active && !flying && !this.director.isFree()) { this.look.spend(); return; }
+    if (active || flying) this.hidePreview();   // its card moves away under it
+    if (active) this.lowerHand();
     const pose = this.look.step(dtMs, this.director.lookFrom(), {
       bounds: EYE_BOUNDS, viewport: this.size, reducedMotion: this.reducedMotion,
     });

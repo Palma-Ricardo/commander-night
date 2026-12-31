@@ -169,8 +169,9 @@ has a `cast` or `ability` entry. It also ends on any ask other than priority (a 
 declaration, a target, a trigger), on a phase-strip stop, or when Enter or Esc is pressed again
 **(call on these end conditions)**. Each pass goes through the paced answer path (§3).
 
-Existing keys stay: `1`–`4` and `0` for camera presets, arrows for carousel pages, `Esc`, `A`.
-`F4` and `F6` stay as they are **(call)**; Shift+Enter duplicates `F4`.
+Existing keys stay: `1`–`4` and `0` for camera presets, arrows for carousel pages, `Esc`.
+`F4` and `F6` stay as they are **(call)**; Shift+Enter duplicates `F4`. (`A`, all attack, stayed too
+until W, A, S and D came to move the camera; it has only its button now.)
 
 **Phase strip — Arena-style, with stops** (Ricardo, 2026-12-28). L shows a strip of every step of
 the turn, with the current one lit. Clicking a step sets or clears a stop there, separately for
@@ -430,20 +431,21 @@ the text above and below, or was settled while building:
   pull-back), it does so from that side. A pull-back from a pinned far seat does the same. The whole
   table asked for by hand is from my side.
 - *The free camera* (as changed in the follow-ups; before, it looked around in place) turns about what
-  the middle of the window shows while the right mouse button is held on the table: the point where that
-  line meets the table's plane, or 4000 units along it if the plane is farther or not there. Whatever
-  moves the eye gives it a new point. Turning never changes the distance to it: where the eye would leave
-  the room, the turn stops. W, A, S and D move the eye level with the floor, at any
-  time in a game and without the button: the first key, or turn of the wheel, takes the free camera from the view on the screen. It gets
-  going in 90 ms and comes to rest a little past its stop and back (260 ms), or stops dead under
-  reduced motion. The wheel is a dolly toward the middle of the window and away from it, by its delta (120
-  units per classic notch), and not a zoom. Letting go leaves the camera where it is; Esc glides to the seat that is followed
-  by then. The eye stays inside the room and above the felt.
-  - WASD belong to the camera alone: `A` attacked with everything before, which now has only its button.
-    They do nothing in a text field or with Ctrl, Alt or Meta down.
+  the middle of the window shows while the right mouse button is held on the table: the point where
+  that line meets the table's plane, or 4000 units along it if the plane is farther or not there.
+  Whatever moves the eye gives it a new point. Turning never changes the distance to it: where the eye
+  would leave the room, the turn stops. W, A, S and D move the eye level with the floor, at any time in
+  a game and without the button: the first key, or turn of the wheel, takes the free camera from the
+  view on the screen. It gets going in 90 ms and comes to rest a little past its stop and back (260
+  ms), or stops dead under reduced motion. The wheel is a dolly toward the middle of the window and
+  away from it, by its delta (120 units per classic notch), and not a zoom. Letting go leaves the
+  camera where it is; Esc glides to the seat that is followed by then. The eye stays inside the room
+  and above the felt.
+  - WASD belong to the camera alone: `A` attacked with everything before, which now has only its
+    button. They do nothing in a text field or with Ctrl, Alt or Meta down.
   - The wheel moves the camera too, also over a card with its preview open. It still scrolls the open
-    carousel, and a hand too long for its row while the pointer is on the row; with Alt it zooms the card.
-    While the right button is held it is the camera's alone. Panels keep their own.
+    carousel, and a hand too long for its row while the pointer is on the row; with Alt it zooms the
+    card. While the right button is held it is the camera's alone. Panels keep their own.
   - Esc, a seat key or the compass ends the look even with the button or a key still down; it has to be
     pressed again to look around or to move.
   - While the camera is free, or the button is held, Esc releases the camera and does nothing else:
