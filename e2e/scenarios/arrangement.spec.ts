@@ -9,7 +9,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { SceneActor } from '@night/core/harness';
 import { defaultCell, snap, spotOf, type Cell } from '@night/core/state/grid';
-import { TILE_H, TILE_W } from '../../table/src/layout/world';
+import { gapRect, MIDDLE, TILE_H, TILE_W } from '../../table/src/layout/world';
 import { MOVE_LIFT } from '../../table/src/tuning';
 import {
   answer, card, cards, castFromHand, click, openScenario, passUntil, seat, waitForPrompt,
@@ -197,11 +197,13 @@ test('a card that was moved comes back to its spot after combat', async ({ page 
   await answer(page, { type: 'object', objectId: (await seat(page, 'AI 1')).id }, defender.pending.promptId);
   const declared = await waitForPrompt(page, 'priority', p => p.combat?.declared.includes(bear!) ?? false);
   await boardAtRest(page);
-  const lane = await actorOf(page, bear!);
-  expect(Math.hypot(lane.x - home.x, lane.y - home.y), 'an attacker steps out of its spot').toBeGreaterThan(50);
+  const { y } = await actorOf(page, bear!);
+  const gap = gapRect();
+  expect(home.y, 'its spot is on my board').toBeGreaterThan(gap.y + gap.h);
+  expect(y > MIDDLE.y && y < gap.y + gap.h, 'an attacker steps out into my half of the gap').toBe(true);
   await answer(page, { type: 'confirm', value: true }, declared.pending.promptId);
 
-  // the Bear leaves the lane when combat ends, not when its damage is dealt
+  // the Bear leaves the gap when combat ends, not when its damage is dealt
   await passUntil(page, async () => (await page.locator('.ribbon').textContent())!.includes('Second main'));
   expect((await seat(page, 'AI 1')).life, 'the Bear dealt its damage').toBe(38);
   await expect.poll(async () => {

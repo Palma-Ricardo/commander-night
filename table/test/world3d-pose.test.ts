@@ -373,7 +373,7 @@ describe('an effect at a pose', () => {
     const ahead = onTable(1258, 300), behind = onTable(1258, 1400);
     world.effects.dustRing(ahead);
     world.effects.dustRing(behind);
-    world.effects.attackArrow(behind, ahead);
+    world.effects.triggerRibbon(behind, ahead, 0xffffff);
     world.effects.ghost(image(), behind, behind, 0.5);
     world.frame(0);
     expect(nodes(world)).toEqual([true, false, false, false]);

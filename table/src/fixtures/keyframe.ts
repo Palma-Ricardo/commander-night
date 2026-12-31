@@ -186,8 +186,8 @@ const ana = seat('p2', 'Ana', false, 22, {
     // Krenko's swarm: identical tokens as the wire sends them (scryfall.ts): token=true,
     // empty collector number, a " Token" name suffix — so the resolver takes its
     // token-search ladder (degrading to colour-only).
-    // Six untapped is enough for the reel to march a *rank* down one battle lane
-    // and still man the other two.
+    // Six untapped is enough for the reel to send a *rank* at one opponent and still
+    // attack the other two.
     goblin(), goblin(), goblin(), goblin(), goblin(), goblin(),
     { ...goblin(), tapped: true },
   ],

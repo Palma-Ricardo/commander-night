@@ -64,7 +64,6 @@ export interface WorldEffects {
   damageNumber(world: Point, amount: number, combat: boolean): void;
   pip(world: Point, text: string, color: number): void;
   impactFlash(world: Point, scale?: number): void;
-  attackArrow(from: Point, to: Point, color?: number): void;
   triggerRibbon(from: Point, to: Point, color: number): void;
   ghost(texture: Texture, from: Point, to: Point, scale: number, facing?: number): void;
   flyIn(texture: Texture, from: Point, to: Point, scale: number, ttl?: number, facing?: number): void;

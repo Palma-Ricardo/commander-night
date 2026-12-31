@@ -1,6 +1,6 @@
 // The effects on the table itself (design §9): everything there that is *not* a
 // persistent card actor — dust rings, mana pips, damage numbers, impact flashes,
-// combat arrows, trigger ribbons + ghosts. TableScene spawns them from the §7.1
+// trigger ribbons + ghosts. TableScene spawns them from the §7.1
 // events through the world renderer, and each is torn down when its lifetime runs
 // out. They sit above the cards and keystone with the felt: each effect re-projects
 // its own anchor every frame. The ones that cover the screen are in ScreenEffects.
@@ -30,7 +30,6 @@ interface Fx {
 }
 
 const DUST = 0xd8c9a0;      // warm felt dust
-const CHALK = 0xf0ead6;     // combat arrow
 const DMG = 0xff5a48;       // damage number
 
 const ease = (t: number): number => 1 - (1 - t) ** 3;
@@ -227,38 +226,6 @@ export class Effects implements WorldEffects {
         const c = proj.toScreen(world);
         g.clear().position.set(c.x, c.y);
         g.circle(0, 0, (30 + 30 * k) * s).fill({ color: 0xffffff, alpha: 0.7 * (1 - k) });
-      },
-    });
-  }
-
-  /** A chalk combat arrow on the felt from attacker to defender (design §9). Lives
-   *  long enough to read the swing, then fades — the state itself keeps combat. */
-  attackArrow(from: Point, to: Point, color = CHALK): void {
-    const g = new Graphics();
-    let t = 0;
-    const grow = 220;
-    const ttl = 1500;
-    this.add({
-      node: g,
-      update: dt => (t += dt) < ttl,
-      render: proj => {
-        const draw = ease(clamp01(t / grow));
-        const fade = 1 - clamp01((t - (ttl - 400)) / 400);
-        const a = proj.toScreen(from);
-        const bWorld = { x: from.x + (to.x - from.x) * draw, y: from.y + (to.y - from.y) * draw };
-        const b = proj.toScreen(bWorld);
-        const s = proj.scaleAt(to);
-        g.clear().position.set(0, 0);
-        g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: 4 * s, color, alpha: 0.8 * fade });
-        // arrowhead once the shaft has drawn
-        if (draw > 0.98) {
-          const ang = Math.atan2(b.y - a.y, b.x - a.x);
-          const h = 16 * s;
-          for (const d of [2.6, -2.6]) {
-            g.moveTo(b.x, b.y).lineTo(b.x + Math.cos(ang + d) * h, b.y + Math.sin(ang + d) * h)
-              .stroke({ width: 4 * s, color, alpha: 0.8 * fade });
-          }
-        }
       },
     });
   }

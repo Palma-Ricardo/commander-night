@@ -66,6 +66,9 @@ export const FLOAT_LINGER_MS = 1500;
  *  protocol's limit (§10.2). */
 export const LIVE_MOVE_GAP_MS = 50;
 
+/** How long the arrow of a declared attacker takes to reach what it attacks (ms). */
+export const ATTACK_ARROW_GROW_MS = 220;
+
 /** How long a dropped card waits where it was dropped for the bridge to confirm the
  *  move (ms), before it goes back to where the table has it. */
 export const DROP_CONFIRM_MS = 2000;

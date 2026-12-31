@@ -140,6 +140,10 @@ export interface ScenePlacard {
   commander: string[];
 }
 
+/** A line of the combat on the table (table client only): from an attacker to what it attacks,
+ *  a player or a permanent, or from a blocker to its attacker. */
+export interface SceneArrow { kind: 'attack' | 'block'; from: Id; to: Id }
+
 /** Where the 3D table's camera is: table units, y up from the felt, and radians. Yaw 0
  *  looks at the far side and turns left; pitch 0 is level and -π/2 straight down. */
 export interface ScenePose { eye: { x: number; y: number; z: number }; yaw: number; pitch: number; fovY: number }
@@ -147,6 +151,8 @@ export interface ScenePose { eye: { x: number; y: number; z: number }; yaw: numb
 export interface NightScene {
   actors: SceneActor[];
   placards: ScenePlacard[];
+  /** As last drawn: one with an end behind the free camera's eye is not. */
+  arrows: SceneArrow[];
   /** the stack pile is on screen: not hidden by the player, or a prompt needs it. */
   stackShown: boolean;
   camera?: {
@@ -348,7 +354,7 @@ function cardsFromState(state: GameState | undefined): NightCard[] {
  *  as face-down actors (the count is public — §7.2). */
 export function sceneFromState(state: GameState | undefined): NightScene {
   const actors: SceneActor[] = [];
-  if (state === undefined) return { actors, placards: [], stackShown: true, animating: false };
+  if (state === undefined) return { actors, placards: [], arrows: [], stackShown: true, animating: false };
 
   const push = (key: string, zone: Zone, faceUp: boolean, objectId?: Id, ownerId?: Id): void => {
     actors.push({ key, objectId, zone, ownerId, x: 0, y: 0, faceUp, animating: false });
@@ -369,7 +375,7 @@ export function sceneFromState(state: GameState | undefined): NightScene {
 
   for (const s of state.stack) push(s.id, 'stack', true, stackObjectId(s), s.controllerId);
 
-  return { actors, placards: [], stackShown: true, animating: false };
+  return { actors, placards: [], arrows: [], stackShown: true, animating: false };
 }
 
 /** Assemble `window.__night` from the shared core + the client-supplied view

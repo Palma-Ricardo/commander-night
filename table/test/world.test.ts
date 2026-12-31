@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CARD_H, CARD_W, CENTER_GAP, displaySeats, gapRect, HAND_GAP, layoutWorld, MAT_INSET, MIDDLE, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
+  CARD_H, CARD_W, CELL_W, CENTER_GAP, combatStrip, displaySeats, gapRect, HAND_GAP, layoutWorld, MAT_INSET, MIDDLE, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
   PLACARD, PLACARD_GAP, RAIL, seatLayouts, seatOfPlayer, seatQuadrantRect, TAP_ANGLE, WORLD,
   type SeatLayout,
 } from '../src/layout/world';
-import type { Card, GameState, Id, Permanent, Spot } from '@night/core';
+import type { Card, CombatGroup, GameState, Id, Permanent, Spot } from '@night/core';
 import { boardRect, spotToWorld } from '../src/layout/board-rect';
 import { spotOf } from '@night/core/state/grid';
-import type { PlacedActor, Point } from '../src/layout/types';
+import { slideSeats, STACK_SPAN_MAX } from '../src/layout/stack-pile';
+import type { ActorPlacement, PlacedActor, Point, Rect } from '../src/layout/types';
 import { cellSpot, cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
 
 const byKey = (placed: PlacedActor[]): Map<string, PlacedActor> => new Map(placed.map(p => [p.key, p]));
@@ -243,7 +244,7 @@ describe('layoutWorld', () => {
 
   it('moves an animated land up to the creature rows, and home again when it wears off', () => {
     // A 3/3 Forest fights, so it has to stand with the creatures — leaving it in the
-    // mana row makes it march to a battle lane from the back of the quadrant.
+    // mana row makes it march to the center gap from the back of the quadrant.
     const animated = mkCard('Forest', ['LAND', 'CREATURE'], {
       id: 'awoken', supertypes: ['Basic'], power: '3', toughness: '3',
     });
@@ -399,14 +400,15 @@ describe('card spots (protocol §10.2)', () => {
     expect(at(placed, curse.id)).toEqual(mine(state, cellSpot(1), 'p2'));
   });
 
-  it('an attacker leaves its spot for the lane, and is back at it after combat', () => {
+  it('an attacker leaves its spot for the center gap, and is back at it after combat', () => {
     const a = mkPerm('p1', mkCreature('A'));
     const state = alone(a);
     const spots = { [a.id]: { seat: 'p1', u: 0.3, v: 0.6 } };
     const fighting = layoutWorld({
       ...state, combat: [{ attackerIds: [a.id], defenderId: 'p2', blockerIds: [], blocked: false }],
     }, spots);
-    expect(at(fighting, a.id).y).toBeLessThan(WORLD.h / 2);     // across the seam
+    const up = at(fighting, a.id).y - MIDDLE.y;
+    expect(up > 0 && up < CENTER_GAP / 2).toBe(true);           // on its own side of the gap
     expect(at(layoutWorld(state, spots), a.id)).toEqual(mine(state, { u: 0.3, v: 0.6 }));
   });
 });
@@ -573,7 +575,7 @@ describe('attachments nest under their host', () => {
     expect(a.tapped).toBe(false);                    // …but reports its own tap state
   });
 
-  it('marches a creature into the battle lane with its kit on', () => {
+  it('marches a creature into the center gap with its kit on', () => {
     const { state, host, aura, gear } = enchanted();
     state.players.push(mkPlayer('p2', 'Ana', { battlefield: [] }));   // someone to swing at
     const grid = byKey(layoutWorld(state, {}));
@@ -615,144 +617,150 @@ describe('attachments nest under their host', () => {
   });
 });
 
-describe('combat: the three battle lanes (§7.2/§9)', () => {
-  const SEAM_X = WORLD.w / 2;
-  const SEAM_Y = WORLD.h / 2;
+describe('combat: across the center gap', () => {
+  const PLAYERS = ['p1', 'p2', 'p3', 'p4'];
+  const PAIRS = PLAYERS.flatMap(a => PLAYERS.filter(d => d !== a).map(d => [a, d] as const));
+  const creatures = (n: number, seat: Id): Permanent[] => Array.from({ length: n }, () => ({
+    ...mkPerm(seat, mkCard('Saproling', ['CREATURE'], { power: '1', toughness: '1', token: true })), tapped: true,
+  }));
+  const group = (defenderId: Id, attackerIds: Id[], blockerIds: Id[] = []): CombatGroup =>
+    ({ defenderId, attackerIds, blockerIds, blocked: blockerIds.length > 0 });
 
-  // p2 (display 3, bottom-right) attacks p1 (bottom-left): the vertical-seam lane.
-  // Turn order runs clockwise (§7.2) and players[] is its reverse, so the seat
-  // sharing your vertical seam is players[1] — the LAST to play before you.
-  const combatState = (blocked: boolean): { state: ReturnType<typeof fourSeats>; atkId: string; blkId: string } => {
+  /** `n` attackers of one player and `m` creatures of each other one, all on the table. */
+  const army = (attacker: Id, n: number, m = 0) => {
     const state = fourSeats();
-    const atk = state.players[1]!.battlefield.find(p => p.types.includes('CREATURE'))!;
-    const blk = state.players[0]!.battlefield.find(p => p.types.includes('CREATURE'))!;
-    state.combat = [{
-      attackerIds: [atk.id], defenderId: 'p1',
-      blockerIds: blocked ? [blk.id] : [], blocked,
-    }];
-    return { state, atkId: atk.id, blkId: blk.id };
+    for (const p of state.players) p.battlefield = creatures(p.id === attacker ? n : m, p.id);
+    const of = (id: Id): Id[] => state.players.find(p => p.id === id)!.battlefield.map(c => c.id);
+    const seat = (id: Id): SeatLayout => seatLayouts(state).find(s => s.player.id === id)!;
+    const at = (ids: readonly Id[]): ActorPlacement[] => {
+      const placed = byKey(layoutWorld(state, {}));
+      return ids.map(id => placed.get(id)!.placement);
+    };
+    return { state, of, seat, at };
   };
 
-  it('a side-neighbour attacker marches to the vertical seam and crosses it, unrotated', () => {
-    const { state, atkId } = combatState(false);
-    const grid = byKey(layoutWorld({ ...state, combat: undefined }, {}));
-    const placed = byKey(layoutWorld(state, {}));
-    const attacker = placed.get(atkId)!;
-    // p2 sits bottom-right: its column is x > SEAM_X. The attacker crosses the line…
-    expect(attacker.placement.x).toBeLessThan(SEAM_X);
-    // …centred on its own (bottom) stretch of the border, clear of the corner zone…
-    expect(attacker.placement.y).toBeGreaterThan(SEAM_Y + 150);
-    expect(attacker.placement.y).toBeLessThan(WORLD.h - 100);
-    // …edge lanes carry no rotation, and it genuinely left its grid slot.
-    expect(attacker.placement.rotation).toBe(0);
-    expect(attacker.placement.x).not.toBeCloseTo(grid.get(atkId)!.placement.x, 0);
-    expect(attacker.placement.zone).toBe('battlefield');
-    expect(attacker.placement.ownerId).toBe('p2');
+  const card = ({ x, y }: Point): Rect => ({ x: x - CARD_W / 2, y: y - CARD_H / 2, w: CARD_W, h: CARD_H });
+  const inside = (r: Rect, o: Rect): boolean =>
+    r.x >= o.x && r.y >= o.y && r.x + r.w <= o.x + o.w && r.y + r.h <= o.y + o.h;
+  const overlap = (a: Rect, b: Rect): boolean =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  /** What a fighter must not be under: the placards, at home and moved aside for the widest
+   *  stack, and that stack. */
+  const covered = (state: GameState): Rect[] => [
+    ...[0, STACK_SPAN_MAX / 2].flatMap(by => slideSeats(seatLayouts(state), by).map(s => s.placard)),
+    { ...gapRect(), x: MIDDLE.x - STACK_SPAN_MAX / 2, w: STACK_SPAN_MAX },
+  ];
+  const expectInStrip = (at: readonly ActorPlacement[], seat: SeatLayout, state: GameState): void => {
+    for (const p of at) {
+      expect(inside(card(p), combatStrip(seat))).toBe(true);
+      expect(covered(state).some(r => overlap(card(p), r))).toBe(false);
+      expect(p.rotation).toBe(0);
+    }
+  };
+
+  it('gives each seat its own half of the gap, from its placard to the outer end of its board', () => {
+    const { state } = army('p1', 0);
+    for (const seat of seatLayouts(state)) {
+      const strip = combatStrip(seat), { board } = seat, gap = gapRect();
+      expect(inside(strip, gap)).toBe(true);
+      expect(strip.h).toBe(CENTER_GAP / 2);
+      expect(seat.corner.bottom ? strip.y : strip.y + strip.h).toBe(MIDDLE.y);
+      expect(seat.corner.left ? strip.x : strip.x + strip.w).toBe(seat.corner.left ? board.x : board.x + board.w);
+      expect(covered(state).some(r => overlap(strip, r))).toBe(false);
+    }
   });
 
-  it('a blocked attacker backs onto its own side of the border', () => {
-    const b = combatState(true);
-    const o = combatState(false);
-    const blocked = byKey(layoutWorld(b.state, {})).get(b.atkId)!;
-    const open = byKey(layoutWorld(o.state, {})).get(o.atkId)!;
-    expect(blocked.placement.x).toBeGreaterThan(SEAM_X);             // its own (right) side
-    expect(blocked.placement.x).toBeGreaterThan(open.placement.x);   // behind its unblocked spot
+  it.each(PAIRS)('%s attacking %s stands in its own strip, and none is covered', (attacker, defender) => {
+    const { state, of, seat, at } = army(attacker, 3);
+    state.combat = [group(defender, of(attacker))];
+    const attackers = at(of(attacker));
+    expectInStrip(attackers, seat(attacker), state);
+    for (const p of attackers) expect(p).toMatchObject({ zone: 'battlefield', ownerId: attacker, tapped: true });
   });
 
-  it('a blocker stands directly across the border, in line with its attacker', () => {
-    const { state, atkId, blkId } = combatState(true);
-    const placed = byKey(layoutWorld(state, {}));
-    const grid = byKey(layoutWorld({ ...state, combat: undefined }, {}));
-    const atk = placed.get(atkId)!.placement;
-    const blk = placed.get(blkId)!.placement;
-    expect(blk.zone).toBe('battlefield');
-    expect(blk.ownerId).toBe('p1');
-    expect(blk.x).not.toBeCloseTo(grid.get(blkId)!.placement.x, 0);  // left its grid slot
-    expect(blk.x).toBeLessThan(SEAM_X);                              // the defender's side
-    expect(blk.y).toBeCloseTo(atk.y, 5);                             // in line across the seam
-    expect(blk.rotation).toBe(atk.rotation);                         // matching rotation
-    const dist = Math.hypot(blk.x - atk.x, blk.y - atk.y);
-    expect(dist).toBeGreaterThan(100);                               // a face-off, not a pile-up
-    expect(dist).toBeLessThan(180);
-  });
-
-  it('the seat across the table fights along the horizontal seam, centred on its stretch', () => {
-    const state = fourSeats();
-    const both = state.players[0]!.battlefield.filter(p => p.types.includes('CREATURE'));
-    const atk = both[0]!;
-    state.combat = [{ attackerIds: [atk.id], defenderId: 'p4', blockerIds: [], blocked: false }];
-    const attacker = byKey(layoutWorld(state, {})).get(atk.id)!;
-    // p1 (bottom-left) → p4 (display 1, top-left): crosses the horizontal seam, on
-    // its own column, clear of the centre corner (that belongs to the diagonal lane).
-    expect(attacker.placement.y).toBeLessThan(SEAM_Y);
-    expect(attacker.placement.y).toBeGreaterThan(SEAM_Y - 60);
-    expect(attacker.placement.x).toBeLessThan(SEAM_X - 150);
-    expect(attacker.placement.rotation).toBe(0);
-    // The line-up is centred: two attackers straddle the single attacker's spot.
-    state.combat = [{ attackerIds: both.map(p => p.id), defenderId: 'p4', blockerIds: [], blocked: false }];
-    const pair = byKey(layoutWorld(state, {}));
-    const xs = both.map(p => pair.get(p.id)!.placement.x);
-    expect((xs[0]! + xs[1]!) / 2).toBeCloseTo(attacker.placement.x, 5);
-  });
-
-  it('the diagonal seat is fought at the centre corner, tilted 45° toward it', () => {
-    const state = fourSeats();
-    const atk = state.players[0]!.battlefield.find(p => p.types.includes('CREATURE'))!;
-    state.combat = [{ attackerIds: [atk.id], defenderId: 'p3', blockerIds: [], blocked: false }];
-    const attacker = byKey(layoutWorld(state, {})).get(atk.id)!;
-    // p1 (bottom-left) → p3 (top-right): at the table's centre, leaning up-right.
-    expect(Math.abs(attacker.placement.x - SEAM_X)).toBeLessThan(60);
-    expect(Math.abs(attacker.placement.y - SEAM_Y)).toBeLessThan(60);
-    expect(attacker.placement.rotation).toBeCloseTo(Math.PI / 4, 5);
-  });
-
-  it('an attacker sent at a planeswalker takes the lane toward its controller', () => {
-    const state = fourSeats();
-    const atk = state.players[0]!.battlefield.find(p => p.types.includes('CREATURE'))!;
-    const walker = mkPerm('p4', mkCard('Walker', ['PLANESWALKER']));
-    state.players[3]!.battlefield.push(walker);
-    const attackerOf = (defenderId: Id): PlacedActor => byKey(layoutWorld({
-      ...state, combat: [{ attackerIds: [atk.id], defenderId, blockerIds: [], blocked: false }],
-    }, {})).get(atk.id)!;
-    const attacker = attackerOf(walker.id);
-    expect(attacker.placement.y).toBeLessThan(SEAM_Y);   // over the horizontal seam, onto p4's side
-    expect(attacker.placement).toEqual(attackerOf('p4').placement);
-  });
-
-  it('combatants are placed exactly once — no double placement with the grid', () => {
-    const { state } = combatState(true);
-    const placed = layoutWorld(state, {});
-    expect(new Map(placed.map(p => [p.key, p])).size).toBe(placed.length);
-  });
-
-  it.each([['p4', 'h'], ['p2', 'v'], ['p3', 'corner']])(
-    'twenty identical attackers each keep a place of their own on the way to %s', defenderId => {
-      const state = fourSeats();
-      const army = Array.from({ length: 20 }, () => ({
-        ...mkPerm('p1', mkCard('Saproling', ['CREATURE'], { power: '1', toughness: '1', token: true })), tapped: true,
-      }));
-      state.players[0]!.battlefield = army;
-      state.combat = [{ attackerIds: army.map(p => p.id), defenderId, blockerIds: [], blocked: false }];
-      const placed = byKey(layoutWorld(state, {}));
-      const at = army.map(p => placed.get(p.id)!.placement);
-      for (let i = 1; i < at.length; i++) {
-        expect(Math.hypot(at[i]!.x - at[i - 1]!.x, at[i]!.y - at[i - 1]!.y)).toBeGreaterThan(20);
-      }
-      // …and the line-up stays on its own stretch of the border, not past the rail.
-      for (const p of at) {
-        expect(p.x).toBeGreaterThan(RAIL);
-        expect(p.x).toBeLessThan(SEAM_X + 220);
-        expect(p.y).toBeGreaterThan(SEAM_Y - 220);
-        expect(p.y).toBeLessThan(WORLD.h - RAIL);
-      }
+  it.each(PLAYERS)('lines the attackers of %s up from the center, a cell apart, whatever they attack', attacker => {
+    const { state, of, seat, at } = army(attacker, 4);
+    const [a, b, c, d] = of(attacker);
+    const [first, second, third] = PLAYERS.filter(p => p !== attacker);
+    const walker = mkPerm(second!, mkCard('Walker', ['PLANESWALKER']));
+    state.players.find(p => p.id === second)!.battlefield.push(walker);
+    state.combat = [group(third!, [c!]), group(walker.id, [a!]), group(first!, [d!]), group(second!, [b!])];
+    const row = at([c!, a!, d!, b!]);
+    const strip = combatStrip(seat(attacker));
+    const outward = seat(attacker).corner.left ? -1 : 1;
+    const inner = outward < 0 ? strip.x + strip.w : strip.x;
+    row.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(inner + outward * CELL_W * (i + 0.5), 6);
+      expect(p.y).toBe(strip.y + strip.h / 2);
     });
+    expectInStrip(row, seat(attacker), state);
+  });
 
-  it('a stale combat id degrades to the ordinary grid, never a vanished card', () => {
-    const { state, atkId } = combatState(false);
-    state.combat = [{ attackerIds: ['no-such-id'], defenderId: 'p1', blockerIds: [], blocked: false }];
-    const placed = byKey(layoutWorld(state, {}));
-    expect(placed.has(atkId)).toBe(true);   // back in its grid slot
-    const grid = byKey(layoutWorld({ ...state, combat: undefined }, {}));
-    expect(placed.get(atkId)!.placement).toEqual(grid.get(atkId)!.placement);
+  it.each(PAIRS)('closes up twenty attackers of %s on %s, each at a place of its own', (attacker, defender) => {
+    const { state, of, seat, at } = army(attacker, 20);
+    state.combat = [group(defender, of(attacker))];
+    const row = at(of(attacker));
+    expectInStrip(row, seat(attacker), state);
+    const steps = row.slice(1).map((p, i) => Math.abs(p.x - row[i]!.x));
+    for (const step of steps) {
+      expect(step).toBeCloseTo(steps[0]!, 6);
+      expect(step).toBeGreaterThan(CARD_W / 2);
+      expect(step).toBeLessThan(CELL_W);
+    }
+  });
+
+  it.each(PAIRS)('has a blocker face %s in the strip of %s, on its side of both center lines', (attacker, defender) => {
+    const { state, of, seat, at } = army(attacker, 3, 1);
+    const attackers = of(attacker), [blocker] = of(defender);
+    state.combat = [group(defender, [attackers[0]!]), group(defender, [attackers[1]!], [blocker!])];
+    const [atk, blk] = at([attackers[1]!, blocker!]);
+    expectInStrip([blk!], seat(defender), state);
+    expect(blk!.ownerId).toBe(defender);
+    const { corner } = seat(defender);
+    expect(blk!.x < MIDDLE.x).toBe(corner.left);
+    expect(blk!.y > MIDDLE.y).toBe(corner.bottom);
+    // As far out as its attacker: opposite it, or at its mirror image across the table's middle.
+    expect(Math.abs(blk!.x - MIDDLE.x)).toBeCloseTo(Math.abs(atk!.x - MIDDLE.x), 6);
+  });
+
+  it.each(PAIRS)('fans the blockers of one attacker of %s sideways, inside the strip of %s', (attacker, defender) => {
+    const { state, of, seat, at } = army(attacker, 20, 30);
+    const attackers = of(attacker), blockers = of(defender);
+    const fan = (index: number, n: number): ActorPlacement[] => {
+      state.combat = attackers.map((id, i) => group(defender, [id], i === index ? blockers.slice(0, n) : []));
+      const row = at(blockers.slice(0, n));
+      expectInStrip(row, seat(defender), state);
+      expect(new Set(row.map(p => p.x)).size).toBe(n);
+      return row;
+    };
+    const three = fan(10, 3);
+    expect(Math.abs(three[1]!.x - three[0]!.x)).toBeCloseTo(CARD_W * 0.72, 6);
+    const [atk] = at([attackers[10]!]);
+    expect(Math.abs(three[1]!.x - MIDDLE.x)).toBeCloseTo(Math.abs(atk!.x - MIDDLE.x), 6);
+    for (const index of [0, 19]) for (const n of [2, 5, 30]) fan(index, n);
+  });
+
+  it('leaves a creature that attacks its own controller, or nobody at the table, at its spot', () => {
+    const { state, of, at } = army('p1', 2);
+    const home = at(of('p1'));
+    for (const defender of ['p1', of('p1')[1]!, 'nobody']) {
+      state.combat = [group(defender, [of('p1')[0]!])];
+      expect(at(of('p1'))).toEqual(home);
+    }
+  });
+
+  it('places each fighter exactly once', () => {
+    const { state, of } = army('p2', 2, 2);
+    const [a, b] = of('p2');
+    state.combat = [group('p1', [a!], of('p1')), group('p1', [b!], of('p1'))];   // each blocks both
+    const placed = layoutWorld(state, {});
+    expect(byKey(placed).size).toBe(placed.length);
+  });
+
+  it('a stale combat id leaves the table as it is, never a vanished card', () => {
+    const { state } = army('p1', 2, 2);
+    const home = layoutWorld(state, {});
+    state.combat = [group('p2', ['no-such-id'], ['nor-this'])];
+    expect(layoutWorld(state, {})).toEqual(home);
   });
 });

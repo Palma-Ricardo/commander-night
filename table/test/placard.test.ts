@@ -1,12 +1,12 @@
 // The table dressing on the live scene: each seat's mat outline, and the placard
 // at the table center that carries life and what kills a player.
 
-import { seatColorNumber, type GameState, type Id, type Player, type PromptStoreState } from '@night/core';
+import { seatColorNumber, type GameState, type Id, type Permanent, type Player, type PromptStoreState } from '@night/core';
 import 'pixi.js/events';   // the hit-test methods, which the browser build adds by itself
 import type { FlatMaterial, Mesh3D, View3D } from '@pixi/3d';
 import { EventBoundary, type Container, type Texture } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
-import { seatLayouts, type SeatLayout } from '../src/layout/world';
+import { MIDDLE, seatLayouts, type SeatLayout } from '../src/layout/world';
 import type { Point, Rect } from '../src/layout/types';
 import type { Effects } from '../src/render/Effects';
 import type { Quad } from '../src/render/world/geometry';
@@ -224,22 +224,24 @@ describe('the placards', () => {
   });
 });
 
-/** My attacker aims diagonally across the table, so it stands on the placards. */
-function crowded() {
+/** A table with a card of mine under p3's placard. No layout puts one there, so it is moved
+ *  by hand. */
+function crowded(prompt?: PromptStoreState, face?: Texture, world?: WorldRenderer, ...more: Permanent[]) {
   const state = seated();
-  const across = seatLayouts(state).find(s => s.display === 2)!.player.id;
-  const attacker = mkPerm('p1', { ...mkCreature('Diagonal'), id: 'diagonal' });
-  state.players[0]!.battlefield.push(attacker);
-  state.combat = [{ attackerIds: ['diagonal'], defenderId: across, blockerIds: [], blocked: false }];
-  return { state };
+  state.players[0]!.battlefield.push(mkPerm('p1', { ...mkCreature('Covered'), id: 'covered' }), ...more);
+  const t = table(state, prompt, face, world);
+  const card = t.inner.actors.get('covered')!;
+  card.snapTo({ ...card.placement, x: MIDDLE.x + 40, y: MIDDLE.y - 40 });   // its inner corner
+  t.settle();
+  return { ...t, state };
 }
 
 describe('the placard layer', () => {
   it('is above the cards on the felt and below the effects', () => {
     const { world, tiles, picture, reads } = readableWorld();
     const face = cardFace();
-    const { state } = crowded();
-    const t = table(state, undefined, face, world);
+    const t = crowded(undefined, face, world);
+    const { state } = t;
     const [, ...overIt] = world.view.children;
     const lyingAt = (p: Point) => (m: Mesh3D): boolean =>
       Math.abs(m.position.x - p.x) < 1e-6 && Math.abs(m.position.z - p.y) < 1e-6;
@@ -249,7 +251,7 @@ describe('the placard layer', () => {
       return found;
     };
 
-    const card = orders(m => picture(m) === face && lyingAt(t.inner.actors.get('diagonal')!.pos)(m));
+    const card = orders(m => picture(m) === face && lyingAt(t.inner.actors.get('covered')!.pos)(m));
     for (const { placard, player } of seatLayouts(state)) {
       const life = t.label(`${player.id}:life`)!;
       for (const above of [orders(lyingAt(middle(placard))), orders(reads(life.text))]) {
@@ -264,11 +266,11 @@ describe('the placard layer', () => {
   });
 
   it('lets a press through to the card under it, until a prompt wants its player', () => {
-    const { state } = crowded();
-    const t = table(state);
+    const t = crowded();
+    const { state } = t;
     const onObjectClick = vi.fn();
     Object.assign(t.scene, { onObjectClick });
-    const card = t.inner.actors.get('diagonal')!;
+    const card = t.inner.actors.get('covered')!;
     const b = t.boundsOf(card);
     const at = middle({ x: b.left, y: b.top, w: b.width, h: b.height });
     const world = t.inner.world.toWorld(at)!;
@@ -279,13 +281,13 @@ describe('the placard layer', () => {
       && t.scene.scene().pickAt!(at) === card.key).toBe(true);
 
     const tap = (): void => { t.inner.handleActorTap(card, { global: at, pointerType: 'mouse' }); };
-    t.scene.setPrompt(targeting('diagonal'));
+    t.scene.setPrompt(targeting('covered'));
     tap();
-    expect(t.inner.dropTargetAt(at, 'x')).toBe('diagonal');
-    t.scene.setPrompt(targeting('diagonal', under.player.id));
+    expect(t.inner.dropTargetAt(at, 'x')).toBe('covered');
+    t.scene.setPrompt(targeting('covered', under.player.id));
     tap();
     expect(t.inner.dropTargetAt(at, 'x')).toBe(under.player.id);
-    expect(onObjectClick.mock.calls).toEqual([['diagonal'], [under.player.id]]);
+    expect(onObjectClick.mock.calls).toEqual([['covered'], [under.player.id]]);
   });
 });
 
@@ -357,14 +359,12 @@ describe('a player as a target', () => {
 
 describe('one gesture on a placard over a card', () => {
   const second = 'second';
-  /** p3's placard with p1's attacker `diagonal` under its inner corner; `second` is p1's too. */
+  /** p3's placard with p1's card `covered` under its inner corner; `second` is p1's too. */
   function over(prompt: PromptStoreState) {
-    const { state } = crowded();
-    state.players[0]!.battlefield.push(mkPerm('p1', { ...mkCreature('Second'), id: second }));
-    const t = table(state, prompt, cardFace());
+    const t = crowded(prompt, cardFace(), undefined, mkPerm('p1', { ...mkCreature('Second'), id: second }));
     const calls = { onObjectClick: vi.fn(), onPointTarget: vi.fn(), onInspect: vi.fn() };
     Object.assign(t.scene, calls);
-    const at = t.toScreen(t.inner.actors.get('diagonal')!.pos);
+    const at = t.toScreen(t.inner.actors.get('covered')!.pos);
     const event = (p: Point, button = 0) => ({ global: p, clientX: p.x, clientY: p.y, button, pointerType: 'mouse' });
     const press = (id: Id, p: Point): void => {
       t.inner.handleActorDown(t.inner.actors.get(id)!, event(p), false);
@@ -376,14 +376,14 @@ describe('one gesture on a placard over a card', () => {
     selected: [], inflight: false, cantPay: [],
     pending: {
       kind: 'priority', promptId: 1, message: '', playable: {},
-      combat: { role: 'attackers', candidates: [second], declared: ['diagonal'] },
+      combat: { role: 'attackers', candidates: [second], declared: ['covered'] },
     },
   } as unknown as PromptStoreState;
 
   it('answers once for a drag that ends where it began', () => {
     const t = over(targeting('p3'));
-    const card = t.inner.actors.get('diagonal')!;
-    t.press('diagonal', { x: t.at.x - 10, y: t.at.y });
+    const card = t.inner.actors.get('covered')!;
+    t.press('covered', { x: t.at.x - 10, y: t.at.y });
     t.moveTo(t.at);
     t.inner.handleActorTap(card, t.event(t.at));   // Pixi's tap comes before our own release
     t.inner.endDrag(t.event(t.at));
@@ -393,11 +393,11 @@ describe('one gesture on a placard over a card', () => {
 
   it('only inspects on a right-click', () => {
     const t = over(targeting('p3'));
-    const card = t.inner.actors.get('diagonal')!;
+    const card = t.inner.actors.get('covered')!;
     for (const type of ['pointerdown', 'rightclick']) t.emit(card, type, t.event(t.at, 2));
     t.inner.handleActorTap(card, t.event(t.at, 2));
     t.inner.handleFeltTap(t.event(t.at, 2));
-    expect(t.onInspect.mock.calls.map(c => c[0])).toEqual(['diagonal']);
+    expect(t.onInspect.mock.calls.map(c => c[0])).toEqual(['covered']);
     expect(t.onObjectClick).not.toHaveBeenCalled();
   });
 
@@ -415,7 +415,7 @@ describe('one gesture on a placard over a card', () => {
     t.press(second, { x: 0, y: 0 });
     t.moveTo(t.at);
     t.inner.endDrag(t.event(t.at));
-    expect(t.onPointTarget.mock.calls).toEqual([['diagonal']]);
+    expect(t.onPointTarget.mock.calls).toEqual([['covered']]);
   });
 });
 

@@ -39,11 +39,10 @@ const BEATS: Beat[] = [
     events: () => [{ k: 'life', playerId: 'p1', from: 34, to: 26 }],
   },
   {
-    // Ana (bottom-right) swings at all three opponents at once, so the reel mans
-    // every battle lane: p1 across the vertical seam, p3 across the horizontal
-    // seam, p4 at the centre corner (the 45° diagonal). The p3 lane gets a *rank*
-    // of four, side by side along the seam.
-    label: 'attack (all three lanes, one rank of four + danger plates)',
+    // Ana (bottom-right) swings at all three opponents at once: p1 beside, p3
+    // across and p4 on the diagonal. The six stand in one row in Ana's half of the
+    // center gap, and their arrows part them, a *rank* of four on p3.
+    label: 'attack (one row, arrows at all three opponents + danger plates)',
     mutate: s => {
       const gobs = s.players[1]!.battlefield.filter(b => b.name === 'Goblin Token' && !b.tapped).slice(0, 6);
       s.turn.phase = 'COMBAT'; s.turn.step = 'DECLARE_ATTACKERS';
@@ -58,7 +57,7 @@ const BEATS: Beat[] = [
     events: s => (s.combat ?? []).map(g => ({ k: 'attack', attackerIds: g.attackerIds, defenderId: g.defenderId })),
   },
   {
-    label: 'block (stand across the border + nudge back)',
+    label: 'block (face the attacker across the gap)',
     mutate: s => {
       const c = byName(s, 'p1', 'Sakura-Tribe Elder');
       const g = s.combat?.[0];

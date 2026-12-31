@@ -72,7 +72,6 @@ export const CENTER_GAP = 4 * CELL_H;
 const ATTACH_PEEK = 24;          // per-attachment step past the host's top edge
 const ATTACH_SIDE = 10;          // per-attachment lateral step
 
-const GAP = 18;                  // between cards in a battle lane
 const INNER_CARDS_APART = 180;   // the innermost cards of a left and a right mat, across the vertical seam
 const SIDE_MARGIN = INNER_CARDS_APART / 2 - (CELL_W - CARD_W) / 2;   // vertical seam → board
 const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate band
@@ -91,6 +90,9 @@ export const NAMEPLATE = { w: 200, h: 63 } as const;
  *  middle of the CENTER_GAP. */
 export const PLACARD = { w: 400, h: 236 } as const;
 export const PLACARD_GAP = 8;    // between placards, across each of the two seams
+/** The most room the stack takes at the table center, sideways. The placards move apart
+ *  by half of it to each side. */
+export const STACK_SPAN_MAX = 4 * CARD_W;
 export const MAT_INSET = 8;      // quadrant edge → the mat's outline
 const PILE_W = CARD_TEX.w * PILE_SCALE;          // 84
 const PILE_GAP = 16;             // vertical gap between piles in the column
@@ -347,12 +349,12 @@ function place(
 // Auras and equipment don't get grid slots of their own: they ride under the
 // permanent they are attached to, exactly as they sit on a real table. The host
 // may live in another seat's quadrant (a Pacifism you control on their creature)
-// or out in a battle lane (a sword on an attacker) — the attachment follows it
+// or out in the center gap (a sword on an attacker) — the attachment follows it
 // wherever it ends up, which is why nesting is resolved across the whole table
 // rather than per seat.
 
 /** Who is attached to whom, table-wide. `nested` is every permanent that has been
- *  adopted by a host (so the board and the lanes withhold it). `onPlayer` is the
+ *  adopted by a host (so the board and combat withhold it). `onPlayer` is the
  *  permanents attached to a *player* (curses): they sit in front of the cursed
  *  player, like paper — not in their caster's grid (Issues.txt #26). */
 interface AttachIndex {
@@ -415,7 +417,7 @@ type Held = Transform & Pick<ActorPlacement, 'stance'>;
 /** Emit everything attached to `host` (recursively — an aura can enchant an aura),
  *  tucked under the transform the host itself will take. Each attachment steps one
  *  peek further past the host's top edge, in the host's own rotated frame, so a
- *  tapped or lane-tilted host carries its kit along at the same angle. Emitted
+ *  tapped host carries its kit along at the same angle. Emitted
  *  deepest-first and always *before* the host, so the host renders over them and
  *  every attachment shows exactly its name bar. `facing` is the turn the cluster is
  *  drawn with on top of `t`: its top edge is where that puts it. */
@@ -469,7 +471,7 @@ function placePermanent(
 /** Which row a permanent belongs to. A land that is *currently* a creature — an
  *  animated Dryad Arbor, a Nissa'd Forest, anything a continuous effect turned
  *  into a body — sits with the creatures, not in the mana row: it blocks, it
- *  attacks, and it has to march to a battle lane from somewhere that reads as the
+ *  attacks, and it has to march to the center gap from somewhere that reads as the
  *  front line. `types` is the permanent's live type line (XMage's PermanentView
  *  reports post-effect types), so this flips both ways on its own. It decides the
  *  default row of a card that has no spot. */
@@ -480,7 +482,7 @@ function inLandRow(p: Permanent): boolean {
 /** Every permanent of a seat at its spot. One without a spot takes the first free
  *  default cell: a curse, which lies in front of the player it enchants,
  *  like paper (#26), or any card of a table no bridge laid out (fixtures, the demo).
- *  Permanents fighting in the seam (layoutCombat) keep their place but are not drawn
+ *  Permanents fighting in the gap (layoutCombat) keep their place but are not drawn
  *  at it; attachments ride under their host, wherever the host is placed. */
 function layoutBoard(
   seats: readonly SeatLayout[], seat: SeatLayout, spots: Readonly<Record<Id, TableSpot>>,
@@ -514,49 +516,34 @@ function layoutBoard(
   }
 }
 
-// ── combat: the three battle lanes (§7.2/§9) ─────────────────────────────────
-// An attacker marches to the border its quadrant shares with its defender's: a
-// row along the horizontal seam for the seat across it, a column along the
-// vertical seam for the side neighbour, and the table's centre corner for the
-// diagonal seat (tilted 45° toward it). Attacking all three opponents mans all
-// three borders at once. An unblocked attacker crosses the line slightly; a
-// blocked one backs onto its own side, and each blocker stands directly across
-// the border from its attacker — in line, matching its rotation — so every fight
-// reads as a face-off over a fence. All pure layout: the director tweens cards
-// into and out of these slots like any other transition, which *is* the §9
+// ── combat: across the center gap ────────────────────────────────────────────
+// Attackers step out into the gap between the near and far boards, each into its own
+// controller's half of it, in one row from the center outward. Blockers do the same on
+// their side: opposite the attacker, or at its mirror image when it comes from the other
+// side of the table. So nobody crosses either center line, whoever attacks whom; the
+// arrows (TableScene.drawCombatArrows) say that. All pure layout: the director tweens
+// cards into and out of these places like any other transition, which *is* the §9
 // attack/block motion (the damage-step lunge is scene juice on top).
 
-const ATTACK_ADVANCE = 34;        // an unblocked attacker's centre crosses the border by this
-const ATTACK_NUDGE_BACK = 36;     // a blocked attacker backs off to its own side
-const BLOCK_ACROSS = 96;          // blocker's centre, across the border from its attacker
-const BLOCK_FAN = CARD_W * 0.72;  // along-the-border spread of gang blockers
-const CORNER_TILT = Math.PI / 4;  // the diagonal lane's lean toward its defender
-const CORNER_SPREAD = CARD_W + GAP;  // fan step for multiple corner attackers
-// Each seam lane is centred on the stretch of border it owns, which stops short
-// of the table's centre corner — that zone belongs to the diagonal lane — so the
-// three fronts read as separate engagements, not one pile-up at the middle.
-const CORNER_CLEAR = 180;         // border kept free around the centre corner
+const BLOCK_FAN = CARD_W * 0.72;  // between the blockers of one attacker
 
-type LaneKind = 'h' | 'v' | 'corner';
-
-interface LaneEntry { perm: Permanent; g: CombatGroup }
-
-/** The step between neighbors in a lane of `n` attackers: `natural`, or less when
- *  that many would run past the `run` of border their centers have. */
-function laneStep(natural: number, run: number, n: number): number {
-  return n > 1 ? Math.min(natural, run / (n - 1)) : natural;
+/** Where a seat's attackers and blockers stand: its half of the gap, from the outer edge of
+ *  the placards to the outer end of its board. It begins past where the placards are when
+ *  they have made room for the widest stack, so they never cover a fighter. */
+export function combatStrip({ corner, board }: SeatLayout): Rect {
+  const inner = PLACARD_GAP / 2 + PLACARD.w + STACK_SPAN_MAX / 2 + PLACARD_GAP / 2;
+  const w = (corner.left ? MIDDLE.x - board.x : board.x + board.w - MIDDLE.x) - inner;
+  return {
+    x: corner.left ? board.x : MIDDLE.x + inner,
+    y: corner.bottom ? MIDDLE.y : MIDDLE.y - CENTER_GAP / 2,
+    w, h: CENTER_GAP / 2,
+  };
 }
 
-/** Which border an attacking quadrant shares with its defender's: the horizontal
- *  seam, the vertical seam, or just the centre corner. Undefined when they share
- *  a quadrant (corrupt state) — the combatant stays at its spot. */
-function laneKind(a: Corner, d: Corner): LaneKind | undefined {
-  const across = a.left !== d.left;
-  const over = a.bottom !== d.bottom;
-  if (across && over) return 'corner';
-  if (over) return 'h';
-  if (across) return 'v';
-  return undefined;
+/** The step between neighbors in a row of `n`: `natural`, or less when that many would run
+ *  past the `run` that their centers have. */
+function rowStep(natural: number, run: number, n: number): number {
+  return n > 1 ? Math.min(natural, run / (n - 1)) : natural;
 }
 
 /** The seat a combat group attacks: the defending player's — or, for a
@@ -569,10 +556,10 @@ function defenderSeat(defenderId: Id, seats: readonly SeatLayout[]): SeatLayout 
   return undefined;
 }
 
-/** Place every combatant of `state.combat` on its battle lane (see the block
- *  comment above) and return their ids so the board withholds them. Emitted
- *  *after* the boards so combatants render above the rows they stepped out of.
- *  Deterministic: slots follow combat-group order, which the wire fixes. */
+/** Place every combatant of `state.combat` in the gap (see the block comment above) and
+ *  return their ids so the board withholds them. Emitted *after* the boards so combatants
+ *  render above the rows they stepped out of. Deterministic: places follow combat-group
+ *  order, which the wire fixes. */
 function layoutCombat(
   state: GameState, seats: readonly SeatLayout[], att: AttachIndex, out: PlacedActor[],
 ): Set<Id> {
@@ -585,95 +572,47 @@ function layoutCombat(
     for (const perm of seat.player.battlefield) permOf.set(perm.id, { perm, seat });
   }
 
-  // Pass 1 — bucket every resolvable attacker into its seat's lane toward its
-  // defender. A stale id or an unknown/same-quadrant defender is skipped here,
-  // so it stays at its ordinary spot, never a vanished card.
-  const lanes = new Map<string, { seat: SeatLayout; kind: LaneKind; entries: LaneEntry[] }>();
+  // An attached permanent is already placed under its host (it can't legally fight
+  // anyway), and one that was placed keeps its first place: here too would be twice.
+  const placeCombatant = (perm: Permanent, seat: SeatLayout, x: number): void => {
+    if (ids.has(perm.id) || att.nested.has(perm.id)) return;
+    ids.add(perm.id);
+    const { y, h } = combatStrip(seat);
+    placePermanent(seat, perm, { x, y: y + h / 2, rotation: 0, scale: BOARD_SCALE }, att, out);
+  };
+
+  // Every attacker, by seat. A stale id, or a defender who is unknown or in the same
+  // quadrant, is skipped here, so the card stays at its ordinary spot, never vanished.
+  const rows = new Map<SeatLayout, { perm: Permanent; g: CombatGroup }[]>();
   for (const g of combat) {
+    const defender = defenderSeat(g.defenderId, seats);
     for (const aid of g.attackerIds) {
       const hit = permOf.get(aid);
-      // An attached permanent is already placed under its host (it can't legally
-      // attack anyway) — taking a lane slot too would place it twice.
-      if (hit === undefined || att.nested.has(aid)) continue;
-      const dSeat = defenderSeat(g.defenderId, seats);
-      if (dSeat === undefined) continue;
-      const kind = laneKind(hit.seat.corner, dSeat.corner);
-      if (kind === undefined) continue;
-      const key = `${hit.seat.display}:${kind}`;
-      let lane = lanes.get(key);
-      if (lane === undefined) { lane = { seat: hit.seat, kind, entries: [] }; lanes.set(key, lane); }
-      lane.entries.push({ perm: hit.perm, g });
+      if (hit === undefined || defender === undefined || defender === hit.seat || att.nested.has(aid)) continue;
+      const row = rows.get(hit.seat);
+      if (row === undefined) rows.set(hit.seat, [{ perm: hit.perm, g }]); else row.push({ perm: hit.perm, g });
     }
   }
 
-  const placeCombatant = (
-    perm: Permanent, seat: SeatLayout, x: number, y: number, tilt: number,
-  ): void => {
-    ids.add(perm.id);
-    placePermanent(seat, perm, { x, y, rotation: tilt, scale: BOARD_SCALE }, att, out);
-  };
-
-  // Pass 2 — march each lane out. For every attacker: the border point its slot
-  // holds, the unit attack direction across that border, and the lane's tilt.
-  // Seam lanes centre their line-up on the border segment their quadrant owns
-  // (rail margin at one end, the corner-clear zone at the other); the corner
-  // lane fans about the corner itself.
-  const { x: centreX, y: centreY } = MIDDLE;
-  for (const lane of lanes.values()) {
-    const seat = lane.seat;
-    const q = seat.quadrant;
-    const side: 1 | -1 = seat.corner.left ? 1 : -1;   // toward the other column
-    const n = lane.entries.length;
-    const mid = (n - 1) / 2;
-    let segMid = 0;
-    if (lane.kind === 'h') {
-      segMid = seat.corner.left
-        ? (q.x + EDGE_MARGIN + centreX - CORNER_CLEAR) / 2
-        : (centreX + CORNER_CLEAR + q.x + q.w - EDGE_MARGIN) / 2;
-    } else if (lane.kind === 'v') {
-      segMid = seat.corner.bottom
-        ? (centreY + CORNER_CLEAR + q.y + q.h - EDGE_MARGIN) / 2
-        : (q.y + EDGE_MARGIN + centreY - CORNER_CLEAR) / 2;
-    }
-    // A big attack closes up rather than running past its stretch of border (#25).
-    const stretch = (lane.kind === 'h' ? q.w : q.h) - EDGE_MARGIN - CORNER_CLEAR;
-    const step = lane.kind === 'h' ? laneStep(CARD_W + GAP, stretch - CARD_W, n)
-      : lane.kind === 'v' ? laneStep(CARD_H + GAP, stretch - CARD_H, n)
-      : laneStep(CORNER_SPREAD, 2 * CORNER_CLEAR * Math.SQRT2, n);
-    lane.entries.forEach(({ perm, g }, i) => {
-      let bx: number, by: number, dirX: number, dirY: number, tilt: number;
-      if (lane.kind === 'h') {          // row along the horizontal seam
-        bx = segMid + (i - mid) * step;
-        by = centreY;
-        dirX = 0; dirY = -seat.out; tilt = 0;
-      } else if (lane.kind === 'v') {   // column along the vertical seam
-        bx = centreX;
-        by = segMid + (i - mid) * step;
-        dirX = side; dirY = 0; tilt = 0;
-      } else {                          // the centre corner, fanned on the diagonal
-        dirX = side * Math.SQRT1_2;
-        dirY = -seat.out * Math.SQRT1_2;
-        const off = (i - mid) * step;
-        bx = centreX - dirY * off;      // spread along the border (⊥ to the attack)
-        by = centreY + dirX * off;
-        tilt = side * CORNER_TILT;
-      }
-      const adv = g.blocked ? -ATTACK_NUDGE_BACK : ATTACK_ADVANCE;
-      placeCombatant(perm, seat, bx + dirX * adv, by + dirY * adv, tilt);
-      // Its blockers: directly across the border, in line, same rotation —
-      // fanned along the border when several gang up. First placement wins if a
-      // creature somehow blocks twice.
-      const bMid = (g.blockerIds.length - 1) / 2;
+  for (const [seat, row] of rows) {
+    const strip = combatStrip(seat);
+    const step = rowStep(CELL_W, strip.w - CELL_W, row.length);   // a big attack closes up (#25)
+    row.forEach(({ perm, g }, i) => {
+      const fromCenter = CELL_W / 2 + i * step;
+      const x = seat.corner.left ? strip.x + strip.w - fromCenter : strip.x + fromCenter;
+      placeCombatant(perm, seat, x);
+      // Its blockers face it from their own strips. Several fan out sideways, and the fan
+      // stays in the strip.
+      const run = strip.w - CARD_W;
+      const fan = rowStep(BLOCK_FAN, run, g.blockerIds.length);
+      const half = fan * (g.blockerIds.length - 1) / 2;
       g.blockerIds.forEach((bid, j) => {
-        const bHit = permOf.get(bid);
-        if (bHit === undefined || ids.has(bid) || att.nested.has(bid)) return;
-        const f = (j - bMid) * BLOCK_FAN;
-        placeCombatant(
-          bHit.perm, bHit.seat,
-          bx + dirX * BLOCK_ACROSS - dirY * f,
-          by + dirY * BLOCK_ACROSS + dirX * f,
-          tilt,
-        );
+        const hit = permOf.get(bid);
+        if (hit === undefined) return;
+        const facing = hit.seat.corner.left === seat.corner.left ? x : 2 * MIDDLE.x - x;
+        const from = combatStrip(hit.seat).x + CARD_W / 2;
+        const middle = Math.min(Math.max(facing, from + half), from + run - half);
+        placeCombatant(hit.perm, hit.seat, middle - half + j * fan);
       });
     });
   }

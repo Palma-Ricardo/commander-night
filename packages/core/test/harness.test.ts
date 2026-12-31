@@ -244,7 +244,7 @@ describe('click dispatch', () => {
 
 describe('installHarness', () => {
   it('assembles the core half with the client-supplied view half', () => {
-    const scene: NightScene = { actors: [], placards: [], stackShown: true, animating: true };
+    const scene: NightScene = { actors: [], placards: [], arrows: [], stackShown: true, animating: true };
     const win = {} as Window;
     let table: 'loading' | 'ready' = 'loading';
     installHarness(win, night, { scene: () => scene, highlights: () => ['card-9'], get table() { return table; } });

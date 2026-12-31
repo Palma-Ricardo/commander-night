@@ -5,6 +5,8 @@ import { LYING, type Stance } from '../camera/stance';
 import type { Transform } from './types';
 import { MIDDLE, type SeatLayout } from './world';
 
+export { STACK_SPAN_MAX } from './world';
+
 export const STACK_CARD_SCALE = 0.62;    // the battlefield's scale: 124 × 173.6
 export const STACK_PEEK = 12;            // of each buried card, table units: about its name line
 export const STACK_ITEM_HEIGHT = 3;

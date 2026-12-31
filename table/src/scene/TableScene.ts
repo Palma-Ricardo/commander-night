@@ -59,8 +59,8 @@ import { listenForLook } from './look-input';
 import { splitStack } from './mirrors';
 import { canMoveCards, createMoveThrottle, isFighting, isMovable, type SpotMove } from './move-drag';
 import {
-  CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, FAN_FADE_MS, FLOAT_LINGER_MS, HOVER_DWELL_MS, MOVE_FALL_MS,
-  MOVE_LIFT, PAGE_TURN_MS,
+  ATTACK_ARROW_GROW_MS, CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, FAN_FADE_MS, FLOAT_LINGER_MS,
+  HOVER_DWELL_MS, MOVE_FALL_MS, MOVE_LIFT, PAGE_TURN_MS,
 } from '../tuning';
 import {
   handBandHeight, handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, type HandFan,
@@ -110,6 +110,7 @@ const CAROUSEL_LIVE_ALPHA = 0.5;
 const HIDDEN_FLYERS_MAX = 3;
 const HIDDEN_FLYER_MIN_MS = 260;
 const TETHER_TARGET = 0xff5647;  // a stack item points at its target (aggressive red)
+const ATTACK_ARROW = 0xf0ead6;   // chalk: an attacker points at what it attacks
 const TETHER_SOURCE = 0xbfd0ff;  // fallback source-arrow tint when identity is unknown
 
 // Zones a newly-created actor can fly *in from* — the owner's pile/fan anchor, in
@@ -242,6 +243,12 @@ export class TableScene implements DirectorSink {
   // (ephemeral stackId → source objectId) and the top item's actor key are cached
   // from the last transition so the per-frame redraw stays cheap.
   private readonly stackTethers = new Graphics();
+  /** The lines of the combat, a like overlay, drawn from the state (`drawCombatArrows`). */
+  private readonly combatArrows = new Graphics();
+  /** As last drawn, for the harness. */
+  private arrows: NightScene['arrows'] = [];
+  /** How long the arrow of each attacker just declared has been growing (ms). */
+  private readonly growing = new Map<Id, number>();
   private stackLinks: StackLinks = new Map();
   private topStackKey: string | undefined;
   // The live pointer-to-target chalk line (prompts-on-the-table §4.2): redrawn
@@ -448,6 +455,7 @@ export class TableScene implements DirectorSink {
     if (this.destroyed) return undefined;
 
     this.stackTethers.eventMode = 'none';   // arrows never eat a click
+    this.combatArrows.eventMode = 'none';
     this.dragLine.eventMode = 'none';
     // Tethers sit above the felt/world actors (so an arrowhead lands visibly on a
     // target permanent) but below the screen cards (so the pile stays readable and
@@ -456,8 +464,8 @@ export class TableScene implements DirectorSink {
     // damage numbers are over it as well, with the world's other flat effects.
     // The carousel fan reads above the hand/stack (it is the active surface when
     // open) but below the fixed screen effects (vignette, ribbon).
-    this.app.stage.addChild(this.world.view, this.stackTethers, this.dragLine, this.screenActors, this.heldWindow,
-      this.carouselLayer, this.carouselMask, this.screenEffects.view);
+    this.app.stage.addChild(this.world.view, this.combatArrows, this.stackTethers, this.dragLine, this.screenActors,
+      this.heldWindow, this.carouselLayer, this.carouselMask, this.screenEffects.view);
     this.carouselMask.eventMode = 'none';
     this.carouselLayer.mask = this.carouselMask;
     this.updateCarouselMask();
@@ -662,6 +670,7 @@ export class TableScene implements DirectorSink {
     // Or a key or the button still down would take the free camera in the new game at once.
     if (from !== undefined && from.gameId !== to.gameId) this.look.spend();
     this.shownState = to;
+    this.repaint = true;   // the combat's arrows
     this.updateStackPile();   // before the layout and the camera preset, which read it
     const size = this.size;
     this.handFan = layoutHandFan(to.me.hand.length, this.handOffsetNow(), size, this.rightInset);
@@ -1001,6 +1010,7 @@ export class TableScene implements DirectorSink {
     if (this.castingNow() !== this.castingKey) this.refreshAffordances();
     this.openHeldWindow(shot);
     this.advanceTimers(dtMs);
+    this.growArrows(dtMs);
     this.world.setCamera(shot, this.size);
     this.world.frame(dtMs);
     this.screenEffects.update(dtMs);
@@ -1052,6 +1062,7 @@ export class TableScene implements DirectorSink {
     }
     this.paintFan();
     this.paintCarousel();
+    this.drawCombatArrows();
     this.drawStackTethers();   // arrows read the cards' fresh projected bounds
     this.drawDragLine();       // the §4.2 chalk line tracks the same fresh bounds
   }
@@ -1187,17 +1198,12 @@ export class TableScene implements DirectorSink {
           this.after(untapIdx++ * 45, () => this.actorByObject(id)?.overshoot(-0.14));   // ripple (§9)
           break;
         }
-        case 'attack': {
-          const target = this.seatPoint(e.defenderId, to) ?? this.worldPointOf(e.defenderId);
-          for (const aid of e.attackerIds) {
-            const from = this.worldPointOf(aid);
-            if (from !== undefined && target !== undefined) this.world.effects.attackArrow(from, target);
-          }
+        case 'attack':
+          for (const id of e.attackerIds) this.growing.set(id, 0);
           break;
-        }
         case 'block': {
           // The pair rims to a common colour (§9) while the layout slides the
-          // blocker out to interpose and nudges the attacker back.
+          // blocker out to face its attacker across the gap.
           this.actorByObject(e.attackerId, 'battlefield')?.sparkGlow(HL_COMBAT, duration + 300);
           for (const bid of e.blockerIds) {
             this.actorByObject(bid, 'battlefield')?.sparkGlow(HL_COMBAT, duration + 300);
@@ -1401,24 +1407,62 @@ export class TableScene implements DirectorSink {
       else if (g.blockerIds.includes(targetId)) punchers.push(...g.attackerIds);
       else if (g.attackerIds.includes(targetId)) punchers.push(...g.blockerIds);
     }
-    // Fall short of a card so the faces meet edge-on; a placard is flat, so the
-    // punch stops at its rim and reads as rapping the plate itself.
-    const stopShort = isPlayer ? PLACARD.h / 2 + 14 : 58;
     let impact = 0;
     for (const id of punchers) {
       const actor = this.actorByObject(id, 'battlefield');
       if (actor === undefined || actor.space === 'screen') continue;
-      const from = actor.pos;   // live position — settled in its lane by damage time
-      const dx = target.x - from.x;
-      const dy = target.y - from.y;
-      const len = Math.hypot(dx, dy);
-      const reach = len - stopShort;
-      if (reach < 8) continue;
-      const dur = Math.min(460, 220 + reach * 0.3);
-      actor.lunge((dx / len) * reach, (dy / len) * reach, dur);
+      const from = actor.pos;   // live position — settled in the gap by damage time
+      const end = shortOf(target, from, isPlayer);
+      if (end === undefined) continue;
+      const dx = end.x - from.x, dy = end.y - from.y;
+      const dur = Math.min(460, 220 + Math.hypot(dx, dy) * 0.3);
+      actor.lunge(dx, dy, dur);
       impact = Math.max(impact, dur * LUNGE_IMPACT_AT);
     }
     return impact;
+  }
+
+  // ── the combat's arrows ──────────────────────────────────────────────────────
+
+  private growArrows(dtMs: number): void {
+    for (const [id, t] of this.growing) {
+      if (t + dtMs < ATTACK_ARROW_GROW_MS) this.growing.set(id, t + dtMs);
+      else this.growing.delete(id);
+      this.repaint = true;
+    }
+  }
+
+  /** Redraw who attacks what and who blocks whom, for as long as the state has them
+   *  fighting. They come from the state the cards are laid out for, not from events, so a
+   *  reload or a snap shows them too; an `attack` event only has its arrow grow. */
+  private drawCombatArrows(): void {
+    this.combatArrows.clear();
+    this.arrows = [];
+    const state = this.shownState;
+    for (const { attackerIds, defenderId, blockerIds } of state?.combat ?? []) {
+      for (const attacker of attackerIds) {
+        this.combatArrow({ kind: 'attack', from: attacker, to: defenderId }, state!);
+        for (const blocker of blockerIds) this.combatArrow({ kind: 'block', from: blocker, to: attacker }, state!);
+      }
+    }
+  }
+
+  /** One line of the combat: from the middle of a card to just short of what it is aimed at.
+   *  None when either is not on the table, or is behind the eye. */
+  private combatArrow(arrow: NightScene['arrows'][number], state: GameState): void {
+    const from = this.actorByObject(arrow.from, 'battlefield')?.pos;
+    const player = this.seatPoint(arrow.to, state);
+    const target = player ?? this.actorByObject(arrow.to, 'battlefield')?.pos;
+    if (from === undefined || target === undefined) return;
+    const end = shortOf(target, from, player !== undefined);
+    if (end === undefined) return;
+    const t = arrow.kind === 'attack' ? this.growing.get(arrow.from) : undefined;
+    const grown = t === undefined ? 1 : 1 - (1 - t / ATTACK_ARROW_GROW_MS) ** 3;
+    const a = this.onScreen(from);
+    const b = this.onScreen({ x: from.x + (end.x - from.x) * grown, y: from.y + (end.y - from.y) * grown });
+    if (a === undefined || b === undefined) return;
+    this.tether(this.combatArrows, a, b, arrow.kind === 'attack' ? ATTACK_ARROW : HL_COMBAT, true);
+    this.arrows.push(arrow);
   }
 
   // ── stack tethers (design §9, T4): what's on the stack and where it points ─────
@@ -3380,6 +3424,7 @@ export class TableScene implements DirectorSink {
     return {
       actors,
       placards: this.placards,
+      arrows: this.arrows,
       stackShown: this.stackShown,
       pickAt: p => this.cardAt(p)?.key,
       toScreen: p => this.screenAt(p),
@@ -3492,6 +3537,18 @@ function refoldTurn(actor: CardActor, to: ActorPlacement, facing: number): void 
   } else {
     actor.seedCurrent(at, facing + turnBetween(facing, turn), { ...actor.stanceNow, yaw: 0 });
   }
+}
+
+/** Where an attack that starts at `from` ends: just short of a player's placard, whose middle
+ *  `target` is, or of a card, so that the faces meet edge-on. A placard is flat, so a card
+ *  that lunges there raps on the plate itself. Undefined when there is hardly any way to go. */
+function shortOf(target: Point, from: Point, isPlayer: boolean): Point | undefined {
+  const dx = target.x - from.x, dy = target.y - from.y;
+  const len = Math.hypot(dx, dy);
+  // From the placard's middle to its rim, along the way.
+  const rim = len * Math.min(PLACARD.w / 2 / Math.abs(dx), PLACARD.h / 2 / Math.abs(dy));
+  const reach = len - (isPlayer ? rim + 14 : 58);
+  return reach >= 8 ? { x: from.x + dx / len * reach, y: from.y + dy / len * reach } : undefined;
 }
 
 /** The centre of an on-screen bounding box (a projected actor face), if there is one. */

@@ -4,7 +4,8 @@
 
 import { expect, test } from '@playwright/test';
 import { answer, cards, click, expectCards, openScenario, passUntil, seat, waitForPrompt } from '../scenario';
-import { promptView, snapshot } from '../driver';
+import { boardAtRest, promptView, snapshot } from '../driver';
+import { gapRect, MIDDLE } from '../../table/src/layout/world';
 
 test('turn-two-combat: an attack is declared and deals its damage', async ({ page }) => {
   await openScenario(page, 'turn-two-combat');
@@ -34,12 +35,26 @@ test('turn-two-combat: an attack is declared and deals its damage', async ({ pag
   }
 
   const declared = await waitForPrompt(page, 'priority', p => p.combat?.declared.includes(bears[0]!.id) ?? false);
+
+  // it stands in my half of the gap across the table, with an arrow at the player it attacks
+  await boardAtRest(page);
+  const arrows = () => page.evaluate(() => window.__night!.scene().arrows);
+  expect(await arrows()).toEqual([{ kind: 'attack', from: bears[0]!.id, to: (await seat(page, 'AI 1')).id }]);
+  const { x, y } = (await page.evaluate(id =>
+    window.__night!.scene().actors.find(a => a.objectId === id), bears[0]!.id))!;
+  const gap = gapRect();
+  expect(y).toBeGreaterThan(MIDDLE.y);
+  expect(y).toBeLessThan(gap.y + gap.h);
+  expect(x).toBeLessThan(MIDDLE.x);
+
   await answer(page, { type: 'confirm', value: true }, declared.pending.promptId);   // done declaring
 
   await passUntil(page, async () => (await seat(page, 'AI 1')).life === 38);
   expect((await seat(page, 'AI 2')).life).toBe(40);
   expect((await seat(page, 'AI 3')).life).toBe(40);
   expect((await cards(page, 'Grizzly Bears', { zone: 'battlefield', seat: 'Hero' })).length).toBe(2);
+  await passUntil(page, async () => (await page.locator('.ribbon').textContent())!.includes('Second main'));
+  await expect.poll(arrows, { message: 'the arrow goes with the combat' }).toEqual([]);
   const final = (await snapshot(page))!;
   expect(final.counters.divergences).toBe(0);
   expect(final.counters.resyncs).toBe(0);

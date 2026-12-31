@@ -21,7 +21,6 @@ describe('the stack’s pile on the 3D table', () => {
     const cards = pile(9, 0);
     expect(cards.slice(0, 2).map(c => [c.y - MIDDLE.y, c.stance.height])).toEqual([[-84, 0], [-84, 0]]);
     expect([cards[8]!.y - MIDDLE.y, cards[8]!.stance.height]).toEqual([0, 21]);
-    // Short of the vertical attack lane, which ends 180 from the table's center.
     expect(MIDDLE.y - (cards[0]!.y - 280 * STACK_CARD_SCALE / 2)).toBeCloseTo(170.8, 9);
   });
 
