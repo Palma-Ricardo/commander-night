@@ -10,10 +10,14 @@ export { STACK_SPAN_MAX };
 
 export const STACK_CARD_SCALE = 0.62;    // the battlefield's scale: CARD_W × 173.6
 export const STACK_STEP = 44;            // from each card to the next, table units, while the row has room
-export const STACK_ITEM_HEIGHT = 3;
+export const STACK_ITEM_HEIGHT = 3;      // from each card to the next, while the row is not at its highest
+const STACK_HEIGHT_MAX = 21;             // of the top card: higher, it would lean over a placard
 
 /** From each card of a row of `n` to the next: less when it would be too wide. */
 const stepOf = (n: number): number => (n > 1 ? Math.min(STACK_STEP, (STACK_SPAN_MAX - CARD_W) / (n - 1)) : 0);
+
+/** The same going up. */
+const riseOf = (n: number): number => (n > 1 ? Math.min(STACK_ITEM_HEIGHT, STACK_HEIGHT_MAX / (n - 1)) : 0);
 
 /** How wide a row of `n` is; 0 for no stack. */
 export function stackSpan(n: number): number {
@@ -28,7 +32,7 @@ export function pilePlace(n: number, i: number): Transform & { stance: Stance } 
     y: MIDDLE.y,
     rotation: 0,
     scale: STACK_CARD_SCALE,
-    stance: { ...LYING, height: STACK_ITEM_HEIGHT * i },
+    stance: { ...LYING, height: riseOf(n) * i },
   };
 }
 

@@ -239,6 +239,14 @@ describe('the pointer on an ability on the stack', () => {
     expect(lines(orphan, 'howl-1')).toEqual([]);
   });
 
+  it('draws one to a source that lies in a graveyard now', () => {
+    const buried = table([ability('howl-1'), spell('shock')], []);
+    buried.players[0]!.graveyard = [wolf];
+    const t = setup(buried);
+    expect(t.actor('wolf').placement.zone).toBe('graveyard');
+    expect(lines(t, 'howl-1')).toEqual([[t.centre(t.mirror('howl-1')), t.centre(t.actor('wolf'))]]);
+  });
+
   it('draws none to a source in my hand', () => {
     const held = mkCard('cycler', ['INSTANT'], { id: 'cycler' });
     const mine = table([ability('howl-1', held), spell('shock')]);

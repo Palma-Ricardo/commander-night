@@ -808,10 +808,15 @@ describe('what points at the pile', () => {
     t.scene.showPing({ n: 1, playerId: 'p2', target: { card: 'c0' } }, table([spell('c0')]));
     vi.unstubAllGlobals();
     expect(ping.mock.calls[0]![0]).toEqual(CENTER);
-    t.scene.present(table([spell('c0')]), [{ k: 'trigger', sourceId: 'p1-bear' } as GameEvent]);
+    const howl = (id: Id): StackItem => ({ id, kind: 'ability', controllerId: 'p1', text: [], card: { ...mkCreature(), id: 'p1-bear' } });
+    t.scene.present(table([spell('c0'), howl('h1'), howl('h2')]), [
+      ...['h1', 'h2', undefined].map(stackId => ({ k: 'trigger', sourceId: 'p1-bear', stackId }) as GameEvent),
+    ]);
+    // Each to the place its own item takes in the row; to the middle when the event names none.
+    const places = [pilePlace(3, 1), pilePlace(3, 2), CENTER].map(({ x, y }) => ({ x, y }));
     const [ghost, ribbon] = calls;
-    expect(ghost!.mock.calls[0]![2]).toEqual(CENTER);
-    expect(ribbon!.mock.calls[0]![1]).toEqual(CENTER);
+    expect(ghost!.mock.calls.map(c => c[2])).toEqual(places);
+    expect(ribbon!.mock.calls.map(c => c[1])).toEqual(places);
   });
 
   it('only lights up a spell there that triggers by itself', () => {

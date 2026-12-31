@@ -33,8 +33,17 @@ describe('the stack’s row on the 3D table', () => {
     const cards = row(30);
     cards.forEach((c, i) => {
       expect(c).toMatchObject({ y: MIDDLE.y, rotation: 0, scale: STACK_CARD_SCALE, stance: { yaw: 0, pitch: -Math.PI / 2 } });
-      expect(c.stance.height).toBe(3 * i);
+      expect(c.stance.height).toBeCloseTo(i * 21 / 29, 9);
     });
+  });
+
+  it('is never more than 21 units high, and climbs by 3 while it has room', () => {
+    for (let n = 1; n <= 40; n++) {
+      const heights = row(n).map(c => c.stance.height);
+      expect(heights[0]).toBe(0);
+      expect(heights.at(-1)).toBeCloseTo(Math.min(3 * (n - 1), 21), 9);
+      heights.slice(1).forEach((h, i) => expect(h).toBeGreaterThan(heights[i]!));
+    }
   });
 
   it('takes no room when there is no stack', () => {

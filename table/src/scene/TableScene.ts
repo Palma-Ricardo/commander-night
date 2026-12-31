@@ -41,7 +41,7 @@ import {
 } from '../layout/world';
 import { spotToWorld, wholeOnBoard, worldToSpot } from '../layout/board-rect';
 import { cardFacing, seatFacing, stackFacing } from '../layout/facing';
-import { PLACARD_SLIDE_MS, slideSeats, stackSpan } from '../layout/stack-pile';
+import { PLACARD_SLIDE_MS, pilePlace, slideSeats, stackSpan } from '../layout/stack-pile';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import { handTilt, rowXOf, WORLD_HAND, worldHandPlace } from '../layout/world-hand';
 import type {
@@ -1156,7 +1156,6 @@ export class TableScene implements DirectorSink {
    *  to arrival; particles are spawned into the effects layer at world anchors. */
   private playJuice(to: GameState, events: readonly GameEvent[], duration: number): void {
     const me = to.me?.playerId;
-    const stack = MIDDLE;   // of its row on the table, where trigger ghosts and ribbons go
     let untapIdx = 0;
     for (const e of events) {
       switch (e.k) {
@@ -1226,14 +1225,17 @@ export class TableScene implements DirectorSink {
         case 'trigger': {
           const src = this.actorByObject(e.sourceId);
           const from = this.worldPointOf(e.sourceId);
-          if (src !== undefined && from !== undefined && stack !== undefined) {
+          if (src !== undefined && from !== undefined) {
             const col = src.card !== undefined ? identityColor(src.card) : 0xffe6ad;
             src.sparkGlow(col);
             if (inPile(src.placement)) break;   // a spell's own trigger: it has nowhere to fly
-            this.world.effects.triggerRibbon(from, stack, col);
+            // To the place its item takes in the row, or the row's middle if none is named.
+            const i = to.stack.findIndex(item => item.id === e.stackId);
+            const { x, y } = i < 0 ? MIDDLE : pilePlace(to.stack.length, i);
+            this.world.effects.triggerRibbon(from, { x, y }, col);
             if (src.card !== undefined) {
               this.world.effects.ghost(
-                this.textures.face(src.card, 'table', 1), from, stack, src.placement.scale * 0.9, src.facing);
+                this.textures.face(src.card, 'table', 1), from, { x, y }, src.placement.scale * 0.9, src.facing);
             }
           }
           break;
