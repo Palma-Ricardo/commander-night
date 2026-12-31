@@ -171,13 +171,28 @@ class PlacementTest {
         spells.forEach(s -> assertOnGrid(s, 0, 20));
     }
 
-    /** One tile apart is the closest they get, so past 76 columns the rows start over. */
+    /** One tile apart is the closest they get in a row, so past that the tile rows between fill. */
     @Test
-    void tidyOfMoreThanTheRowsHoldStaysInThem() {
-        List<Spot> lands = Placement.tidy(Row.LANDS, 160);
-        assertEquals(Placement.spotOf(75, 24), lands.get(151));
-        assertEquals(Placement.spotOf(0, 28), lands.get(152));
+    void tidyOfMoreThanTheRowsHoldFillsTheTileRowsBetween() {
+        List<Spot> lands = Placement.tidy(Row.LANDS, 200);
+        assertEquals(List.of(Placement.spotOf(75, 24), Placement.spotOf(0, 27)), lands.subList(151, 153));
         lands.forEach(s -> assertOnGrid(s, 24, 28));
+        assertEquals(200, new HashSet<>(lands).size());
+
+        List<Spot> spells = Placement.tidy(Row.SPELLS, 500);
+        assertEquals(List.of(Placement.spotOf(75, 20), Placement.spotOf(0, 1)), spells.subList(455, 457));
+        spells.forEach(s -> assertOnGrid(s, 0, 20));
+        assertEquals(500, new HashSet<>(spells).size());
+    }
+
+    /** As many as there are grid points in the rows; past that they repeat. */
+    @Test
+    void tidyKeepsCardsApartUntilTheGridPointsRunOut() {
+        assertEquals(380, new HashSet<>(Placement.tidy(Row.LANDS, 380)).size());
+        assertEquals(1596, new HashSet<>(Placement.tidy(Row.SPELLS, 1596)).size());
+        List<Spot> over = Placement.tidy(Row.LANDS, 381);
+        assertEquals(over.getFirst(), over.getLast());
+        over.forEach(s -> assertOnGrid(s, 24, 28));
     }
 
     @Test

@@ -3,6 +3,7 @@ package night.bridge.game;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.stream.IntStream;
 
 /**
  * The grid that spots lie on, and where a permanent goes on its seat's board when nobody has put
@@ -40,7 +41,20 @@ final class Placement {
 
         /** The {@code j} of the {@code n}th row: lands count from the rail, the others from the gap. */
         private int j(int n) {
-            return this == LANDS ? LAST_J - CELL_ROWS * n : CELL_ROWS * n;
+            return fromFirst(CELL_ROWS * n);
+        }
+
+        /** Every {@code j} in these rows of cells: that of each row, then those a tile further on, and so on. */
+        private int[] tileRows() {
+            int span = CELL_ROWS * (rows - 1);   // from the first row to the last
+            return IntStream.range(0, CELL_ROWS)
+                    .flatMap(shift -> IntStream.iterate(shift, tiles -> tiles <= span, tiles -> tiles + CELL_ROWS))
+                    .map(this::fromFirst).toArray();
+        }
+
+        /** The {@code j} that is {@code tiles} past the first row's, away from the edge the rows start at. */
+        private int fromFirst(int tiles) {
+            return this == LANDS ? LAST_J - tiles : tiles;
         }
     }
 
@@ -115,7 +129,8 @@ final class Placement {
 
     /**
      * {@code count} spots along each row, then on to the next. When the rows are too short the
-     * cards lie closer together, by whole tiles; past one tile apart, the rows start over.
+     * cards lie closer together, by whole tiles; past one tile apart, they start again one tile row
+     * further in, until every grid point of the rows has a card.
      */
     static List<Spot> tidy(Row row, int count) {
         int step = CELL_COLS;
@@ -123,9 +138,10 @@ final class Placement {
             step--;
         }
         int columns = columns(step);
+        int[] tileRows = row.tileRows();
         List<Spot> spots = new ArrayList<>(count);
         for (int n = 0; n < count; n++) {
-            spots.add(spotOf(n % columns * step, row.j(n / columns % row.rows)));
+            spots.add(spotOf(n % columns * step, tileRows[n / columns % tileRows.length]));
         }
         return spots;
     }
