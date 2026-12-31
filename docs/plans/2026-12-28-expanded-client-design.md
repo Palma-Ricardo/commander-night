@@ -332,7 +332,7 @@ item count and the camera takes its room back. It reopens by itself while a prom
 something on the stack: a target choice only, not priority or mana payment. There is no world-space
 stack yet; that arrives with E4, and the screen pile then becomes its mirror **(call)**. *(It has: §6.4.)*
 Which player controls each stack item is not written on the screen pile. *(Since Round 2 each item on the
-table faces that player.)*
+table faces that player, whom the bridge names for spells too.)*
 
 ### 6.4 E4 — 3D
 
@@ -363,7 +363,7 @@ cards at the center. No bridge or protocol work.
   *Changed by Ricardo while E4b was built: text furniture lies flat and faces its own seat, and
   only the badges stay upright (see E4b). Changed again in the follow-ups: the badges lie on the card
   and follow its turn too. And in Round 2: the stack does not face you either. It lies in a fixed row, and
-  each item faces its player.*
+  each item faces the player who controlled it when it arrived.*
   Hover and inspect always show a card upright.
 - **Seam, then 3D world** (the build approach, below).
 
@@ -554,9 +554,10 @@ differs from the text below, or was settled while building:
 - *The pile* is the real stack on the 3D table, at the table's center. *(Its place and turn are from Round 2 of
   the follow-ups. Before, it turned to face the viewer, with the seven newest cards 12 units apart.)* It is a
   row along the gap that stays put whatever the camera does: the oldest on the left as my side sees
-  it, each newer one 44 units to the right and 3 units higher. From ten items on it closes up, so
-  that it is never wider than four cards. Each item faces its controller's side of the table, or that of
-  its source's controller where XMage names none. The screen pile is the mirror: the same cards, the same clicks, the
+  it, each newer one 44 units to the right and 3 units higher. A long row closes up both ways: it is
+  never wider than four cards, nor its top more than 21 units up. Each item faces its controller's side of the
+  table and keeps the facing it arrived with. The bridge names that controller, for spells as for abilities; where
+  it cannot, the item faces its source's controller, else my side. A trigger's ghost flies to its item's place. The screen pile is the mirror: the same cards, the same clicks, the
   same tab and setting. `stackHidden` hides the mirror only.
 - *The placards make room.* While the stack is not empty the life placards slide apart, each side by half the
   row's width, at every view. The slide takes 240 ms, and begins to go back at once when the stack empties.
@@ -832,7 +833,7 @@ The calls made on the way and what is left for Ricardo's eye are in that documen
 | Attackers and blockers in lanes along the seams and at the center corner, tilted there | One row a seat, outward from the placards, in its own half of the gap, never turned |
 | An arrow to the target for 1.5 s | A short pointer in the defender's color for as long as it attacks; the whole line while the pointer is on the attacker |
 | Blockers in contact with their attacker | Across the gap from it, with a line: always when straight across, else on hover |
-| A pile that turns to the viewer | A fixed row; each item faces its player |
+| A pile that turns to the viewer | A fixed row; each item faces its controller, as it did on arrival |
 | Two abilities with one text look alike on the stack | Pointing at an ability draws an arrow to its source |
 
 The room, the walls and the camera's distances and speeds grew with the table (`TABLE_GROWTH`, 1.99); furniture kept its
@@ -905,7 +906,7 @@ hand-to-table dragging and the camera movement feel right. The gate is passed.
 | Hand is screen-space only | World-space hand, mirrored to the screen (E4). |
 | Life totals on nameplates | Placards at the table center (E3), a 2 × 2 grid that fills it (follow-ups). |
 | Two halves that meet at a seam; lands smaller than the rest | A gap of four cards between them, and one card size (follow-ups). |
-| Attackers march to the border they share with the defender, blockers in contact | Both stand in their own half of the gap, joined by lines (follow-ups). |
+| Attackers march to the border they share with the defender, blockers in contact | Both stand in their own half of the gap, with a short pointer at each attacker, and lines as in §6.4 (follow-ups). |
 | Enter is only "primary affirmative" | On a plain priority ask, Enter is Pass Until Response; Shift+Enter is Pass Turn (E1). |
 | Every seat is always asked for priority (no information leak) | Reversed: a seat with no legal action is passed automatically, except in Full Control (E1). |
 | Hover preview behind Alt | Hover shows it directly, after a short delay (E3; 60 ms since the follow-ups). |

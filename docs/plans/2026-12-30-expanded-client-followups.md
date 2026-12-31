@@ -189,7 +189,7 @@ is intended.
       abilities with the same text.
 - [x] **T10. The stack piles horizontally when it holds many things.** *To check first: what it
       does today past three items.*
-- [x] **T11. The stack's orientation is fixed, and each item faces its controller (its source).**
+- [x] **T11. The stack's orientation is fixed, and each item faces its controller.**
       Players on opposite sides see both orientations when both have something on the stack.
 
 ### Moving cards
@@ -252,8 +252,8 @@ Calls made, each cheap to change unless it says otherwise:
 - **Counters (T5).** They wrap in rows. When they do not fit, names shorten, then the text gets smaller, and
   only then do some fold into `+N`; incoming damage never does.
 - **Lethal rings.** Not asked for: a red ring marks 21 damage from one commander, and 10 poison.
-- **Making room for the stack (T6).** Each side slides by half the row's width. A deep stack, from about four
-  items, would push a placard off a seat's view or under the viewport panel. The camera then pulls back
+- **Making room for the stack (T6).** Each side slides by half the row's width. A deep stack, from three to
+  five items depending on the window, the log and the screen pile, would push a placard off a seat's view or under the viewport panel. The camera then pulls back
   to the whole table until the stack is shorter, as it does for a target off screen. Esc goes straight to a view
   with the placards whole. A seat asked for by its key or on the compass wins: it is shown as it is while the stack
   is deep, and the pull-back comes with the next change on the table.
@@ -270,16 +270,22 @@ Calls made, each cheap to change unless it says otherwise:
   diagonal is its own controller's.
 - **Pointing at the source (T9).** An arrow from the ability, on the table or on the screen pile, with its head at the source.
   The arrow that always stands at the top item points the other way, from source to stack, as decided before.
-  A source in a hand, or itself on the stack, gets no arrow.
+  When the mouse is on the top item while that arrow stands, no second one is drawn. A source that has left the
+  battlefield is still pointed at where it lies in a graveyard, exile or command pile. One in a hand, or itself on
+  the stack, gets no arrow.
 - **The row (T10).** Before, the pile spread its seven newest cards 12 units apart and hid the rest. Now each is
   44 units from the last. From ten items on the row closes up and stays four cards wide.
-- **Facing (T11).** An item without a controller faces the side of its source's controller, else mine.
+  It climbs 3 units a card, and from nine items on less, so that the top card is never more than 21 units up.
+  A trigger's ghost flies to the place its item takes in the row.
+- **Facing (T11).** The bridge names the controller of a spell as well as of an ability (protocol §6). An item
+  faces that player's side from the moment it arrives, and keeps that facing while it waits, also when its source
+  dies or changes hands. Where the bridge cannot tell, it faces its source's controller, else my side.
 - **Moving (T12, T14).** The card rises 60 units, straight up from where it lay. Perspective then shows it a little
   off the pointer. It follows the pointer smoothly while the ghost snaps. In the air it is drawn over the placards. A card
   that another player holds still comes down after 1.5 s without news.
 - **Grid (T13).** The bridge moves a spot off the grid to the nearest point. A new card takes the first cell of its rows
   that no card of that player overlaps. On a full mat it goes over the others, a tile further each round, and
-  never exactly on another while there is a free spot. Tidy closes the rows up when there are more cards than cells;
+  never exactly on another until its search runs out (protocol §10.2). Tidy closes the rows up when there are more cards than cells;
   past 456 permanents or 152 lands it fills the tile rows in between.
 
 Known:
@@ -289,7 +295,6 @@ Known:
 - Attack pointers are small there, 11 to 14 px. They have a least thickness of 2 px.
 - Past about 13 attackers in one row the cards overlap, and a pointer can reach over the next card.
 - The fans of blockers of neighboring attackers can overlap.
-- Trigger ghosts fly to the middle of the row, not to the new item's place in it.
 - From behind my own chair its back hides most of the hand's fan.
 
 Seen by nobody in a browser, and tested only in units:

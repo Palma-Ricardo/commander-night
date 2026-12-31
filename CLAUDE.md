@@ -82,7 +82,7 @@ npm run e2e:parity                # review shots of the 3D table, to look at: a 
 
 # Free camera: WASD moves it and the wheel dollies at any time; hold the right mouse button to turn about the
 # point in the middle of the window. It stays where you leave it; Esc returns.
-# The stack is a row at the table's center, each item facing its player, and the screen pile is its mirror.
+# The stack is a row at the table's center, each item facing its controller, and the screen pile is its mirror.
 # The four life placards there slide apart for it. Attackers and blockers stand in the gap beside them.
 # Drag a permanent to move it: it snaps to a grid on your mat. Your hand also floats at your edge of the
 # table, at every view; the row on the screen shows the same cards.
