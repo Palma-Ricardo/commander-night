@@ -425,7 +425,7 @@ export function createActions(
       unwrap(await manager.send(tableMove(ctx, { gameId, card, u, v, final })));
     },
 
-    /** Lay my cards out on the default grid again (§10.2); echo-only too. */
+    /** Lay my cards out in the default rows again (§10.2); echo-only too. */
     async tidy(): Promise<void> {
       const gameId = stores.game.getState().state?.gameId;
       if (gameId === undefined) return;

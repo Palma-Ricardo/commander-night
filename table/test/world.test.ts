@@ -11,7 +11,7 @@ import type { PlacedActor, Point } from '../src/layout/types';
 import { cellSpot, cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
 
 const byKey = (placed: PlacedActor[]): Map<string, PlacedActor> => new Map(placed.map(p => [p.key, p]));
-/** The default grid's first cell for a permanent, or a land, of `seat`: its center's y. */
+/** The first default cell for a permanent, or a land, of `seat`: its center's y. */
 const rowY = (seat: SeatLayout, lands: boolean): number =>
   spotToWorld([seat], { seat: seat.player.id, ...cellSpot(0, lands) })!.y;
 const inRect = (p: PlacedActor, r: { x: number; y: number; w: number; h: number }, pad = 0): boolean =>

@@ -401,7 +401,7 @@ public final class SeatPump implements AutoCloseable {
         });
     }
 
-    /** Jetty-thread entry: lay this seat's cards out on the default grid again (protocol §10.2). */
+    /** Jetty-thread entry: lay this seat's cards out in the default rows again (protocol §10.2). */
     public void tidy(TableTidy cmd, Consumer<ServerMsg> reply) {
         enqueueCmd(cmd.id(), reply, () -> {
             if (playerId == null) {

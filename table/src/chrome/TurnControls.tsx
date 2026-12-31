@@ -121,7 +121,7 @@ export function TurnControls() {
   );
 }
 
-/** Lay my battlefield out on the default grid again (protocol §10.2). */
+/** Lay my battlefield out in the default rows again (protocol §10.2). */
 export function TidyItem({ state }: { state: GameState }) {
   const enabled = useStore(appStores.prompt, p => canMoveCards(p, state));
   return (

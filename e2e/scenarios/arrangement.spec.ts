@@ -57,7 +57,7 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
   const bears = await ids(page, 'Grizzly Bears');
   const forests = await ids(page, 'Forest');
 
-  // ── every card on its own, on the default grid ─────────────────────────────
+  // ── every card on its own, in the default cells ────────────────────────────
   await boardAtRest(page);
   const places = await Promise.all([...forests, ...bears].map(id => actorOf(page, id)));
   expect(new Set(places.map(a => `${Math.round(a.x)},${Math.round(a.y)}`)).size, 'five places on the felt').toBe(5);
