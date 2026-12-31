@@ -280,6 +280,9 @@ Calls made, each cheap to change unless it says otherwise:
 - **Facing (T11).** The bridge names the controller of a spell as well as of an ability (protocol §6). An item
   faces that player's side from the moment it arrives, and keeps that facing while it waits, also when its source
   dies or changes hands. Where the bridge cannot tell, it faces its source's controller, else my side.
+- **What else a spell's controller changes.** An opponent's new spell flies in from its caster's seat. The AI lets
+  its own spell resolve and no longer aims a counterspell at it. Pass Until Response no longer stops for my own
+  new spell.
 - **Moving (T12, T14).** The card rises 60 units, straight up from where it lay. Perspective then shows it a little
   off the pointer. It follows the pointer smoothly while the ghost snaps. In the air it is drawn over the placards. A card
   that another player holds still comes down after 1.5 s without news.
@@ -295,6 +298,13 @@ Known:
 - Attack pointers are small there, 11 to 14 px. They have a least thickness of 2 px.
 - Past about 13 attackers in one row the cards overlap, and a pointer can reach over the next card.
 - The fans of blockers of neighboring attackers can overlap.
+- The bridge infers who controls a spell (`docs/bridge/design.md` §7), each seat for itself, so two seats can in
+  principle disagree. A copy made for another player goes to the copy's maker. A spell cast from a library or
+  another player's graveyard over other items first counts as the controller's of the item under it. The cast line
+  corrects that before anyone else can act, but not while another spell of the same name is on the stack. The card on
+  the table does not turn: it keeps the facing it arrived with.
+- The notice for a cast that XMage takes back (`rescind.ts`) still cannot appear: it looks for the spell's id in my
+  hand, and a spell's id is never a hand card's. This round did not touch it.
 - From behind my own chair its back hides most of the hand's fan.
 
 Seen by nobody in a browser, and tested only in units:

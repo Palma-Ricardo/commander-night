@@ -250,9 +250,20 @@ state, the new one and the buffered log, and copies it forward from `lastState` 
 A new spell is the priority holder's. If a card left none of the holder's zones and something was
 already on the stack, the item on top was resolving (a copy, cascade), and the spell goes to that
 item's controller. The cast line can't serve alone: XMage logs it once the costs are paid, after
-the spell is on the stack. An ability is its source permanent's controller's; with no permanent, the
+the spell is on the stack. It does correct the value when it comes, before anyone else gets priority,
+unless another spell of the same name is there. An ability is its source permanent's controller's; with no permanent, the
 "Ability triggers" line names the player, then the spell it came from, then the zone the source is
 in. Checked over 31 captured seats of 1.4.63 V2: 316 of 316 logged casts.
+
+What it changes for those who read the field: the AI lets its own spell resolve and no longer aims a
+counterspell at it, an opponent's edict costs it its least valuable card, and the client's Pass Until
+Response no longer stops for the player's own new spell. What it gets wrong:
+
+- A spell cast from a library or another player's graveyard over a non-empty stack first gets the
+  controller of the item under it. The cast line corrects that; with another spell of the same name on
+  the stack it does not.
+- A copy made for another player goes to the copy's maker, and no cast line comes to correct it.
+- Each seat's pump infers it from its own states and log, so two seats can in principle disagree.
 
 **Event derivation** (`EventDeriver`; implemented M6, protocol §7.1, table-client design §4–§5):
 the advisory `events?` on `game.state`/`game.patch`. Between translation and emit, the pump joins
