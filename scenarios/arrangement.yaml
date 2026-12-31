@@ -2,7 +2,7 @@ name: arrangement
 description: >
   Three Forests and two Grizzly Bears to lay out by hand, with Rancor to put on a Bear and Giant Growth
   as a spell that asks for a target. The hero is on their second turn, so the Bears can attack. The
-  other permanents put Sol Ring in the fifth spell slot.
+  other permanents put Sol Ring in the fifth spell cell.
 startAt: { turn: 2 }
 seats:
   hero:

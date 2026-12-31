@@ -18,7 +18,8 @@
 import type {
   Card, CombatGroup, CommandObject, GameState, Id, Permanent, Player, Spot,
 } from '@night/core';
-import { defaultSlot, spotToWorld } from './board-rect';
+import { GRID } from '@night/core/state/grid';
+import { defaultSpot, spotToWorld } from './board-rect';
 import { cardFacing } from './facing';
 import type { ActorPlacement, PlacedActor, Point, Rect, Transform } from './types';
 
@@ -55,10 +56,10 @@ const TAPPED_HALF_H = (CARD_W / 2) * Math.sin(TAP_ANGLE) + (CARD_H / 2) * Math.c
 
 export const TILE_W = 28;
 export const TILE_H = 32;
-export const CELL_W = 5 * TILE_W;                // 140 — a card's cell, the gap beside it included
-export const CELL_H = 4 * TILE_H;                // 128
-export const BOARD_COLS = 16;
-export const BOARD_ROWS = 8;                     // permanents from the gap, then lands at the rail
+export const CELL_W = GRID.cellCols * TILE_W;    // 140 — a card's cell, the gap beside it included
+export const CELL_H = GRID.cellRows * TILE_H;    // 128
+export const BOARD_COLS = GRID.cols / GRID.cellCols;   // 16
+export const BOARD_ROWS = GRID.rows / GRID.cellRows;   // 8: permanents from the gap, then lands at the rail
 const BOARD = { w: BOARD_COLS * CELL_W, h: BOARD_ROWS * CELL_H } as const;
 /** From the near boards to the far ones, across the table's horizontal center line. */
 export const CENTER_GAP = 4 * CELL_H;
@@ -472,7 +473,7 @@ function inLandRow(p: Permanent): boolean {
 }
 
 /** Every permanent of a seat at its spot. One without a spot takes the first free
- *  slot of the default grid: a curse, which lies in front of the player it enchants,
+ *  default cell: a curse, which lies in front of the player it enchants,
  *  like paper (#26), or any card of a table no bridge laid out (fixtures, the demo).
  *  Permanents fighting in the seam (layoutCombat) keep their place but are not drawn
  *  at it; attachments ride under their host, wherever the host is placed. */
@@ -482,19 +483,20 @@ function layoutBoard(
 ): void {
   const bf = seat.player.battlefield.filter(p => !att.nested.has(p.id));
   const cursed = att.onPlayer.get(seat.player.id) ?? [];
+  const spotOf = (p: Permanent): Spot | undefined => {
+    const spot = att.nested.has(p.id) ? undefined : spots[p.id];
+    return spot !== undefined && seats.some(s => s.player.id === spot.seat) ? spot : undefined;
+  };
+  const taken = bf.flatMap(p => spotOf(p) ?? []).filter(s => s.seat === seat.player.id);
   for (const { lands, perms } of [
     { lands: false, perms: [...bf.filter(p => !inLandRow(p)), ...cursed] },
     { lands: true, perms: bf.filter(inLandRow) },
   ]) {
-    const spotOf = (p: Permanent): Spot | undefined => {
-      const spot = att.nested.has(p.id) ? undefined : spots[p.id];
-      return spot !== undefined && seats.some(s => s.player.id === spot.seat) ? spot : undefined;
-    };
-    const taken = perms.flatMap(p => spotOf(p) ?? []);
+    let down = perms.filter(p => spotOf(p) !== undefined).length;
     for (const perm of perms) {
       let spot = spotOf(perm);
       if (spot === undefined) {
-        spot = { seat: seat.player.id, ...defaultSlot(lands, taken) };
+        spot = { seat: seat.player.id, ...defaultSpot(lands, down++, taken) };
         taken.push(spot);
       }
       if (inCombat.has(perm.id)) continue;

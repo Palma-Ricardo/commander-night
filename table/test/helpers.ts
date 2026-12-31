@@ -3,6 +3,7 @@
 // typed GameState pieces — tsc checks every field against the wire model.
 
 import type { Card, CommandObject, GameState, Permanent, Player } from '@night/core';
+import { defaultCell, spotOf } from '@night/core/state/grid';
 import type { Vec3 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
 import { MIDDLE, seatQuadrantRect, TABLE_GROWTH } from '../src/layout/world';
@@ -85,6 +86,12 @@ export const SUPPORTED_VIEWPORTS: Size[] = [
   { w: 915, h: 412 },
   { w: 740, h: 360 },
 ];
+
+/** The spot of the default cell at `index`, for a land or for any other permanent. */
+export const cellSpot = (index: number, lands = false): { u: number; v: number } => {
+  const { i, j } = defaultCell(index, lands);
+  return spotOf(i, j);
+};
 
 const MY_QUADRANT = seatQuadrantRect(0);
 /** The middle of my mat across the table, under which my hand's fan is centered. */

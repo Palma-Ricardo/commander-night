@@ -6,38 +6,31 @@
 // rows, 0) to the rail side (land rows, 1).
 
 import type { Id, Spot } from '@night/core';
+import { cellOf, defaultCell, defaultCells, GRID, spotOf } from '@night/core/state/grid';
 import type { Point, Rect } from './types';
-import { BOARD_COLS, BOARD_ROWS, type SeatLayout } from './world';
+import type { SeatLayout } from './world';
 
-type Slot = Pick<Spot, 'u' | 'v'>;
+type OnBoard = Pick<Spot, 'u' | 'v'>;
 
-// Until the bridge deals cards out by these cells, its own default grid (`Placement.java`) is
-// coarser than this one, which places only the cards that have no spot.
-
-/** Of the board's rows, how many at the rail are for lands. The others are for the rest. */
-const LAND_ROWS = 2;
-/** Closer to a slot than this, a card is on it. */
-const TAKEN_U = 0.05;
-const TAKEN_V = 0.08;
-const CASCADE = 0.02;
-
-/** The middle of a cell of the default grid. Lands fill it row by row from the rail, and
- *  everything else from the gap. */
-export function slot(lands: boolean, index: number): Slot {
-  const row = Math.floor(index / BOARD_COLS) + 0.5;
-  return { u: (index % BOARD_COLS + 0.5) / BOARD_COLS, v: (lands ? BOARD_ROWS - row : row) / BOARD_ROWS };
+/** Whether two cards' cells share a tile. */
+function overlap(a: OnBoard, b: OnBoard): boolean {
+  const p = cellOf(a.u, a.v), q = cellOf(b.u, b.v);
+  return Math.abs(p.i - q.i) < GRID.cellCols && Math.abs(p.j - q.j) < GRID.cellRows;
 }
 
-/** The first free slot; on a full grid, a cascade over it. */
-export function defaultSlot(lands: boolean, taken: readonly Slot[]): Slot {
-  const capacity = BOARD_COLS * (lands ? LAND_ROWS : BOARD_ROWS - LAND_ROWS);
-  for (let i = 0; i < capacity; i++) {
-    const s = slot(lands, i);
-    if (!taken.some(t => Math.abs(t.u - s.u) < TAKEN_U && Math.abs(t.v - s.v) < TAKEN_V)) return s;
+/** Where a card without a spot goes, as the bridge has it (`Placement.java`): the first free
+ *  cell for its kind, or over the others when there is none. `down` is how many of its kind
+ *  lie on the board already, and `taken` the spots of all its cards. */
+export function defaultSpot(lands: boolean, down: number, taken: readonly OnBoard[]): OnBoard {
+  const capacity = defaultCells(lands);
+  for (let n = 0; n < capacity; n++) {
+    const { i, j } = defaultCell(n, lands);
+    const spot = spotOf(i, j);
+    if (!taken.some(t => overlap(t, spot))) return spot;
   }
-  const under = slot(lands, taken.length % capacity);
-  const shift = CASCADE * (1 + Math.floor(taken.length / capacity));
-  return { u: clamp(under.u + shift, 0, 1), v: clamp(under.v + shift, 0, 1) };
+  // Cards that were moved can cover every cell before there is one for each.
+  const { i, j } = defaultCell(down < capacity ? down + capacity : down, lands);
+  return spotOf(i, j);
 }
 
 /** The battlefield area of a seat's quadrant, clear of its nameplate and zones. */
@@ -54,8 +47,9 @@ export function spotToWorld(seats: readonly SeatLayout[], spot: Spot): Point | u
   };
 }
 
-/** The nearest spot on the board of `seat`, which must be at the table. */
-export function worldToSpot(seats: readonly SeatLayout[], seat: Id, world: Point): Slot {
+/** The place on the board of `seat`, which must be at the table, nearest to a table point. It
+ *  need not be on the grid: `snap` puts it there. */
+export function worldToSpot(seats: readonly SeatLayout[], seat: Id, world: Point): OnBoard {
   const layout = seats.find(s => s.player.id === seat)!;
   const r = boardRect(layout);
   return {

@@ -5,14 +5,15 @@ import {
   type SeatLayout,
 } from '../src/layout/world';
 import type { Card, GameState, Id, Permanent, Spot } from '@night/core';
-import { boardRect, slot, spotToWorld } from '../src/layout/board-rect';
+import { boardRect, spotToWorld } from '../src/layout/board-rect';
+import { spotOf } from '@night/core/state/grid';
 import type { PlacedActor, Point } from '../src/layout/types';
-import { cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
+import { cellSpot, cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
 
 const byKey = (placed: PlacedActor[]): Map<string, PlacedActor> => new Map(placed.map(p => [p.key, p]));
 /** The default grid's first cell for a permanent, or a land, of `seat`: its center's y. */
 const rowY = (seat: SeatLayout, lands: boolean): number =>
-  spotToWorld([seat], { seat: seat.player.id, ...slot(lands, 0) })!.y;
+  spotToWorld([seat], { seat: seat.player.id, ...cellSpot(0, lands) })!.y;
 const inRect = (p: PlacedActor, r: { x: number; y: number; w: number; h: number }, pad = 0): boolean =>
   p.placement.x >= r.x - pad && p.placement.x <= r.x + r.w + pad &&
   p.placement.y >= r.y - pad && p.placement.y <= r.y + r.h + pad;
@@ -325,7 +326,7 @@ describe('card spots (protocol §10.2)', () => {
   it('a card lies at its spot, and stays there when another leaves', () => {
     const [a, b, c] = ['A', 'B', 'C'].map(n => mkPerm('p1', mkCreature(n))) as [Permanent, Permanent, Permanent];
     const spots: Record<Id, Spot> = {
-      [a.id]: { seat: 'p1', ...slot(false, 0) }, [b.id]: { seat: 'p1', ...slot(false, 1) },
+      [a.id]: { seat: 'p1', ...cellSpot(0) }, [b.id]: { seat: 'p1', ...cellSpot(1) },
       [c.id]: { seat: 'p1', u: 0.4, v: 0.55 },
     };
     const before = layoutWorld(alone(a, b, c), spots);
@@ -335,29 +336,36 @@ describe('card spots (protocol §10.2)', () => {
     expect(at(after, c.id)).toEqual(at(before, c.id));
   });
 
-  it('a card without a spot takes the first free slot of the grid', () => {
+  it('a card without a spot takes the first free cell of the grid', () => {
     const a = mkPerm('p1', mkCreature('A'));
     const b = mkPerm('p1', mkCreature('B'));
     const state = alone(b, a);
-    const placed = layoutWorld(state, { [a.id]: { seat: 'p1', ...slot(false, 0) } });
-    expect(at(placed, b.id)).toEqual(mine(state, slot(false, 1)));
+    const placed = layoutWorld(state, { [a.id]: { seat: 'p1', ...cellSpot(0) } });
+    expect(at(placed, b.id)).toEqual(mine(state, cellSpot(1)));
     expect(at(layoutWorld(state, { [a.id]: { seat: 'gone', u: 0.5, v: 0.5 } }), a.id))
-      .toEqual(mine(state, slot(false, 1)));
+      .toEqual(mine(state, cellSpot(1)));
   });
 
-  it('a card at the very edge of the board stays whole on its own mat', () => {
+  it('a card without a spot goes past a land that was moved among the permanents', () => {
+    const land = mkPerm('p1', mkLand());
+    const bear = mkPerm('p1', mkCreature());
+    const placed = layoutWorld(alone(bear, land), { [land.id]: { seat: 'p1', ...spotOf(4, 3) } });
+    expect(at(placed, bear.id)).toEqual(mine(alone(), cellSpot(2)));   // it lies over the first two cells
+  });
+
+  it('a card at the very edge of the grid stays whole on its own board', () => {
     const state = fourSeats();
     state.players.forEach(p => { p.battlefield = [0, 1, 2, 3].map(() => mkPerm(p.id, mkCreature())); });
-    const corners = [[0, 0], [0, 1], [1, 0], [1, 1]] as const;
+    const corners = [spotOf(0, 0), spotOf(0, 28), spotOf(75, 0), spotOf(75, 28)];
     const spots = Object.fromEntries(state.players.flatMap(p =>
-      p.battlefield.map((c, i) => [c.id, { seat: p.id, u: corners[i]![0], v: corners[i]![1] }])));
+      p.battlefield.map((c, i) => [c.id, { seat: p.id, ...corners[i]! }])));
     const placed = layoutWorld(state, spots);
     for (const p of state.players) {
-      const q = seatQuadrantRect(seatOfPlayer(state, p.id));
+      const b = boardRect(seatLayouts(state)[seatOfPlayer(state, p.id)]!);
       for (const c of p.battlefield) {
         const { x, y } = at(placed, c.id);
-        expect(Math.min(x - q.x, q.x + q.w - x)).toBeGreaterThanOrEqual(62);
-        expect(Math.min(y - q.y, q.y + q.h - y)).toBeGreaterThanOrEqual(57);
+        expect(Math.min(x - b.x, b.x + b.w - x)).toBeGreaterThanOrEqual(CARD_W / 2);
+        expect(Math.min(y - b.y, b.y + b.h - y)).toBeGreaterThanOrEqual(CARD_H / 2);
       }
     }
   });
@@ -386,9 +394,9 @@ describe('card spots (protocol §10.2)', () => {
       mkPlayer('p1', 'You', { human: true, battlefield: [curse] }), mkPlayer('p2', 'Ana', { battlefield: [bear] }),
     ], 'p1');
     const placed = layoutWorld(state, {
-      [bear.id]: { seat: 'p2', ...slot(false, 0) }, [curse.id]: { seat: 'p1', u: 0.5, v: 0.5 },
+      [bear.id]: { seat: 'p2', ...cellSpot(0) }, [curse.id]: { seat: 'p1', u: 0.5, v: 0.5 },
     });
-    expect(at(placed, curse.id)).toEqual(mine(state, slot(false, 1), 'p2'));
+    expect(at(placed, curse.id)).toEqual(mine(state, cellSpot(1), 'p2'));
   });
 
   it('an attacker leaves its spot for the lane, and is back at it after combat', () => {

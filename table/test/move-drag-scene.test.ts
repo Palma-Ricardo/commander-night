@@ -3,9 +3,11 @@
 
 import type { Texture } from 'pixi.js';
 import type { GameState, Id, Permanent, PromptStoreState, Spot } from '@night/core';
+import { snap, spotOf } from '@night/core/state/grid';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spotToWorld } from '../src/layout/board-rect';
-import { seatLayouts } from '../src/layout/world';
+import type { Point } from '../src/layout/types';
+import { seatLayouts, TILE_H, TILE_W } from '../src/layout/world';
 import { DROP_CONFIRM_MS, SPOT_MOVE_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
@@ -26,7 +28,7 @@ const board = (mine: Permanent[] = [land, bear, aura], more: Partial<GameState> 
 ], 'p1', more);
 
 const HOME: Record<Id, Spot> = {
-  land: { seat: 'p1', u: 0.3, v: 0.9 }, bear: { seat: 'p1', u: 0.4, v: 0.4 }, theirs: { seat: 'p2', u: 0.5, v: 0.4 },
+  land: { seat: 'p1', ...spotOf(22, 27) }, bear: { seat: 'p1', ...spotOf(30, 11) }, theirs: { seat: 'p2', ...spotOf(37, 11) },
 };
 const asking = (pending?: object): PromptStoreState =>
   ({ selected: [], inflight: false, cantPay: [], pending } as unknown as PromptStoreState);
@@ -122,12 +124,15 @@ describe('dragging my permanent', () => {
 
   it('keeps the point it was grabbed by under the pointer', () => {
     const t = setup(PRIORITY, cardFace());
-    t.press('bear');
-    t.inScene.pointer = { x: t.inScene.pointer.x + 10, y: t.inScene.pointer.y };
+    const { x, y } = t.pos('bear');
+    const { toScreen } = t.scene.scene();
+    // Pressed at its lower right and taken 4 tiles across and 2 down, it goes as far.
+    t.inScene.pointer = toScreen!({ x: x + 45, y: y + 40 })!;
     t.fire('pointerdown', 'bear');
-    const before = t.center('bear').x;
-    t.by(10, 0);
-    expect(t.center('bear').x - before).toBeCloseTo(10, 0);
+    t.inScene.pointer = toScreen!({ x: x + 45 + 4 * TILE_W, y: y + 40 + 2 * TILE_H })!;
+    t.tick();
+    expect(t.pos('bear').x - x).toBeCloseTo(4 * TILE_W, 6);
+    expect(t.pos('bear').y - y).toBeCloseTo(2 * TILE_H, 6);
   });
 
   it('stops at the edge of my board', () => {
@@ -136,7 +141,30 @@ describe('dragging my permanent', () => {
     t.by(2000, -900);
     t.release('bear');
     const [, u, v] = t.sent(true)[0]!;
-    expect([u, v]).toEqual([1, 0]);
+    expect({ u, v }).toEqual(spotOf(75, 0));
+  });
+
+  it('is sent to the grid point nearest to where it is held, live and dropped', () => {
+    const t = setup();
+    const held = t.pos('bear');
+    t.press('bear');
+    const toWorld = (): Point => t.inner.world.toWorld(t.inScene.pointer)!;
+    const from = toWorld();
+    const expectNearest = (final: boolean): void => {
+      const [, u, v, last] = t.onMoveCard.mock.lastCall!;
+      expect(last).toBe(final);
+      expect(snap(u, v)).toStrictEqual({ u, v });
+      const to = toWorld(), sent = spotToWorld(seatLayouts(board()), { seat: 'p1', u, v })!;
+      expect(Math.abs(sent.x - (held.x + to.x - from.x))).toBeLessThanOrEqual(TILE_W / 2);
+      expect(Math.abs(sent.y - (held.y + to.y - from.y))).toBeLessThanOrEqual(TILE_H / 2);
+    };
+    for (const [dx, dy] of [[31, 12], [47, -23], [-90, 38]] as const) {
+      t.by(dx, dy);
+      t.tick(50);
+      expectNearest(false);
+    }
+    t.release('bear');
+    expectNearest(true);
   });
 
   it('takes its attachments along', () => {

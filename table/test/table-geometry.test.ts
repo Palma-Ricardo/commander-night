@@ -2,6 +2,7 @@
 // 16 by 8 cards, a gap four cards deep parts the near mats from the far ones, and the room
 // and the camera are as large as that needs.
 
+import { spotOf } from '@night/core/state/grid';
 import { describe, expect, it, vi } from 'vitest';
 import { FillGradient, RenderTexture, type GenerateTextureOptions, type Renderer } from 'pixi.js';
 import { camera, rectVisible, seatView, TABLE_VIEW } from '../src/camera/camera';
@@ -11,7 +12,7 @@ import type { Point, Rect } from '../src/layout/types';
 import {
   BOARD_COLS, BOARD_ROWS, CARD_H, CARD_W, CELL_H, CELL_W, CENTER_GAP, gapRect, layoutWorld, MIDDLE,
   opponentHandHalfWidth, OPP_HAND_SCALE, PILE_FOOTPRINT, RAIL, seatLayouts, TABLE_GROWTH, TILE_H, TILE_W, WORLD,
-  type SeatLayout,
+  TAP_ANGLE, type SeatLayout,
 } from '../src/layout/world';
 import { WORLD_HAND } from '../src/layout/world-hand';
 import { worldToSeatPoint } from '../src/layout/seat-point';
@@ -27,9 +28,9 @@ standInCanvas();
 
 const seats = seatLayouts(fourSeats());
 const [you, next, across, last] = seats as [SeatLayout, SeatLayout, SeatLayout, SeatLayout];
-/** The place of grid point (i, j), as the plan writes a spot. */
+/** The place of grid point (i, j). */
 const at = (seat: SeatLayout, i: number, j: number): Point =>
-  spotToWorld(seats, { seat: seat.player.id, u: (2 * i + 5) / 160, v: (j + 2) / 32 })!;
+  spotToWorld(seats, { seat: seat.player.id, ...spotOf(i, j) })!;
 const apart = (a: Rect, b: Rect): boolean =>
   a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
 
@@ -83,6 +84,17 @@ describe('a mat\u2019s board', () => {
       expect(apart({ x: seat.handFan.x - half, y: seat.handFan.y - tall / 2, w: 2 * half, h: tall }, board)).toBe(true);
     }
     expect(WORLD_HAND.z).toBeGreaterThan(WORLD.h);
+  });
+
+  it('keeps a card in its last row off the nameplate, tapped too, wherever in the row it is', () => {
+    const [cos, sin] = [Math.cos(TAP_ANGLE), Math.sin(TAP_ANGLE)];
+    const [w, h] = [CARD_W * cos + CARD_H * sin, CARD_W * sin + CARD_H * cos];
+    for (const seat of seats) {
+      for (let i = 0; i <= 75; i++) {
+        const { x, y } = at(seat, i, 28);
+        expect(apart({ x: x - w / 2, y: y - h / 2, w, h }, seat.nameplate), `seat ${seat.display}, ${i}`).toBe(true);
+      }
+    }
   });
 
   it('of a far seat is a near one\u2019s, turned about the table\u2019s center', () => {

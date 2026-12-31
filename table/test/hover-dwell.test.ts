@@ -2,6 +2,7 @@
 // it at once. Time is the scene's own dt.
 
 import type { Card, GameState, Id, Permanent, PromptStoreState } from '@night/core';
+import type { Texture } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
@@ -9,7 +10,7 @@ import { closeBrowse, toggleBrowse } from '../src/scene/carousel-store';
 import type { ScreenAnchor } from '../src/scene/interaction';
 import { HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
 afterEach(closeBrowse);
@@ -33,8 +34,8 @@ const HOME = {
   bear: { seat: 'p1', u: 0.2, v: 0.4 }, elk: { seat: 'p1', u: 0.8, v: 0.4 }, wolf: { seat: 'p2', u: 0.5, v: 0.4 },
 };
 
-function setup() {
-  const t = mountScene();
+function setup(face?: Texture) {
+  const t = mountScene(face);
   const seen = vi.fn((_id: Id | undefined, _anchor?: ScreenAnchor) => {});
   t.scene.onObjectHover = seen;
   let panel: ScreenAnchor | undefined;
@@ -160,7 +161,7 @@ describe('resting on a card', () => {
   });
 
   it('opens nothing for a card just dropped under the pointer', () => {
-    const t = setup();
+    const t = setup(cardFace());      // of a card's size: it settles on the grid, a little off the pointer
     t.scene.onMoveCard = () => Promise.resolve();   // so it stays where it is dropped
     t.moveTo('bear');
     t.inScene.handlePointerDown();

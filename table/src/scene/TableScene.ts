@@ -22,6 +22,7 @@ import type {
   Card, GameEvent, GameState, Id, NightScene, Phase, Ping, PingTarget, SceneActor, ScryfallResolver,
   Spot, Step, Verb, Zone,
 } from '@night/core';
+import { snap } from '@night/core/state/grid';
 import { moveInOrder, orderHand } from '@night/core/state/hand-order';
 import { quickTapSources } from '@night/core/state/quicktap';
 import { affordanceFor, me as myPlayer, stackObjectId } from '@night/core/state/selectors';
@@ -2443,11 +2444,9 @@ export class TableScene implements DirectorSink {
   }
 
   private liftCard(id: Id, actor: CardActor, press: Point): CardLift {
-    const state = this.shownState!;
-    const me = state.me.playerId;
     const from = this.tableAt(press) ?? actor.pos;
     const lift: CardLift = {
-      home: this.tableSpots()[id] ?? { seat: me, ...worldToSpot(seatLayouts(state), me, actor.pos) },
+      home: this.tableSpots()[id] ?? this.spotNear(actor.pos),
       grab: { x: actor.pos.x - from.x, y: actor.pos.y - from.y },
       relayed: false,
       relay: createMoveThrottle((u, v) => {
@@ -2460,13 +2459,19 @@ export class TableScene implements DirectorSink {
     return lift;
   }
 
-  /** My spot for a lifted card with the pointer at `p`, kept on my board. */
+  /** My spot for a lifted card with the pointer at `p`. */
   private spotAt(p: Point, { grab, home }: CardLift): Spot {
-    const state = this.shownState!;
-    const me = state.me.playerId;
     const at = this.tableAt(p);
-    if (at === undefined) return home;
-    return { seat: me, ...worldToSpot(seatLayouts(state), me, { x: at.x + grab.x, y: at.y + grab.y }) };
+    return at === undefined ? home : this.spotNear({ x: at.x + grab.x, y: at.y + grab.y });
+  }
+
+  /** The spot on my board's grid nearest to a table point. The bridge would put the card there
+   *  too, so its word on a drop is the very spot that was sent. */
+  private spotNear(world: Point): Spot {
+    const state = this.shownState!;
+    const seat = state.me.playerId;
+    const { u, v } = worldToSpot(seatLayouts(state), seat, world);
+    return { seat, ...snap(u, v) };
   }
 
   /** Put a card down and tell the table. It waits there for the bridge's word, or

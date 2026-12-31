@@ -9,6 +9,7 @@
 // two-browser does: restart the stack after about ten such runs on one server.
 
 import { expect, test, type Page } from '@playwright/test';
+import { cellOf } from '@night/core/state/grid';
 import { createLobby, joinViaLink, openHome, sendChat, startGame, submitDeckAndReady } from './chrome';
 import {
   askOnEveryTurn, attachConsole, boardAtRest, dragActor, driveGame, recordMoves, snapshot, spots, waitForBoard,
@@ -92,7 +93,8 @@ test('two browsers: a dragged card lies in the same place for both, and only its
   await expect.poll(() => movesA.filter(m => m.final).length, { timeout: STEP_MS }).toBe(1);
   const drop = movesA.at(-1)!;
   const there = { seat: start[card!]!.seat, u: drop.u, v: drop.v };
-  expect(there).not.toEqual(start[card!]);
+  const [from, to] = [start[card!]!, there].map(s => cellOf(s.u, s.v));
+  expect(Math.min(Math.abs(to!.i - from!.i), Math.abs(to!.j - from!.j)), 'tiles crossed, both ways').toBeGreaterThan(1);
   await expect.poll(async () => (await spots(pageA))[card!], { timeout: STEP_MS }).toEqual(there);
   await expect.poll(async () => (await spots(pageB))[card!], { timeout: STEP_MS }).toEqual(there);
   await boardAtRest(pageB);

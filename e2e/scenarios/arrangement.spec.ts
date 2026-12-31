@@ -1,13 +1,15 @@
 // Card arrangement (docs/plans/2026-12-28-expanded-client-design.md §6.3, protocol
 // §10.2) against the real bridge: scenarios/arrangement.yaml. The hero has three
 // Forests, two Grizzly Bears, Rancor and Giant Growth, on their second turn, and three
-// more permanents that put Sol Ring in the fifth spell slot.
+// more permanents that put Sol Ring in the fifth spell cell.
 //
 // Cards are dragged with the real mouse; the lines around the drags use the scenario
 // helpers.
 
 import { expect, test, type Page } from '@playwright/test';
 import type { SceneActor } from '@night/core/harness';
+import { defaultCell, snap, spotOf, type Cell } from '@night/core/state/grid';
+import { TILE_H, TILE_W } from '../../table/src/layout/world';
 import {
   answer, card, cards, castFromHand, click, openScenario, passUntil, seat, waitForPrompt,
 } from '../scenario';
@@ -16,9 +18,10 @@ import { boardAtRest, dragActor, promptView, recordMoves, snapshot, spots, waitF
 const STEP_MS = 20_000;
 const MINE = { zone: 'battlefield', seat: 'Hero' } as const;
 
-// The default grid (protocol §10.2 leaves it to the bridge: Placement.java).
-const spellSlot = (i: number) => ({ u: (i + 0.5) / 7, v: 0.12 });
-const landSlot = (i: number) => ({ u: (i + 0.5) / 9, v: 0.90 });
+/** The spots of the default cells (protocol §10.2). */
+const spotOfCell = ({ i, j }: Cell) => spotOf(i, j);
+const spellCell = (index: number) => spotOfCell(defaultCell(index, false));
+const landCell = (index: number) => spotOfCell(defaultCell(index, true));
 
 test.beforeEach(async ({ page }) => {
   // Card art is not under test and Scryfall rate-limits: the cards show text frames.
@@ -38,8 +41,8 @@ const center = ({ screen: r }: SceneActor) => ({ x: r!.left + r!.width / 2, y: r
 const ids = async (page: Page, name: string): Promise<string[]> =>
   (await cards(page, name, MINE)).map(c => c.id);
 
-/** The slots my cards of this name lie in, left to right. */
-const slots = async (page: Page, name: string) => {
+/** The spots my cards of this name lie at, left to right. */
+const cells = async (page: Page, name: string) => {
   const all = await spots(page);
   return (await ids(page, name)).map(id => ({ u: all[id]!.u, v: all[id]!.v })).sort((a, b) => a.u - b.u);
 };
@@ -59,8 +62,8 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
   await boardAtRest(page);
   const places = await Promise.all([...forests, ...bears].map(id => actorOf(page, id)));
   expect(new Set(places.map(a => `${Math.round(a.x)},${Math.round(a.y)}`)).size, 'five places on the felt').toBe(5);
-  expect(await slots(page, 'Forest')).toEqual([0, 1, 2].map(landSlot));
-  expect(await slots(page, 'Grizzly Bears')).toEqual([0, 1].map(spellSlot));
+  expect(await cells(page, 'Forest')).toEqual([0, 1, 2].map(landCell));
+  expect(await cells(page, 'Grizzly Bears')).toEqual([0, 1].map(spellCell));
 
   // ── an Aura on a Bear ──────────────────────────────────────────────────────
   const [bear] = bears;
@@ -89,9 +92,16 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
   await boardAtRest(page);
   const bearTo = await actorOf(page, bear!);
   const rancorTo = await actorOf(page, rancor);
-  // within a few px: the felt is in perspective, so a card's box is not quite centered on it
-  expect(Math.abs(center(bearTo).x - center(bearFrom).x - by.x)).toBeLessThan(4);
-  expect(Math.abs(center(bearTo).y - center(bearFrom).y - by.y)).toBeLessThan(4);
+  // It lies on the grid point nearest to where it was let go: within half a tile, and 2 px,
+  // as the felt is in perspective, so a card's box is not quite centered on it.
+  expect(snap(drop.u, drop.v)).toEqual({ u: drop.u, v: drop.v });
+  const tile = await page.evaluate(([x, y, w, h]) => {
+    const { toScreen } = window.__night!.scene();
+    const a = toScreen!({ x: x!, y: y! })!, b = toScreen!({ x: x! + w!, y: y! + h! })!;
+    return { x: b.x - a.x, y: b.y - a.y };
+  }, [bearTo.x, bearTo.y, TILE_W, TILE_H]);
+  expect(Math.abs(center(bearTo).x - center(bearFrom).x - by.x)).toBeLessThan(tile.x / 2 + 2);
+  expect(Math.abs(center(bearTo).y - center(bearFrom).y - by.y)).toBeLessThan(tile.y / 2 + 2);
   expect(rancorTo.x - bearTo.x).toBeCloseTo(rancorFrom.x - bearFrom.x, 3);
   expect(rancorTo.y - bearTo.y).toBeCloseTo(rancorFrom.y - bearFrom.y, 3);
   const moved = await spots(page);
@@ -114,8 +124,8 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
   // ── Tidy ───────────────────────────────────────────────────────────────────
   await page.getByTestId('table-menu').getByRole('button').click();
   await page.locator('[data-table="tidy"]').click();
-  await expect.poll(() => slots(page, 'Grizzly Bears'), { timeout: STEP_MS }).toEqual([0, 1].map(spellSlot));
-  expect(await slots(page, 'Forest')).toEqual([0, 1, 2].map(landSlot));
+  await expect.poll(() => cells(page, 'Grizzly Bears'), { timeout: STEP_MS }).toEqual([0, 1].map(spellCell));
+  expect(await cells(page, 'Forest')).toEqual([0, 1, 2].map(landCell));
 });
 
 test('no card moves while a target is asked for; the hand can be put in order', async ({ page }) => {
@@ -203,15 +213,15 @@ test('a card that was moved comes back to its spot after combat', async ({ page 
 });
 
 // Opponents' face-down hands once had hit areas far from where they are drawn: at this
-// size, one lay over the middle of the fifth spell slot and took the press.
+// size, one lay over the middle of the fifth spell cell and took the press.
 test.describe('at 1600x900', () => {
   test.use({ viewport: { width: 1600, height: 900 } });
 
-  test('a card in the fifth spell slot can be dragged by its center', async ({ page }) => {
+  test('a card in the fifth spell cell can be dragged by its center', async ({ page }) => {
     const { moves } = recordMoves(page);
     await openScenario(page, 'arrangement');
     const [ring] = await ids(page, 'Sol Ring');
-    expect((await spots(page))[ring!]).toMatchObject(spellSlot(4));
+    expect((await spots(page))[ring!]).toMatchObject(spellCell(4));
     await waitForPrompt(page, 'priority');
     await dragActor(page, ring!, { x: 60, y: 170 });
     await expect.poll(() => moves.filter(m => m.final).map(m => m.card), { timeout: STEP_MS }).toEqual([ring]);

@@ -1,12 +1,13 @@
 // Card spots on the felt (protocol §10.2): a spot is a card's center over its
 // seat's board rectangle, the same place on that player's mat for every viewer.
 
+import { spotOf } from '@night/core/state/grid';
 import { describe, expect, it } from 'vitest';
 import {
-  boardRect, defaultSlot, slot, spotToWorld, worldToSpot,
+  boardRect, defaultSpot, spotToWorld, worldToSpot,
 } from '../src/layout/board-rect';
 import { CELL_H, seatLayouts, WORLD, type SeatLayout } from '../src/layout/world';
-import { fourSeats } from './helpers';
+import { cellSpot, fourSeats } from './helpers';
 
 const viewedBy = (playerId: string): SeatLayout[] => {
   const state = fourSeats();
@@ -80,29 +81,29 @@ describe('boardRect', () => {
   it.each(PLAYERS)('has the first spells of %s at the gap and the first lands at the rail', id => {
     const seat = seats.find(s => s.player.id === id)!, r = boardRect(seat);
     const [gapEdge, railEdge] = seat.corner.bottom ? [r.y, r.y + r.h] : [r.y + r.h, r.y];
-    const y = (lands: boolean): number => spotToWorld(seats, { seat: id, ...slot(lands, 0) })!.y;
+    const y = (lands: boolean): number => spotToWorld(seats, { seat: id, ...cellSpot(0, lands) })!.y;
     expect(y(false)).toBeCloseTo(gapEdge + seat.out * CELL_H / 2, 6);
     expect(y(true)).toBeCloseTo(railEdge - seat.out * CELL_H / 2, 6);
   });
 });
 
-describe('the default grid', () => {
-  it('counts along a row, then to the next: from the gap, and lands from the rail', () => {
-    expect(slot(false, 0)).toEqual({ u: 0.5 / 16, v: 0.5 / 8 });
-    expect(slot(false, 15)).toEqual({ u: 15.5 / 16, v: 0.5 / 8 });
-    expect(slot(false, 16)).toEqual({ u: 0.5 / 16, v: 1.5 / 8 });
-    expect(slot(true, 1)).toEqual({ u: 1.5 / 16, v: 7.5 / 8 });
-    expect(slot(true, 16)).toEqual({ u: 0.5 / 16, v: 6.5 / 8 });
+describe('the default spot', () => {
+  it('is the first cell whose tiles no card lies on', () => {
+    expect(defaultSpot(false, 0, [])).toEqual(spotOf(0, 0));
+    expect(defaultSpot(false, 2, [spotOf(0, 0), spotOf(10, 0)])).toEqual(spotOf(5, 0));
+    expect(defaultSpot(false, 1, [spotOf(4, 3)])).toEqual(spotOf(10, 0));
+    expect(defaultSpot(false, 1, [spotOf(5, 3)])).toEqual(spotOf(0, 0));
+    expect(defaultSpot(false, 1, [spotOf(4, 4)])).toEqual(spotOf(0, 0));
   });
 
-  it('takes the first free slot, and cascades over a full grid', () => {
-    expect(defaultSlot(false, [slot(false, 0), slot(false, 2)])).toEqual(slot(false, 1));
-    for (const [lands, capacity] of [[true, 32], [false, 96]] as const) {
-      const full = Array.from({ length: capacity }, (_, i) => slot(lands, i));
-      expect(defaultSlot(lands, full.slice(0, -1))).toEqual(full.at(-1));
-      const over = defaultSlot(lands, full);
-      expect(over.u).toBeCloseTo(slot(lands, 0).u + 0.04);
-      expect(over.v).toBeCloseTo(slot(lands, 0).v + 0.04);
+  it('is over the others, a tile further each round, when every cell is taken', () => {
+    for (const [lands, capacity, over] of [[true, 32, spotOf(1, 28)], [false, 96, spotOf(1, 1)]] as const) {
+      const full = Array.from({ length: capacity }, (_, i) => cellSpot(i, lands));
+      expect(defaultSpot(lands, capacity - 1, full.slice(0, -1))).toEqual(full.at(-1));
+      expect(defaultSpot(lands, capacity, full)).toEqual(over);
     }
+    // Ten cards astride the land cells leave none free.
+    const astride = Array.from({ length: 10 }, (_, n) => spotOf(3 + 8 * n, 26));
+    expect(defaultSpot(true, 3, astride)).toEqual(spotOf(16, 28));
   });
 });
