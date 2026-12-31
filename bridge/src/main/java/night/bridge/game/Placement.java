@@ -90,7 +90,8 @@ final class Placement {
     }
 
     /**
-     * The first free cell of {@code row}. When there is none, the card goes over the others.
+     * The first free cell of {@code row}. When there is none, the card goes over the others, but not
+     * exactly where one lies while a spot is left.
      *
      * @param down     how many cards of this kind lie on the board already
      * @param occupied the spots of all of the seat's cards
@@ -104,7 +105,12 @@ final class Placement {
             }
         }
         // cards that were moved can cover every cell before there is one for each
-        return spotOf(defaultCell(down < capacity ? down + capacity : down, row));
+        int n = down < capacity ? down + capacity : down;
+        int last = capacity * (LAST_I + 1) - 1;   // by this round every cell is in the last column
+        while (n < last && occupied.contains(spotOf(defaultCell(n, row)))) {
+            n++;
+        }
+        return spotOf(defaultCell(n, row));
     }
 
     /**

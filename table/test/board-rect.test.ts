@@ -106,4 +106,19 @@ describe('the default spot', () => {
     const astride = Array.from({ length: 10 }, (_, n) => spotOf(3 + 8 * n, 26));
     expect(defaultSpot(true, 3, astride)).toEqual(spotOf(16, 28));
   });
+
+  it('is never exactly where another card lies while a spot is left', () => {
+    // A card left a full board after one was laid over it: the count is as it was then.
+    const spells = [spotOf(1, 1), ...Array.from({ length: 95 }, (_, i) => cellSpot(i + 1))];
+    expect(defaultSpot(false, 96, spells)).toEqual(spotOf(6, 1));
+
+    // Shifted, the 16th land cell is clamped back to where it was.
+    const lands: { u: number; v: number }[] = [];
+    for (let n = 0; n < 48; n++) lands.push(defaultSpot(true, n, lands));
+    expect(cellSpot(47, true)).toEqual(cellSpot(15, true));
+    expect(lands[47]).toEqual(spotOf(1, 25));
+
+    const all = Array.from({ length: 76 * 29 }, (_, n) => spotOf(n % 76, Math.floor(n / 76)));
+    expect(defaultSpot(true, 40, all)).toEqual(spotOf(75, 28));
+  });
 });

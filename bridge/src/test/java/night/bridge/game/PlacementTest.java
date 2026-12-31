@@ -110,6 +110,34 @@ class PlacementTest {
         assertEquals(Placement.spotOf(16, 28), Placement.defaultSpot(Row.LANDS, 3, astride));
     }
 
+    /** A card leaves a full board and another arrives: the count is what it was before the last. */
+    @Test
+    void aCardOnAFullBoardNeverLiesExactlyOnAnother() {
+        List<Spot> spells = place(Row.SPELLS, 97);
+        assertEquals(Placement.spotOf(1, 1), spells.removeLast());
+        spells.set(0, Placement.spotOf(1, 1));
+        assertEquals(96, spells.size());
+        assertEquals(Placement.spotOf(6, 1), Placement.defaultSpot(Row.SPELLS, 96, spells));
+
+        // shifted, the 16th cell at the rail is clamped back to where it was
+        List<Spot> lands = place(Row.LANDS, 47);
+        assertEquals(cell(15, Row.LANDS), cell(47, Row.LANDS));
+        assertEquals(Placement.spotOf(1, 25), Placement.defaultSpot(Row.LANDS, 47, lands));
+        assertEquals(100, new HashSet<>(place(Row.LANDS, 100)).size());
+    }
+
+    @Test
+    void aCardLiesOnAnotherWhenEverySpotOfItsRowsIsOccupied() {
+        List<Spot> all = new ArrayList<>();
+        for (int i = 0; i <= 75; i++) {
+            for (int j = 0; j <= 28; j++) {
+                all.add(Placement.spotOf(i, j));
+            }
+        }
+        assertEquals(Placement.spotOf(75, 28), Placement.defaultSpot(Row.LANDS, 40, all));
+        assertEquals(Placement.spotOf(75, 28), Placement.defaultSpot(Row.SPELLS, 100, all));
+    }
+
     @Test
     void aCellIsTakenWhenAnotherOverlapsItsTiles() {
         assertEquals(cell(2, Row.SPELLS), Placement.defaultSpot(Row.SPELLS, 1, List.of(Placement.spotOf(4, 3))),

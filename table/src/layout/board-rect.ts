@@ -19,8 +19,9 @@ function overlap(a: OnBoard, b: OnBoard): boolean {
 }
 
 /** Where a card without a spot goes, as the bridge has it (`Placement.java`): the first free
- *  cell for its kind, or over the others when there is none. `down` is how many of its kind
- *  lie on the board already, and `taken` the spots of all its cards. */
+ *  cell for its kind, or over the others when there is none, but not exactly where one lies while
+ *  a spot is left. `down` is how many of its kind lie on the board already, and `taken` the
+ *  spots of all its seat's cards. */
 export function defaultSpot(lands: boolean, down: number, taken: readonly OnBoard[]): OnBoard {
   const capacity = defaultCells(lands);
   for (let n = 0; n < capacity; n++) {
@@ -29,8 +30,14 @@ export function defaultSpot(lands: boolean, down: number, taken: readonly OnBoar
     if (!taken.some(t => overlap(t, spot))) return spot;
   }
   // Cards that were moved can cover every cell before there is one for each.
-  const { i, j } = defaultCell(down < capacity ? down + capacity : down, lands);
-  return spotOf(i, j);
+  const over = (n: number): OnBoard => {
+    const { i, j } = defaultCell(n, lands);
+    return spotOf(i, j);
+  };
+  let n = down < capacity ? down + capacity : down;
+  const last = capacity * (GRID.cols - GRID.cellCols + 1) - 1;   // by this round every cell is in the last column
+  while (n < last && taken.some(t => t.u === over(n).u && t.v === over(n).v)) n++;
+  return over(n);
 }
 
 /** The battlefield area of a seat's quadrant, clear of its nameplate and zones. */
