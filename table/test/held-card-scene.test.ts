@@ -14,7 +14,7 @@ import type { CardPose } from '../src/render/card-pose';
 import { setHandOffset } from '../src/scene/carousel-store';
 import { HL_ACTION, HL_CAST } from '../src/scene/interaction';
 import { CAST_THRESHOLD, DRAG_HOME_MS } from '../src/tuning';
-import { inRoom, mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import { inRoom, mkCard, mkCreature, mkPerm, mkPlayer, mkState, MY_MAT_X } from './helpers';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
@@ -575,7 +575,7 @@ describe('the highlight of a card that letting go would cast', () => {
   ] as const)('also of one taken from the fan, seen from %s', (_, free, steps) => {
     const t = setup();
     // In my chair the fan is above the cast line, so there a card must have been lifted too.
-    if (free) t.scene.scene().setPose!({ eye: { x: 1282, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: 1.247 });
+    if (free) t.scene.scene().setPose!({ eye: { x: MY_MAT_X, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: 1.247 });
     t.run(300);
     const fan = t.scene.scene().actors.find(a => a.objectId === 'b')!.world!;
     const p = { x: fan.left + fan.width / 2, y: fan.top + fan.height / 2 };

@@ -14,7 +14,7 @@ import type { CardActor } from '../src/render/CardActor';
 import { setHandOffset } from '../src/scene/carousel-store';
 import type { ScreenAnchor } from '../src/scene/interaction';
 import { FAN_FADE_MS, FREE_CENTER_MS, HOVER_DWELL_MS } from '../src/tuning';
-import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import { mkCard, mkCreature, mkPerm, mkPlayer, mkState, MY_MAT_X } from './helpers';
 import { boxOnScreen, cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
@@ -99,11 +99,9 @@ const near = (rect: ScreenAnchor | undefined, want: number[], within = 0.1): voi
 };
 
 const { fovY: FOV } = poseOf(camera(TABLE_VIEW, VP), VP);
-/** The middle of my mat, and of the fan. */
-const MAT_X = 1282;
 /** In my chair, looking down at my cards. */
-const CHAIR: ScenePose = { eye: { x: MAT_X, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: FOV };
-const ACROSS: ScenePose = { eye: { x: MAT_X, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: FOV };
+const CHAIR: ScenePose = { eye: { x: MY_MAT_X, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: FOV };
+const ACROSS: ScenePose = { eye: { x: MY_MAT_X, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: FOV };
 
 describe('the fan', () => {
   it('is the row again: one actor per card, with its rect in either', () => {

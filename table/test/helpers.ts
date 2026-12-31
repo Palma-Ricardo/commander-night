@@ -5,7 +5,7 @@
 import type { Card, CommandObject, GameState, Permanent, Player } from '@night/core';
 import type { Vec3 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
-import { MIDDLE, TABLE_GROWTH } from '../src/layout/world';
+import { MIDDLE, seatQuadrantRect, TABLE_GROWTH } from '../src/layout/world';
 
 let idc = 0;
 export const cid = (tag = 'c'): string => `${tag}-${(++idc).toString(16).padStart(4, '0')}`;
@@ -85,6 +85,10 @@ export const SUPPORTED_VIEWPORTS: Size[] = [
   { w: 915, h: 412 },
   { w: 740, h: 360 },
 ];
+
+const MY_QUADRANT = seatQuadrantRect(0);
+/** The middle of my mat across the table, under which my hand's fan is centered. */
+export const MY_MAT_X = MY_QUADRANT.x + MY_QUADRANT.w / 2;
 
 /** The table's size when most of these tests chose a place to stand or to look at. A place is
  *  written as it was there, and is as far from the middle now, for how much the table has grown. */

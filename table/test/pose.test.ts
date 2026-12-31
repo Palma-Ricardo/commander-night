@@ -6,7 +6,7 @@ import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
 import { acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
-  basis, blendPose, FAR, NEAR, orbitPivot, poseOf, project, projectFace, sameCamera, seatPose, slidTo, swingBetween,
+  basis, blendPose, EYE_DISTANCE, FAR, NEAR, orbitPivot, poseOf, project, projectFace, sameCamera, seatPose, slidTo, swingBetween,
   tableToWorld3d, unproject,
   type CameraPose, type Vec3,
 } from '../src/camera/pose';
@@ -92,11 +92,11 @@ describe('poseOf', () => {
     for (const p of POINTS) expect(gap(project(pose, vp, onFelt(p))!, seen.toScreen(p))).toBeLessThan(1e-9);
   });
 
-  it('has its eye as far from the middle of the table as it is wide for, over its near half, looking straight up it', () => {
+  it('is `EYE_DISTANCE` from the middle of the table, over its near half, looking straight up it', () => {
     const { eye, yaw, pitch } = poseOf(camera(TABLE_VIEW, VP), VP);
     expect(eye.x).toBe(MIDDLE.x);
-    expect(eye.y).toBeCloseTo(1448.8887394336025 * TABLE_GROWTH, 9);   // the cosine and the sine of 15°, by 1500
-    expect(eye.z - MIDDLE.y).toBeCloseTo(388.228567653781 * TABLE_GROWTH, 9);
+    expect(eye.y).toBeCloseTo(EYE_DISTANCE * 0.9659258262890683, 9);              // the cosine of 15°
+    expect(eye.z - MIDDLE.y).toBeCloseTo(EYE_DISTANCE * 0.25881904510252074, 9);   // and its sine
     expect(eye.z).toBeLessThan(WORLD.h);
     expect(yaw).toBe(0);
     expect(pitch).toBeCloseTo(-1.3089969389957472, 12);   // 15° short of straight down

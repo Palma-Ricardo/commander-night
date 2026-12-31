@@ -22,6 +22,8 @@
 import { expect, type Page } from '@playwright/test';
 import type { NightHarness, NightPromptView, NightSnapshot } from '@night/core/harness';
 import type { AnswerValue, Id } from '@night/core/protocol/protocol';
+import { seatQuadrantRect } from '../table/src/layout/world';
+import { WORLD_HAND } from '../table/src/layout/world-hand';
 
 const TICK_MS = 200;
 const DEFAULT_STUCK_MS = 60_000;
@@ -519,6 +521,12 @@ export const outlastHoverRest = (page: Page): Promise<void> =>
       ticker.add(count);
     });
   });
+
+const MY_QUADRANT = seatQuadrantRect(0);
+/** The middle of my mat across the table, table units. */
+export const MY_MAT_X = MY_QUADRANT.x + MY_QUADRANT.w / 2;
+/** An eye in my chair, over my hand's fan. */
+export const MY_CHAIR = { x: MY_MAT_X, y: 420, z: WORLD_HAND.z + 400 };
 
 /** Two frames drawn: the table has read the pointer, which it does once per frame. */
 export const nextFrames = (page: Page): Promise<void> => page.evaluate(() =>

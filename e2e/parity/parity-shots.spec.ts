@@ -16,7 +16,9 @@ import type { ScenePose } from '@night/core/harness';
 import {
   answer, card, cards, castFromHand, click, expectCards, openScenario, passUntil, waitForPrompt,
 } from '../scenario';
-import { boardAtRest, dragActor, snapshot } from '../driver';
+import { boardAtRest, dragActor, MY_CHAIR, MY_MAT_X, snapshot } from '../driver';
+import { WORLD } from '../../table/src/layout/world';
+import { WORLD_HAND } from '../../table/src/layout/world-hand';
 
 const STEP_MS = 20_000;
 const MINE = { zone: 'battlefield', seat: 'Hero' } as const;
@@ -164,8 +166,8 @@ const stand = (page: Page, { eye, yaw, pitch }: Stand): Promise<void> => page.ev
   { eye, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, fovY: 50 * Math.PI / 180 });
 
 const FREE = {
-  chair: { eye: { x: 1324, y: 1000, z: 3822 }, yaw: -18, pitch: -29 },       // over my own chair
-  corner: { eye: { x: 6896, y: 1500, z: 5122 }, yaw: 46.5, pitch: -19 },    // the room, from a corner of it
+  chair: { eye: { x: MY_MAT_X + 42, y: 1000, z: WORLD.h + 864 }, yaw: -18, pitch: -29 },   // over my own chair
+  corner: { eye: { x: WORLD.w + 1884, y: 1500, z: WORLD.h + 2164 }, yaw: 46.5, pitch: -19 },    // the room, from a corner of it
 };
 
 test('free: the table and its room from two free poses, and a far seat from its own side', async ({ page }) => {
@@ -196,8 +198,8 @@ test('pile: two spells at the center, from the whole table, my seat and a far on
 
 /** My hand on the table: from my chair, and from behind it. */
 const HAND: Record<string, Stand> = {
-  chair: { eye: { x: 1282, y: 420, z: 3458 }, yaw: 0, pitch: -35 },
-  behind: { eye: { x: 1282, y: 700, z: 4058 }, yaw: 0, pitch: -28 },
+  chair: { eye: MY_CHAIR, yaw: 0, pitch: -35 },
+  behind: { eye: { x: MY_MAT_X, y: 700, z: WORLD_HAND.z + 1000 }, yaw: 0, pitch: -28 },
 };
 
 test('hand: the fan at my edge of the table, and a card held over it', async ({ page }) => {

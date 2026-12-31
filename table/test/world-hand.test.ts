@@ -8,7 +8,7 @@ import { corners, hitCard, type Placed } from '../src/camera/stance';
 import { layoutHandFan, layoutScreen } from '../src/layout/screen';
 import { HAND_TILT, handTilt, rowXOf, worldHandPlace, WORLD_HAND } from '../src/layout/world-hand';
 import { seatLayouts, WORLD } from '../src/layout/world';
-import { fourSeats, mkCard } from './helpers';
+import { fourSeats, mkCard, MY_MAT_X } from './helpers';
 
 const VP = { w: 1600, h: 900 };
 const BAND_TOP = 702;
@@ -101,7 +101,7 @@ describe('what a camera sees of it', () => {
   it.each<[string, CameraPose]>([
     ...[1, 2].map((seat): [string, CameraPose] =>
       [`far seat ${seat}`, seatPose(camera(seatView(seat === 1 ? 3 : 0), VP), VP, Math.PI)]),
-    ['low across the table', { eye: { x: 1282, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: 0.87, viewOffset: { x: 0, y: 0 } }],
+    ['low across the table', { eye: { x: MY_MAT_X, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: 0.87, viewOffset: { x: 0, y: 0 } }],
   ])('is the backs from %s', (_, pose) => {
     for (const c of hand(12, handTilt(pose)).cards) {
       const { eye } = pose;

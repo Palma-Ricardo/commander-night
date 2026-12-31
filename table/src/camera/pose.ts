@@ -10,10 +10,10 @@
 // The origin stays at the table's own origin; nothing is re-centered.
 //
 // A preset's camera is D = `EYE_DISTANCE` from the table center and looks at it, raised
-// `tilt` from straight down toward the near edge. With (dx, dy) measured from the center, a table point
-// is D − dy·sin tilt deep and −dy·cos tilt above the axis. A focal length of D·scale screen
-// px then gives the center the preset's `scale`, and the picture is slid to put the center
-// at (x, y) + scale·center.
+// `tilt` from straight down toward the near edge. With (dx, dy) measured from the center, a
+// table point is D − dy·sin tilt deep and −dy·cos tilt above the axis. A focal length of
+// D·scale screen px then gives the center the preset's `scale`, and the picture is slid to
+// put the center at (x, y) + scale·center.
 
 import type { Point, Size } from '../layout/types';
 import { MIDDLE, TABLE_GROWTH } from '../layout/world';

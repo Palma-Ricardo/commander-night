@@ -13,7 +13,7 @@ import type { SceneActor, ScenePose } from '@night/core/harness';
 import {
   card, cards, castFromHand, expectCards, openScenario, passUntil, waitForPrompt,
 } from '../scenario';
-import { boardAtRest, cardUnder, nextFrames, pressAndMove, snapshot } from '../driver';
+import { boardAtRest, cardUnder, MY_CHAIR, nextFrames, pressAndMove, snapshot } from '../driver';
 
 const STEP_MS = 20_000;
 const VIEW = { width: 1600, height: 900 };
@@ -183,7 +183,7 @@ test('the hand is on the table too, and a card is cast from there with the camer
   await dragTo(page, from, from.y - 20);
   await releaseForNothing(page, opt, promptId);
 
-  await stand(page, { x: 1282, y: 420, z: 3458 }, -35);
+  await stand(page, MY_CHAIR, -35);
   const again = await pointOn(page, opt, 'world');
   await dragTo(page, again, again.y - 150);
   await releaseToCast(page, opt);

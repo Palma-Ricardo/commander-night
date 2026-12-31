@@ -11,7 +11,7 @@ import { WORLD_HAND } from '../src/layout/world-hand';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { Effects } from '../src/render/Effects';
-import { fourSeats, mkCard } from './helpers';
+import { fourSeats, mkCard, MY_MAT_X } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -50,7 +50,7 @@ function table3d() {
   state.me.hand = [mkCard('Shock', ['INSTANT'], { id: 'mine' })];
   m.scene.present(state, []);
   m.settle();
-  m.scene.scene().setPose!({ eye: { x: 1282, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -0.61, fovY: 0.87 });
+  m.scene.scene().setPose!({ eye: { x: MY_MAT_X, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -0.61, fovY: 0.87 });
   m.settle();
   const glue = m.scene as unknown as {
     pointer?: Point; pointerOverKey?: string; handleActorOver(a: CardActor, e: unknown, inFan: boolean): void;

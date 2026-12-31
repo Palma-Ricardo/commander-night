@@ -13,12 +13,11 @@ import { expect, test, type Page } from '@playwright/test';
 import type { NightScene, ScenePose } from '@night/core/harness';
 import { card, openScenario } from '../scenario';
 import { boardAtRest, cardUnder } from '../driver';
+import { LOOK_RAD_PER_PX, LOOK_WHEEL_STEP } from '../../table/src/scene/look';
 
 const STEP_MS = 20_000;
 const VIEW = { width: 1600, height: 900 };
 const START = { x: 700, y: 420 };
-/** scene/look.ts */
-const RAD_PER_PX = 0.004, WHEEL_STEP = 120 * 5012 / 2516;
 
 type Camera = NonNullable<NightScene['camera']>;
 
@@ -66,7 +65,7 @@ async function lookAcross(page: Page, dx: number): Promise<ScenePose> {
   await page.mouse.move(START.x + dx, START.y);
   await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBe(true);
   const { pose } = await cameraOf(page);
-  expect(Math.abs(pose!.yaw - -dx * RAD_PER_PX), `yaw ${pose!.yaw} after ${dx} px`).toBeLessThan(1e-6);
+  expect(Math.abs(pose!.yaw - -dx * LOOK_RAD_PER_PX), `yaw ${pose!.yaw} after ${dx} px`).toBeLessThan(1e-6);
   return pose!;
 }
 
@@ -147,7 +146,7 @@ test('a look turns about the table point in the middle of the window, which stay
   expect(await offMiddle(), 'after the first turn').toBeLessThan(2);
   for (const [dx, dy] of [[-250, 0], [-250, 60], [180, -40]] as const) {
     await page.mouse.move(START.x + dx, START.y + dy);
-    const yaw = -dx * RAD_PER_PX;
+    const yaw = -dx * LOOK_RAD_PER_PX;
     await expect.poll(async () => Math.abs((await cameraOf(page)).pose!.yaw - yaw), { timeout: STEP_MS }).toBeLessThan(1e-6);
     const { pose } = await cameraOf(page);
     expect(pose!.eye, 'the eye goes around').not.toEqual(from.eye);
@@ -203,7 +202,7 @@ test('a notch of the wheel while looking moves the eye a step toward the middle 
   const way = { x: middle.x - from.eye.x, y: -from.eye.y, z: middle.y - from.eye.z };
   const far = Math.hypot(way.x, way.y, way.z);
   for (const axis of ['x', 'y', 'z'] as const) {
-    expect(to!.eye[axis] - from.eye[axis], `eye ${axis}`).toBeCloseTo(WHEEL_STEP * way[axis] / far, 3);
+    expect(to!.eye[axis] - from.eye[axis], `eye ${axis}`).toBeCloseTo(LOOK_WHEEL_STEP * way[axis] / far, 3);
   }
   expect(await fromMiddle(page, middle), 'what was in the middle still is').toBeLessThan(0.1);
   expect([to!.yaw, to!.pitch], 'it does not turn').toEqual([yaw, pitch]);

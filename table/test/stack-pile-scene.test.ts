@@ -102,16 +102,21 @@ const near = (got: number[], want: number[], within = 0.1): void =>
 describe('where the pile is', () => {
   it('is at the table’s center, wherever its mirror is', () => {
     const t = setup(table(spells(1)), { hidden: true });
-    const { toScreen } = t.scene.scene();
-    const [w, h] = [200 * STACK_CARD_SCALE / 2, 280 * STACK_CARD_SCALE / 2];
-    const [far, near1, near2] = [[-w, -h], [-w, h], [w, h]].map(([x, y]) => toScreen!({ x: CENTER.x + x!, y: CENTER.y + y! })!);
+    /** The box around a card at the center, as the camera shows it now. */
+    const atCenter = (): number[] => {
+      const { toScreen } = t.scene.scene();
+      const [w, h] = [200 * STACK_CARD_SCALE / 2, 280 * STACK_CARD_SCALE / 2];
+      const [far, left, right] = [[-w, -h], [-w, h], [w, h]].map(([x, y]) => toScreen!({ x: CENTER.x + x!, y: CENTER.y + y! })!);
+      return [left!.x, far!.y, right!.x, left!.y];
+    };
     const alone = rect(t.seen('c0').world);
-    near(alone, [near1!.x, far!.y, near2!.x, near1!.y]);
+    near(alone, atCenter());
     expect(t.seen('c0').screen!.left).toBeGreaterThanOrEqual(1600);
     expect(t.seen('c0')).toMatchObject({ ...CENTER, zone: 'stack' });
     t.scene.setStackHidden(false);
     t.run(1000);
     const shown = rect(t.seen('c0').world);
+    near(shown, atCenter());
     expect(shown[2]!).toBeLessThan(alone[0]!);           // the camera made room for the mirror
     expect(t.scene.scene().animating).toBe(false);
   });
