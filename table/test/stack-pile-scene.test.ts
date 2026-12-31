@@ -650,6 +650,28 @@ describe('the pile and the camera', () => {
     expect(['theirs', 'mine', 'gone', 'bare'].map(id => t.card(id).yawNow)).toEqual([Math.PI, 0, 0, 0]);
   });
 
+  it('has a far player’s spell face them as the bridge sends it: under the spell’s own id, which its card has too', () => {
+    const t = setup(table());
+    const sent: StackItem = { id: 'spell-1', kind: 'spell', controllerId: 'p3', text: [], card: mkCard('Bolt', ['INSTANT'], { id: 'spell-1' }) };
+    t.scene.present(table([sent]), [{ k: 'hidden', playerId: 'p3', from: 'hand', to: 'stack', count: 1, verb: 'cast' } as GameEvent]);
+    t.run(1000);
+    expect(t.card('spell-1').yawNow).toBe(Math.PI);
+    expect(t.card('spell-1').stanceNow.yaw).toBe(0);
+  });
+
+  it('has an item keep the facing it arrived with when its source leaves or changes hands', () => {
+    const howl: StackItem = { id: 'howl', kind: 'ability', text: [], card: { ...mkCreature(), id: 'p3-bear' } };
+    const t = setup(table([howl]));
+    const stays = (): void => expect(t.card('howl').yawNow).toBe(Math.PI);
+    stays();
+    t.scene.present(table([howl], s => { s.players[2]!.battlefield = []; }), [move('p3-bear', 'battlefield', 'graveyard', 'die')]);
+    t.run(1000, stays);
+    t.scene.present(table([{ ...howl, controllerId: 'p1' }, spell('c0')]));
+    t.run(1000, stays);
+    t.scene.resize();
+    stays();
+  });
+
   it('is no reason to widen the view by itself: with a spell there, one asked for or one aimed at', () => {
     const viewOf = (stack: StackItem[], prompt?: PromptStoreState) => {
       const t = setup(table(stack));

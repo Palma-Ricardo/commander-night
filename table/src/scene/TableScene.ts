@@ -718,6 +718,7 @@ export class TableScene implements DirectorSink {
       let entry: { from: Zone; to: Zone; verb: Verb } | undefined =
         mv !== undefined ? { from: mv.from, to: mv.to, verb: mv.verb } : undefined;
       let actor = this.actors.get(key);
+      const waiting = actor !== undefined && inPile(actor.placement);   // on the stack already
       if (actor !== undefined && key === held) {
         this.refreshTexture(actor, p, actor.space);
         actor.hold({ ...p.placement, layer: 3 });
@@ -773,7 +774,8 @@ export class TableScene implements DirectorSink {
         actor.snapTo(p.placement);
       }
       actor.alpha = this.dimAlpha(p.space, p.placement, focusedId);
-      actor.facing = facingOf(p, to, seats);
+      // An item on the stack keeps the facing it arrived with, whatever becomes of its source.
+      if (!waiting || !inPile(p.placement)) actor.facing = facingOf(p, to, seats);
       actor.back = inPile(p.placement) || inTheAir ? this.textures.faceDown() : undefined;
       const mirrored = mirrors.get(key);
       if (mirrored !== undefined) this.placeMirror(actor, mirrored, duration);
