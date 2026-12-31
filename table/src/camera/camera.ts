@@ -49,14 +49,18 @@ const SAFE_MARGIN = 16;          // inset from the window edges
 // anchored *left of* the log rail (`right: var(--rail-w) + 12px`), so it always
 // overhangs the log gutter by a fixed amount into the felt. It only *covers* a
 // board, though, when a right-column seat is zoomed in — its pile column runs up
-// the outer-right edge, straight under the compass. Reserve the overhang only for
-// those views (see camera()); the whole-table view and the left seats keep the
-// full felt width, where the compass merely clips an empty far corner.
+// the outer-right edge, straight under the compass. Reserve the overhang for those
+// views (see camera()). In a left seat's it would cover the placards, for which the
+// director reserves it. The whole-table view keeps the full felt width, where the
+// compass merely clips an empty far corner.
 export const HUD_RIGHT_OVERHANG = 180;  // compass width + its margin + a small gap
 // In a small window the compass folds to one small button, so a right seat only has
 // to clear that — reserving the full 180px of an 844px window threw away a fifth of
 // the felt.
 export const HUD_RIGHT_OVERHANG_COMPACT = 56;
+/** What the compass takes of a view it would cover something in. */
+export const hudOverhang = (viewport: Size): number =>
+  (isCompactViewport(viewport) ? HUD_RIGHT_OVERHANG_COMPACT : HUD_RIGHT_OVERHANG);
 const SAFE_MARGIN_COMPACT = 6;
 const TABLE_FILL = 0.98;         // whole-table zoom leaves a thin rail
 const SEAT_FILL = 0.98;
@@ -145,11 +149,9 @@ export function seatFocusRect(seat: number): Rect {
  *  fit and the pin are on the *leaned* bounds, so the perspective bulge of the near
  *  edge stays inside the safe area (T4). */
 export function camera(view: CameraView, viewport: Size, rightInset = 0): CameraPreset {
-  // Reserve the compass overhang only for a right-column seat, whose pile column
-  // runs under it; the whole-table view and left seats keep the full felt width.
+  // Reserve the compass overhang for a right-column seat, whose pile column runs under it.
   const clearCompass = view.kind === 'seat' && !seatCorner(view.seat).left;
-  const overhang = isCompactViewport(viewport) ? HUD_RIGHT_OVERHANG_COMPACT : HUD_RIGHT_OVERHANG;
-  const area = safeArea(viewport, rightInset + (clearCompass ? overhang : 0));
+  const area = safeArea(viewport, rightInset + (clearCompass ? hudOverhang(viewport) : 0));
   if (view.kind === 'table') {
     // Whole world, leaned, centred in the safe area.
     const b = leanedBounds({ x: 0, y: 0, w: WORLD.w, h: WORLD.h }, TILT_TABLE);

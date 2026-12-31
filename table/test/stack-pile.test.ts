@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlacedActor, Point } from '../src/layout/types';
 import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, pilePlace, slideSeats, STACK_CARD_SCALE } from '../src/layout/stack-pile';
-import { MIDDLE, seatLayouts } from '../src/layout/world';
+import { MIDDLE, PLACARD, PLACARD_GAP, seatLayouts } from '../src/layout/world';
 import { splitStack } from '../src/scene/mirrors';
 import { fourSeats } from './helpers';
 
@@ -39,12 +39,9 @@ describe('the placards beside the pile', () => {
   /** The placards' ends, from the table's center line. */
   const ends = (by: number) => slideSeats(seats, by).map(({ placard: r }) => [r.x - MIDDLE.x, r.x + r.w - MIDDLE.x]);
 
-  it.each([
-    [0, [-176, -4], [4, 176]],
-    [PLACARD_SLIDE, [-238, -66], [66, 238]],
-    [PLACARD_SLIDE_FREE, [-279, -107], [107, 279]],
-  ])('are apart by %i on each side', (by, left, right) => {
-    expect(ends(by)).toEqual(seats.map(s => (s.corner.left ? left : right)));
+  it.each([0, PLACARD_SLIDE, PLACARD_SLIDE_FREE])('are apart by %i on each side', by => {
+    const inner = PLACARD_GAP / 2 + by, outer = inner + PLACARD.w;
+    expect(ends(by)).toEqual(seats.map(s => (s.corner.left ? [-outer, -inner] : [inner, outer])));
     // Nothing but the placards moves, and those only sideways.
     slideSeats(seats, by).forEach((s, i) => {
       expect({ ...s, placard: { ...s.placard, x: seats[i]!.placard.x } }).toEqual(seats[i]);

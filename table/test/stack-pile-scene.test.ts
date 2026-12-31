@@ -253,7 +253,7 @@ const free = (yawDeg: number): ScenePose => {
 
 describe('the placards make room for the pile', () => {
   /** The left ends of the left placards and of the right ones, moved apart by twice `by`. */
-  const ends = (by: number): number[] => [CENTER.x - PLACARD_GAP - PLACARD.w - by, CENTER.x + PLACARD_GAP + by];
+  const ends = (by: number): number[] => [CENTER.x - PLACARD_GAP / 2 - PLACARD.w - by, CENTER.x + PLACARD_GAP / 2 + by];
   const HOME = ends(0), APART = ends(PLACARD_SLIDE), WIDE = ends(PLACARD_SLIDE_FREE);
   type Table = ReturnType<typeof setup>;
   const xs = (t: Table): number[] => [...new Set(t.scene.scene().placards.map(p => p.rect.x))].sort((a, b) => a - b);
@@ -393,7 +393,7 @@ describe('the placards make room for the pile', () => {
   });
 });
 
-describe('the placards and the viewport panel beside an open log', () => {
+describe('the placards and the viewport panel', () => {
   const LOG = 352, PANEL = 174;   // styles.css: .hud-topright and .compass
   type Table = ReturnType<typeof setup>;
   const resized = (t: Table, w: number, h: number): void => {
@@ -406,15 +406,19 @@ describe('the placards and the viewport panel beside an open log', () => {
       .map(([x, y]) => t.scene.scene().toScreen!({ x: x!, y: y! })!.x)));
 
   // A far seat is framed from its own side as the near one across from it: 2 as 0.
-  it.each([[1600, 900, 0], [1600, 900, 2], [1440, 900, 0], [1440, 900, 2], [1366, 768, 0], [1280, 720, 0], [1280, 720, 2]])(
-    'keep clear of each other with a spell on the stack and its mirror hidden (%i×%i, seat %i)', (w, h, seat) => {
+  it.each([
+    [1600, 900, 0, LOG], [1600, 900, 2, LOG], [1440, 900, 0, LOG], [1440, 900, 2, LOG], [1366, 768, 0, LOG],
+    [1280, 720, 0, LOG], [1280, 720, 2, LOG], [1440, 900, 0, 0], [1440, 900, 2, 0], [1280, 960, 0, 0],
+  ])(
+    'keep clear of each other, also with a spell on the stack and its mirror hidden (%i×%i, seat %i, log %i)', (w, h, seat, log) => {
       const t = setup(table(), { hidden: true });
       resized(t, w, h);
-      t.scene.setLogInset(LOG);
+      t.scene.setLogInset(log);
       t.scene.focusSeat(seat);
       t.run(1000);
       const { preset, pose } = t.inner.director.cameraShot();
       const before = reach(t);
+      expect(before).toBeLessThan(w - log - PANEL);
       t.scene.present(table(spells(1)));
       let last = reach(t);
       expect(Math.abs(last - before)).toBeLessThan(1e-6);          // no jump
@@ -423,13 +427,13 @@ describe('the placards and the viewport panel beside an open log', () => {
         expect(Math.abs(now - last)).toBeLessThan(14);
         last = now;
       });
-      expect(last).toBeLessThan(w - LOG - PANEL);
+      expect(last).toBeLessThan(w - log - PANEL);
       t.scene.present(table());
       t.run(1000);
       expect(t.inner.director.cameraShot()).toEqual({ preset, ...(pose && { pose }) });
     });
 
-  it('move the camera in no other case', () => {
+  it('move the camera for no spell while its mirror is hidden', () => {
     const shotOf = (stack: StackItem[], { log = LOG, seat = 0, hidden = true } = {}) => {
       const t = setup(table(stack), { hidden });
       t.scene.setLogInset(log);
@@ -437,7 +441,7 @@ describe('the placards and the viewport panel beside an open log', () => {
       t.run(1000);
       return t.inner.director.lookFrom();
     };
-    for (const how of [{ log: 0 }, { seat: 1 }, { seat: 3 }, { seat: -1 }]) {
+    for (const how of [{}, { log: 0 }, { seat: 1 }, { seat: 3 }, { seat: -1 }]) {
       expect(shotOf(spells(1), how), JSON.stringify(how)).toEqual(shotOf([], how));
     }
   });

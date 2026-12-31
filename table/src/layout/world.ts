@@ -78,20 +78,16 @@ const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate 
 const INNER_GAP = 20;            // pile column → board rows
 export const HAND_GAP = 20;      // nameplate → opponent hand fan
 const PLATE_GAP = 10;            // a tapped land in the last row → the nameplate, at least
-// The seat-chip strip (energy and other counters) hangs on the rail side of the
-// plate — TableScene draws it 18 tall, 2 clear — so the band reserves it whether
-// or not a seat has chips today: a plate that moved when someone got
-// a counter would be worse than a plate one row further in.
-const CHIP_ROOM = 22;
+const PLATE_RAIL_ROOM = 22;      // EDGE_MARGIN → the nameplate, on its rail side
 
 // h matches the held-fan (see OPP_HAND_SCALE). The width carries the turn mark and
 // the player over their commander; life is on the placard. A long commander name is
 // cut to fit (`maxWidth`).
 export const NAMEPLATE = { w: 200, h: 63 } as const;
-/** A seat's life placard, in its quadrant's corner at the table center. It fits
- *  two zones kept clear there: half the CENTER_GAP and CORNER_CLEAR. */
-export const PLACARD = { w: 172, h: 38 } as const;
-export const PLACARD_GAP = 4;    // placard → each of the two seams
+/** A seat's life placard, in its quadrant's corner at the table center. The four fill the
+ *  middle of the CENTER_GAP. */
+export const PLACARD = { w: 400, h: 236 } as const;
+export const PLACARD_GAP = 8;    // between placards, across each of the two seams
 export const MAT_INSET = 8;      // quadrant edge → the mat's outline
 const PILE_W = CARD_TEX.w * PILE_SCALE;          // 84
 const PILE_GAP = 16;             // vertical gap between piles in the column
@@ -112,9 +108,9 @@ const PILE_DEPTH_MAX = 7;        // cards past this share the top slot (label ca
 /** From the side of a quadrant to its board, past the pile column. The first cell's gap is
  *  part of the room between the two. */
 const PILE_SIDE = EDGE_MARGIN + PILE_W + INNER_GAP - (CELL_W - CARD_W) / 2;
-/** From the rail to the board: the nameplate with its chips, beside which an opponent's hand
+/** From the rail to the board: the nameplate, beside which an opponent's hand
  *  is held, and room for the tapped lands that reach out of their cells toward it. */
-const RAIL_BAND = EDGE_MARGIN + CHIP_ROOM + NAMEPLATE.h + PLATE_GAP + Math.ceil(TAPPED_HALF_H - CELL_H / 2);
+const RAIL_BAND = EDGE_MARGIN + PLATE_RAIL_ROOM + NAMEPLATE.h + PLATE_GAP + Math.ceil(TAPPED_HALF_H - CELL_H / 2);
 
 /** The cloth's extent, in table units: two by two quadrants, each half the gap, a board and
  *  what lies around it. A constant — never a function of the player count: short lobbies are
@@ -125,7 +121,7 @@ const FELT = {
 } as const;
 /** The wooden rail the felt is inlaid into (the scene bakes it at this width).
  *  A place setting lives on the *cloth*: quadrants tile the felt, not the table
- *  top, so a pile, a nameplate or its chip strip never rides up onto the wood
+ *  top, so a pile, a nameplate never rides up onto the wood
  *  (reviewed 2026-08-01 — the corner pile and the plate both overlapped it). */
 export const RAIL = 58;
 /** The whole table top, rail included — the extent the camera frames and the felt
@@ -273,8 +269,8 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   };
   // The vertical seam is a left quadrant's right edge and a right one's left edge.
   const placard: Rect = {
-    x: corner.left ? q.x + q.w - PLACARD_GAP - PLACARD.w : q.x + PLACARD_GAP,
-    y: corner.bottom ? q.y + PLACARD_GAP : q.y + q.h - PLACARD_GAP - PLACARD.h,
+    x: corner.left ? q.x + q.w - PLACARD_GAP / 2 - PLACARD.w : q.x + PLACARD_GAP / 2,
+    y: corner.bottom ? q.y + PLACARD_GAP / 2 : q.y + q.h - PLACARD_GAP / 2 - PLACARD.h,
     w: PLACARD.w, h: PLACARD.h,
   };
 
@@ -311,10 +307,9 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   // Nameplate + the opponent's held fan share the band at the outer vertical edge,
   // inboard of the pile column (§7.2 ".plate"). It hugs the rail — a nameplate is
   // short, so inset it by its *own* half-height, not a pile's, or the rail carries
-  // a dead band (reviewed 2026-07-23) — plus room for the counter chip
-  // strip, which hangs off its rail side and is what actually reaches furthest
-  // out. The fan sits beside the nameplate.
-  const bandY = outerEdge - out * (EDGE_MARGIN + CHIP_ROOM + NAMEPLATE.h / 2);
+  // a dead band (reviewed 2026-07-23) — plus PLATE_RAIL_ROOM. The fan sits
+  // beside the nameplate.
+  const bandY = outerEdge - out * (EDGE_MARGIN + PLATE_RAIL_ROOM + NAMEPLATE.h / 2);
   // Its outer end is where the outermost cards of the board start.
   const cardInset = (CELL_W - CARD_W) / 2;
   const nameX = corner.left ? board.x + cardInset : board.x + board.w - cardInset - NAMEPLATE.w;

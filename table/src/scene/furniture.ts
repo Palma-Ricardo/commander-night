@@ -1,13 +1,13 @@
 // What lies on the felt besides the cards, as data: mat outlines, pile footprints,
-// nameplates and their counter chips, hand counts, and the life placards. A world
-// renderer draws it. Text widths come from the caller, so nothing here needs Pixi.
+// nameplates, hand counts, and the life placards. A world renderer draws it. Text widths
+// come from the caller, so nothing here needs Pixi.
 
 import type { GameState, Id, NightScene, Player } from '@night/core';
 import { commanderDamageRows, commanderNames } from '@night/core/state/selectors';
 import { seatColorNumber } from '@night/core/state/seat-colors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import {
-  NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth, PILE_FOOTPRINT, PILE_LABEL, type PileZone, type SeatLayout,
+  NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth, PILE_FOOTPRINT, PILE_LABEL, PLACARD, type PileZone, type SeatLayout,
 } from '../layout/world';
 import { seatFacing } from '../layout/facing';
 import type { Point, Rect } from '../layout/types';
@@ -37,26 +37,34 @@ const PLATE_CMDR_INK = 0xa98f5e;  // the mockup's `.cm` — brass gone quiet, un
 const PLATE_PAD = 13;             // plate edge → its first mark
 const PLATE_MARK_GUTTER = 17;     // …and the slot the active-player bead sits in, lit or not
 
-const PLACARD_PAD = 8;            // placard edge → life, and → the last chip
-const PLACARD_LIFE_GAP = 8;       // life → the first chip
-const PLACARD_CHIP_GAP = 4;
-const PLACARD_CHIP_H = 24;
+const PLACARD_PAD = 12;           // placard edge → its parts
+const PLACARD_PART_GAP = 10;      // life → the counters → commander damage
+const PLACARD_LIFE = { w: 136, size: 100 };        // two digits fill it; a longer total is drawn smaller
+const PLACARD_COUNTERS_AT = PLACARD_PAD + PLACARD_LIFE.w + PLACARD_PART_GAP;   // from the end at life
+const PLACARD_CMDR = { w: 64, gap: 8, size: 40 };  // a chip of commander damage
+const PLACARD_CHIP_PAD = 5;       // a chip's end → its text
+const PLACARD_CHIP_GAP = 6;       // between chips, and between their rows
+/** How the counters are written, the first way that fits them all: with their names, without,
+ *  and small. */
+const PLACARD_CHIP_STYLES = [
+  { size: 28, h: 36, named: true }, { size: 28, h: 36, named: false }, { size: 20, h: 28, named: false },
+];
+const PLACARD_SEAT_STROKE = 3;
+const PLACARD_RING_GAP = 2;       // a warning's stroke → what it is around
+const LETHAL = { commander: 21, poison: 10, stroke: 4 };
 // How heavy the edge of a plate gets while its player can be picked, is, or is hit.
 const PLATE_ALERT = { target: 2.5, picked: 4, danger: 2 };
-const PLACARD_ALERT = { target: 4, picked: 5, danger: 3.5 };
+const PLACARD_ALERT = { target: 6, picked: 8, danger: 5 };
 
-// Player-counter chips (#26): the common counters get a glyph; anything else
-// shows its own name. Poison is on the placard.
-const COUNTER_ICON: Record<string, string> = {
-  energy: '⚡ energy', experience: '✦ xp',
-};
-interface SeatChip { key: string; label: string }
-interface PlacardChip {
+// Player counters (#26): the common ones have a mark; any other goes by its name.
+const COUNTER_MARK: Record<string, string> = { poison: '☠', energy: '⚡', rad: '☢', experience: 'XP' };
+
+interface ChipPaint { fill: number; edge?: number; ink: number; lethal?: boolean }
+interface PlacardChip extends ChipPaint {
   key: string;
   label: string;
-  short?: string;    // the label without its name, for a crowded placard
+  short?: string;    // the label with less of its name, for a crowded placard
   urgency: number;   // the lowest is dropped first
-  fill: number; edge?: number; ink: number;
 }
 
 // A furniture shape in world coords, drawn each frame as a projected quad so it
@@ -88,6 +96,14 @@ export interface FurnitureInput {
   prompt: PromptStoreState | undefined;
 }
 
+/** Where the parts of a placard lie on the table. */
+export interface PlacardParts {
+  life: Rect;
+  /** One for each opponent in turn order, from the top as the player reads them. */
+  commander: Rect[];
+  counters: Rect;
+}
+
 /** The model, plus what each placard shows (for the test harness). */
 export type BuiltFurniture = FurnitureModel & { placards: NightScene['placards'] };
 
@@ -98,15 +114,13 @@ export type BuiltFurniture = FurnitureModel & { placards: NightScene['placards']
  *  rematch does not inherit the last one's seats. */
 export class CommanderMemo {
   private readonly namesOf = new Map<Id, string[]>();
-  // Whose commander each card is, from the command zones seen this game, and how
-  // many each player has: what colors and names the commander-damage chips.
+  // Whose commander each card is, from the command zones seen this game: which
+  // chip its damage is counted on.
   private readonly ownerOf = new Map<Id, Id>();
-  private readonly counts = new Map<Id, number>();
   private game?: Id;
 
   get owners(): ReadonlyMap<Id, Id> { return this.ownerOf; }
   names(playerId: Id): readonly string[] | undefined { return this.namesOf.get(playerId); }
-  count(playerId: Id): number { return this.counts.get(playerId) ?? 0; }
 
   /** Fold in whatever the command zones show this state. Union, not replace: a
    *  partner pair shows up one at a time once either half is out. */
@@ -114,7 +128,6 @@ export class CommanderMemo {
     if (this.game !== state.gameId) {
       this.namesOf.clear();
       this.ownerOf.clear();
-      this.counts.clear();
       this.game = state.gameId;
     }
     for (const p of state.players) {
@@ -122,9 +135,7 @@ export class CommanderMemo {
       for (const name of commanderNames(p)) if (!seen.includes(name)) seen.push(name);
       if (seen.length > 0) this.namesOf.set(p.id, seen);
       for (const c of p.commandZone) {
-        if (c.kind !== 'commander' || this.ownerOf.has(c.id)) continue;
-        this.ownerOf.set(c.id, p.id);
-        this.counts.set(p.id, this.count(p.id) + 1);
+        if (c.kind === 'commander' && !this.ownerOf.has(c.id)) this.ownerOf.set(c.id, p.id);
       }
     }
   }
@@ -140,7 +151,7 @@ export function buildFurniture(input: FurnitureInput, measure: MeasureText): Bui
       stroke: { width: mine ? 4 : 3, color: seatColorNumber(state, seat.player.id), alpha: mine ? 1 : 0.75 },
     });
     addPiles(out, seat);
-    addNameplate(out, seat, input, measure);
+    addNameplate(out, seat, input);
     addPlacard(out, seat, input, measure);
     addHandCount(out, seat, state.me.playerId);
   }
@@ -217,7 +228,7 @@ function addHandCount(out: BuiltFurniture, seat: SeatLayout, meId: Id): void {
   });
 }
 
-function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput, measure: MeasureText): void {
+function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput): void {
   const { state } = input;
   const n = NAMEPLATE;
   const p = seat.player;
@@ -290,150 +301,183 @@ function addNameplate(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInp
       maxWidth: whoRoom,
     });
   }
-  // Player counters (§6: energy, experience, …) — visible where the player is,
-  // not buried in a panel (#26). Poison kills, so it is on the placard.
-  addSeatChips(out, seat, (p.counters ?? []).filter(c => !isPoison(c)).map(c => ({
-    key: `counter:${c.name}`, label: `${COUNTER_ICON[c.name.toLowerCase()] ?? c.name} ${c.count}`,
-  })), measure);
 }
 
-/** The seat's life and what kills it — incoming damage, commander damage per
- *  commander in its owner's color (§6), poison — on a plate at the table
- *  center, so the four totals read together (E3b §6.3). Life sits at the seam
- *  end and the chips run outward from it; any that cannot fit are counted in a
- *  last `+N`. */
+/** A box on a placard: `d` from the end nearest the table's center, and `v` from the top
+ *  as its player reads it. */
+function onPlacard({ placard: box, corner }: SeatLayout, d: number, v: number, w: number, h: number): Rect {
+  return {
+    x: corner.left ? box.x + box.w - d - w : box.x + d,
+    y: corner.bottom ? box.y + v : box.y + box.h - v - h,
+    w, h,
+  };
+}
+
+/** From the table's center outward: life, the counters, and a column of commander damage. */
+export function placardParts(seat: SeatLayout): PlacardParts {
+  const h = PLACARD.h - 2 * PLACARD_PAD;
+  const { w: cmdrW, gap } = PLACARD_CMDR;
+  const cmdrAt = PLACARD.w - PLACARD_PAD - cmdrW;
+  const cmdrH = (h - 2 * gap) / 3;
+  return {
+    life: onPlacard(seat, PLACARD_PAD, PLACARD_PAD, PLACARD_LIFE.w, h),
+    counters: onPlacard(seat, PLACARD_COUNTERS_AT, PLACARD_PAD, cmdrAt - PLACARD_PART_GAP - PLACARD_COUNTERS_AT, h),
+    commander: [0, 1, 2].map(i => onPlacard(seat, cmdrAt, PLACARD_PAD + i * (cmdrH + gap), cmdrW, cmdrH)),
+  };
+}
+
+/** The seat's life, the damage each opponent's commanders have dealt it (§6), and whatever
+ *  else counts on a player — incoming damage, poison, energy, … — on a plate at the table's
+ *  center, so the four totals read together. Its text is turned to its player. */
 function addPlacard(out: BuiltFurniture, seat: SeatLayout, input: FurnitureInput, measure: MeasureText): void {
   const { state } = input;
   const p = seat.player;
   const box = seat.placard;
-  const turn = toSeat(seat, middleOf(box));
+  const parts = placardParts(seat);
+  const turn = toSeat(seat);
   const incoming = incomingUnblockedDamage(state, p.id);
   const fill = { color: BRASS_FILL_LO, alpha: 1 };
-  const seatStroke = { width: 2, color: seatColorNumber(state, p.id), alpha: 1 };
+  const seatStroke = { width: PLACARD_SEAT_STROKE, color: seatColorNumber(state, p.id), alpha: 1 };
   const alert = alertStroke(input.prompt, p.id, incoming > 0, PLACARD_ALERT);
   out.placardShapes.push({ rect: box, fill, stroke: alert ?? seatStroke });
   if (alert !== undefined) {
     // The seat's own stroke moves inside the alert, past a dark gap: a red seat in
     // danger, or a blue one targeted, has to read by weight, not by hue.
-    const inset = alert.width / 2 + 1 + seatStroke.width / 2;
-    const rect = { x: box.x + inset, y: box.y + inset, w: box.w - 2 * inset, h: box.h - 2 * inset };
-    out.placardShapes.push({ rect, stroke: seatStroke });
+    out.placardShapes.push({
+      rect: inset(box, (alert.width + seatStroke.width) / 2 + PLACARD_RING_GAP), stroke: seatStroke,
+    });
   }
 
-  const cy = box.y + box.h / 2;
-  const seamAtRight = seat.corner.left;
-  // A distance from the seam end, as a table x.
-  const at = (d: number): number => (seamAtRight ? box.x + box.w - d : box.x + d);
-  const life = `${p.life}`;
-  const lifeStyle: LabelStyle = {
-    fontFamily: 'Georgia, serif', fontSize: 30, fontWeight: '700',
-    fill: incoming > 0 ? DMG_INK : isOut(p) ? 0x8a8375 : BRASS_HI,
+  /** A text in the middle of `rect`, smaller than its style has it if it is too long. */
+  const write = (
+    key: string, text: string, rect: Rect, style: LabelStyle & { fontSize: number }, room = rect.w,
+  ): void => {
+    const size = Math.min(style.fontSize, Math.floor(style.fontSize * room / measure(text, style)));
+    out.placardLabels.push({
+      key: `${p.id}:${key}`, text, style: { ...style, fontSize: size },
+      ax: 0.5, ay: 0.5, anchor: middleOf(rect), ...turn,
+    });
   };
-  out.placardLabels.push({
-    key: `${p.id}:life`, text: life, style: lifeStyle,
-    ax: seamAtRight ? 1 : 0, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, ...turn,
+
+  write('life', `${p.life}`, parts.life, {
+    fontFamily: 'Georgia, serif', fontSize: PLACARD_LIFE.size, fontWeight: '700',
+    fill: incoming > 0 ? DMG_INK : isOut(p) ? 0x8a8375 : BRASS_HI,
   });
 
-  // Every chip tried gets a label; the ones not chosen stay hidden, so a chip that
-  // comes back once there is room is already rastered.
-  const put = (chip: PlacardChip) => {
-    const style: LabelStyle = {
-      fontFamily: 'ui-monospace, monospace', fontSize: 16, fill: chip.ink, fontWeight: '700',
-    };
-    const item: KeyedLabelSpec = {
-      key: `${p.id}:placard:${chip.key}`, text: chip.label, style,
-      ax: 0.5, ay: 0.5, anchor: { x: at(PLACARD_PAD), y: cy }, ...turn, hidden: true,
-    };
-    out.placardLabels.push(item);
-    return { ...chip, item, w: Math.round(measure(chip.label, style)) + 10 };
-  };
-  const all = placardChips(p, input, incoming).map(put);
-  const start = PLACARD_PAD + measure(life, lifeStyle) + PLACARD_LIFE_GAP;
-  const fits = (chips: { w: number }[]): boolean => chips.length === 0 ||
-    start + chips.reduce((sum, c) => sum + c.w, 0) + PLACARD_CHIP_GAP * (chips.length - 1) <= box.w - PLACARD_PAD;
-  const more = (n: number) =>
-    put({ key: `+${n}`, label: `+${n}`, urgency: 0, fill: BRASS_FILL, edge: BRASS, ink: INK });
-  let chips = all;
-  // Damage that can kill is hidden last: the names go first (the fill still says
-  // whose commander it is), and only then whole chips, the least pressing first.
-  if (!fits(chips)) {
-    chips = all.map(c => (c.short === undefined ? c : put({ ...c, key: `${c.key}:short`, label: c.short })));
-  }
-  const kept = chips;
-  const byUrgency = [...kept].sort((a, b) => a.urgency - b.urgency);
-  for (let n = 1; n <= kept.length && !fits(chips); n++) {
-    const dropped = byUrgency.slice(0, n);
-    chips = [...kept.filter(c => !dropped.includes(c)), more(n)];
+  const chips = fitChips(counterChips(p, input, incoming), parts.counters, measure);
+  for (const { chip, label, at: { d, v }, w, h, size } of chips) {
+    const rect = onPlacard(seat, PLACARD_COUNTERS_AT + d, PLACARD_PAD + v, w, h);
+    out.placardShapes.push(...chipShapes(rect, chip));
+    write(`placard:${chip.key}`, label, rect, chipStyle(size, chip.ink), w - 2 * PLACARD_CHIP_PAD);
   }
 
-  let d = start;
-  for (const c of chips) {
-    const x = seamAtRight ? at(d + c.w) : at(d);
-    out.placardShapes.push({
-      rect: { x, y: cy - PLACARD_CHIP_H / 2, w: c.w, h: PLACARD_CHIP_H },
-      fill: { color: c.fill, alpha: 1 },
-      ...(c.edge !== undefined && { stroke: { width: 1, color: c.edge, alpha: 1 } }),
-      ...turn,
-    });
-    c.item.hidden = false;
-    c.item.anchor = { x: x + c.w / 2, y: cy };
-    d += c.w + PLACARD_CHIP_GAP;
-  }
-  out.placards.push({ playerId: p.id, rect: box, life: p.life, chips: chips.map(c => c.label) });
+  const dealt = commanderDamageRows(state, p, input.commanders.owners);
+  const commander = opponentsInTurn(input.seats, seat).slice(0, parts.commander.length).map((opponent, i) => {
+    const rect = parts.commander[i]!;
+    const color = seatColorNumber(state, opponent);
+    // Each commander kills on its own count, so a pair's are not added up.
+    const amounts = dealt.filter(d => d.ownerId === opponent).map(d => d.amount);
+    const text = amounts.length === 0 ? '0' : amounts.join('/');
+    const none = amounts.every(n => n === 0);
+    out.placardShapes.push(...(none
+      ? [{ rect, fill: { color, alpha: 0.2 }, stroke: { width: 1.5, color, alpha: 0.6 } }]
+      : chipShapes(rect, { fill: color, ink: INK, lethal: amounts.some(n => n >= LETHAL.commander) })));
+    const ink = none ? INK_2 : isPale(color) ? PALE_CHIP_INK : INK;
+    write(`placard:cmdr:${opponent}`, text, rect, chipStyle(PLACARD_CMDR.size, ink), rect.w - 2 * PLACARD_CHIP_PAD);
+    return text;
+  });
+  out.placards.push({ playerId: p.id, rect: box, life: p.life, chips: chips.map(c => c.label), commander });
 }
 
-function placardChips(p: Player, { state, commanders }: FurnitureInput, incoming: number): PlacardChip[] {
+const chipStyle = (fontSize: number, fill: number) =>
+  ({ fontFamily: 'ui-monospace, monospace', fontSize, fill, fontWeight: '700' }) as const;
+
+/** The others at the table, from the one who plays after `seat`. `seats` is in turn order. */
+function opponentsInTurn(seats: readonly SeatLayout[], seat: SeatLayout): Id[] {
+  const i = seats.indexOf(seat);
+  return [...seats.slice(i + 1), ...seats.slice(0, i)].map(s => s.player.id);
+}
+
+/** A chip's box. A count that kills has a ring around it, past a dark gap, so that it reads
+ *  on a red chip too. */
+function chipShapes(rect: Rect, { fill: color, edge, lethal }: ChipPaint): FurnitureShape[] {
+  const fill = { color, alpha: 1 };
+  if (lethal === true) {
+    const { stroke: width } = LETHAL;
+    return [
+      { rect, stroke: { width, color: DANGER, alpha: 1 } },
+      { rect: inset(rect, width / 2 + PLACARD_RING_GAP), fill },
+    ];
+  }
+  return [{ rect, fill, ...(edge !== undefined && { stroke: { width: 1.5, color: edge, alpha: 1 } }) }];
+}
+
+interface FittedChip {
+  chip: PlacardChip; label: string; size: number;
+  /** From the end of the room that is nearest to life, and from its top. */
+  at: { d: number; v: number };
+  w: number; h: number;
+}
+
+/** The chips in rows, about the middle of `room`. Names go first when they are too many, then
+ *  size, and only then whole chips, the least pressing first and of those the last, which a last `+N` counts. */
+function fitChips(all: readonly PlacardChip[], room: Rect, measure: MeasureText): FittedChip[] {
+  const lay = (
+    chips: readonly PlacardChip[], { size, h, named }: typeof PLACARD_CHIP_STYLES[number],
+  ): FittedChip[] | undefined => {
+    let d = 0, v = 0;
+    const laid: FittedChip[] = [];
+    for (const chip of chips) {
+      const label = named ? chip.label : chip.short ?? chip.label;
+      const wanted = Math.round(measure(label, chipStyle(size, chip.ink))) + 2 * PLACARD_CHIP_PAD;
+      if (named && wanted > room.w) return undefined;
+      const w = Math.min(wanted, room.w);
+      if (d > 0 && d + w > room.w) { d = 0; v += h + PLACARD_CHIP_GAP; }
+      laid.push({ chip, label, size, at: { d, v }, w, h });
+      d += w + PLACARD_CHIP_GAP;
+    }
+    const spare = room.h - (v + h);
+    return spare < 0 ? undefined : laid.map(c => ({ ...c, at: { d: c.at.d, v: c.at.v + spare / 2 } }));
+  };
+  for (const style of PLACARD_CHIP_STYLES) {
+    const laid = lay(all, style);
+    if (laid !== undefined) return laid;
+  }
+  const smallest = PLACARD_CHIP_STYLES.at(-1)!;
+  const byUrgency = [...all].reverse().sort((a, b) => a.urgency - b.urgency);
+  for (let n = 1; n < all.length; n++) {
+    const dropped = new Set(byUrgency.slice(0, n));
+    const more = { key: 'more', label: `+${n}`, urgency: 0, fill: BRASS_FILL, edge: BRASS, ink: INK };
+    const laid = lay([...all.filter(c => !dropped.has(c)), more], smallest);
+    if (laid !== undefined) return laid;
+  }
+  return [];
+}
+
+/** What counts on a player besides commander damage by an opponent, from life outward. */
+function counterChips(p: Player, { state, commanders }: FurnitureInput, incoming: number): PlacardChip[] {
   const danger = { fill: DMG_FILL, edge: DMG_EDGE, ink: DMG_INK };
   const chips: PlacardChip[] = [];
   if (incoming > 0) chips.push({ key: 'incoming', label: `⚔ ${incoming}`, urgency: Infinity, ...danger });
-  for (const row of commanderDamageRows(state, p, commanders.owners)) {
-    const { ownerId } = row;
-    const key = `cmdr:${row.commanderId}`;
-    const amount = { key, label: `${row.amount}`, urgency: row.amount };
-    if (ownerId === undefined) { chips.push({ ...amount, ...danger }); continue; }
-    const fill = seatColorNumber(state, ownerId);
-    const named = commanders.count(ownerId) > 1;
+  // A commander of nobody known, or the player's own in other hands, has no chip in the column.
+  for (const { commanderId, ownerId, amount } of commanderDamageRows(state, p, commanders.owners)) {
+    if (ownerId !== undefined && ownerId !== p.id) continue;
     chips.push({
-      ...amount,
-      ...(named && { label: `${row.commander.slice(0, 3)} ${row.amount}`, short: amount.label }),
-      fill, ink: isPale(fill) ? PALE_CHIP_INK : INK,
+      key: `cmdr:${commanderId}`, label: `${amount}`, urgency: amount, ...danger, lethal: amount >= LETHAL.commander,
     });
   }
-  for (const c of p.counters ?? []) {
-    if (isPoison(c)) chips.push({ key: 'poison', label: `☠ ${c.count}`, urgency: Number.MAX_VALUE, ...danger });
+  const counters = p.counters ?? [];
+  for (const { name, count } of [...counters.filter(isPoison), ...counters.filter(c => !isPoison(c))]) {
+    const mark = COUNTER_MARK[name.toLowerCase()];
+    const chip = {
+      key: name.toLowerCase(), label: `${mark ?? name} ${count}`,
+      ...(mark === undefined && { short: `${name.slice(0, 3)} ${count}` }),
+    };
+    chips.push(isPoison({ name })
+      ? { ...chip, urgency: Number.MAX_VALUE, ...danger, lethal: count >= LETHAL.poison }
+      : { ...chip, urgency: 0, fill: BRASS_FILL, edge: BRASS, ink: INK });
   }
   return chips;
-}
-
-/** Player counters (#26), in a strip on the *rail side* of the plate (below a
- *  near seat, above a far seat), centred under it: a strip running off the right
- *  of the plate went straight under an opponent's inboard hand fan, which hid it
- *  (reviewed 2026-07-23). Chip boxes keystone; their text billboards. */
-function addSeatChips(out: BuiltFurniture, seat: SeatLayout, seatChips: SeatChip[], measure: MeasureText): void {
-  if (seatChips.length === 0) return;
-  const h = 18;
-  const gap = 5;
-  const centerX = seat.nameplate.x + NAMEPLATE.w / 2;
-  const cy = seat.bandY + seat.out * (NAMEPLATE.h / 2 + h / 2 + 2);
-  const turn = toSeat(seat, { x: centerX, y: cy });
-  const style: LabelStyle = { fontFamily: 'ui-monospace, monospace', fontSize: 13, fill: INK, fontWeight: '700' };
-  // The strip is centred, so a chip's x waits on every chip's measured width.
-  const chips = seatChips.map(c => ({ ...c, w: Math.round(measure(c.label, style)) + 12 }));
-  const totalW = chips.reduce((s, c) => s + c.w, 0) + gap * (chips.length - 1);
-  let x = centerX - totalW / 2;
-  for (const chip of chips) {
-    out.shapes.push({
-      rect: { x, y: cy - h / 2, w: chip.w, h },
-      fill: { color: BRASS_FILL, alpha: 1 },
-      stroke: { width: 1, color: BRASS, alpha: 1 },
-      ...turn,
-    });
-    out.labels.push({
-      key: `${seat.player.id}:chip:${chip.key}`, text: chip.label, style,
-      ax: 0, ay: 0.5, anchor: { x: x + 6, y: cy }, ...turn,
-    });
-    x += chip.w + gap;
-  }
 }
 
 /** The stroke that takes over the edge of a player's nameplate and placard: the
@@ -455,6 +499,8 @@ function plateTarget(prompt: PromptStoreState | undefined, playerId: Id): { sele
   if (!prompt.pending.candidates.includes(playerId)) return undefined;
   return { selected: prompt.selected.includes(playerId) };
 }
+
+const inset = ({ x, y, w, h }: Rect, by: number): Rect => ({ x: x + by, y: y + by, w: w - 2 * by, h: h - 2 * by });
 
 const middleOf = ({ x, y, w, h }: Rect): Point => ({ x: x + w / 2, y: y + h / 2 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CARD_H, CARD_W, CENTER_GAP, displaySeats, HAND_GAP, layoutWorld, MAT_INSET, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
+  CARD_H, CARD_W, CENTER_GAP, displaySeats, gapRect, HAND_GAP, layoutWorld, MAT_INSET, MIDDLE, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
   PLACARD, PLACARD_GAP, RAIL, seatLayouts, seatOfPlayer, seatQuadrantRect, TAP_ANGLE, WORLD,
   type SeatLayout,
 } from '../src/layout/world';
@@ -432,8 +432,8 @@ describe('table dressing: placards, mats and the nameplate (E3b)', () => {
       expect(p.y).toBeGreaterThanOrEqual(q.y);
       expect(p.y + p.h).toBeLessThanOrEqual(q.y + q.h);
       // the edges facing the two seams
-      expect(corner.left ? center.x - (p.x + p.w) : p.x - center.x).toBe(PLACARD_GAP);
-      expect(corner.bottom ? p.y - center.y : center.y - (p.y + p.h)).toBe(PLACARD_GAP);
+      expect(corner.left ? center.x - (p.x + p.w) : p.x - center.x).toBe(PLACARD_GAP / 2);
+      expect(corner.bottom ? p.y - center.y : center.y - (p.y + p.h)).toBe(PLACARD_GAP / 2);
     }
   });
 
@@ -457,9 +457,18 @@ describe('table dressing: placards, mats and the nameplate (E3b)', () => {
     }
   });
 
-  it('fits the two zones kept clear at the center corner', () => {
-    expect(PLACARD.w + PLACARD_GAP).toBeLessThanOrEqual(180);   // CORNER_CLEAR
-    expect(PLACARD.h + PLACARD_GAP).toBeLessThanOrEqual(CENTER_GAP / 2);
+  it('makes a grid of two by two about the table\u2019s center, inside the gap', () => {
+    expect([PLACARD, PLACARD_GAP]).toEqual([{ w: 400, h: 236 }, 8]);
+    const rects = seats.map(s => s.placard);
+    const left = Math.min(...rects.map(r => r.x)), right = Math.max(...rects.map(r => r.x + r.w));
+    const top = Math.min(...rects.map(r => r.y)), bottom = Math.max(...rects.map(r => r.y + r.h));
+    expect([right - left, bottom - top]).toEqual([2 * PLACARD.w + PLACARD_GAP, 2 * PLACARD.h + PLACARD_GAP]);
+    expect([(left + right) / 2, (top + bottom) / 2]).toEqual([MIDDLE.x, MIDDLE.y]);
+    const gap = gapRect();
+    expect(left).toBeGreaterThanOrEqual(gap.x);
+    expect(right).toBeLessThanOrEqual(gap.x + gap.w);
+    expect(top).toBeGreaterThanOrEqual(gap.y);
+    expect(bottom).toBeLessThanOrEqual(gap.y + gap.h);
   });
 
   it('insets each mat from its quadrant, so neighbors\u2019 mats are apart', () => {

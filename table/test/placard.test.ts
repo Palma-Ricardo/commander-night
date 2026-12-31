@@ -17,7 +17,6 @@ import { cardFace, image, mountScene, recordFurniture, standInCanvas, world3d } 
 
 standInCanvas(0.6);   // about what the placard's fonts measure in the browser
 
-const RED = 0xe5484d;
 const DARK_RED = 0x7a2318;
 const DARK_INK = 0x1a1a1a;
 
@@ -113,17 +112,13 @@ describe('the placards', () => {
     const shown = t.scene.scene().placards;
     expect(shown).toHaveLength(4);
     for (const p of state.players) {
-      expect(t.placard(p.id)).toEqual({ playerId: p.id, rect: t.seat(p.id).placard, life: p.life, chips: [] });
-      expect(t.shapesOn(p.id)).toEqual([expect.objectContaining({
-        rect: t.seat(p.id).placard, stroke: { width: 2, color: seatColorNumber(state, p.id), alpha: 1 },
-      })]);
+      expect(t.placard(p.id)).toEqual({
+        playerId: p.id, rect: t.seat(p.id).placard, life: p.life, chips: [], commander: ['0', '0', '0'],
+      });
+      expect(t.shapesOn(p.id)[0]).toMatchObject({
+        rect: t.seat(p.id).placard, stroke: { width: 3, color: seatColorNumber(state, p.id), alpha: 1 },
+      });
     }
-  });
-
-  it('color commander damage by the commander\u2019s owner', () => {
-    const t = table(seated({ p2: hitBy(['cmd-1', 7]) }));
-    expect(t.placard('p2').chips).toEqual(['7']);
-    expect(t.shapesOn('p2').slice(1).map(s => s.fill?.color)).toEqual([RED]);
   });
 
   it.each([['p1', false], ['p2', true], ['p3', false], ['p4', true]])(
@@ -132,23 +127,23 @@ describe('the placards', () => {
       const id = state.players.find(p => p.id === owner)!.commandZone[0]!.id;
       const victim = owner === 'p1' ? 'p2' : 'p1';
       Object.assign(state.players.find(p => p.id === victim)!, hitBy([id, 3]));
-      const ink = table(state).label(`${victim}:placard:cmdr:${id}`)!.style.fill;
-      expect(ink === DARK_INK).toBe(dark);
+      const label = table(state).label(`${victim}:placard:cmdr:${owner}`)!;
+      expect(label.text).toBe('3');
+      expect(label.style.fill === DARK_INK).toBe(dark);
     });
 
-  it('name the commander when its owner has two, even once they leave the command zone', () => {
+  it('know whose a commander is even once it leaves the command zone', () => {
     const state = seated({ p2: { life: 9, ...hitBy(['cmd-1', 7], ['cmd-2', 4]) } });
-    const partner = { ...mkCommander('Tymna the Weaver'), id: 'cmd-2' };
-    state.players[0]!.commandZone.push(partner);
+    state.players[0]!.commandZone.push({ ...mkCommander('Tymna the Weaver'), id: 'cmd-2' });
     const t = table(state);
-    expect(t.placard('p2').chips).toEqual(['Kre 7', 'Tym 4']);
+    expect(t.label('p2:placard:cmdr:p1')!.text).toBe('7/4');
 
     const later = structuredClone(state);
     later.players[0]!.graveyard = later.players[0]!.commandZone.splice(0);
     t.scene.present(later, []);
     t.settle();
-    expect(t.placard('p2').chips).toEqual(['Kre 7', 'Tym 4']);
-    expect(t.shapesOn('p2').slice(1).map(s => s.fill?.color)).toEqual([RED, RED]);
+    expect(t.label('p2:placard:cmdr:p1')!.text).toBe('7/4');
+    expect(t.placard('p2').chips).toEqual([]);
   });
 
   it('forget the commanders of the last game', () => {
@@ -159,117 +154,45 @@ describe('the placards', () => {
     next.players[0]!.commandZone = [];
     t.scene.present(next, []);
     t.settle();
-    expect(t.shapesOn('p2').slice(1).map(s => s.fill?.color)).toEqual([DARK_RED]);
-  });
-
-  it('fall back to dark red for a commander of unknown owner', () => {
-    const t = table(seated({ p2: hitBy(['nobody\u2019s', 5]) }));
-    expect(t.placard('p2').chips).toEqual(['5']);
-    expect(t.shapesOn('p2').slice(1).map(s => s.fill?.color)).toEqual([DARK_RED]);
+    expect(t.placard('p2')).toMatchObject({ chips: ['7'], commander: ['0', '0', '0'] });
+    expect(t.shapesOn('p2').map(s => s.fill?.color)).toContain(DARK_RED);
   });
 
   it('count the chips that do not fit', () => {
-    const state = seated({
-      p2: { life: 140, counters: [{ name: 'poison', count: 3 }] },
-    });
-    const ids = ['p1', 'p3', 'p4'].map(id => state.players.find(p => p.id === id)!.commandZone[0]!.id);
-    Object.assign(state.players[1]!, hitBy([ids[0]!, 12], [ids[1]!, 11], [ids[2]!, 10]));
-    const attackers = Array.from({ length: 5 }, () => mkPerm('p1', mkCreature()));
-    state.players[0]!.battlefield.push(...attackers);
-    state.combat = attackers.map(a => ({ attackerIds: [a.id], defenderId: 'p2', blockerIds: [], blocked: false }));
+    const many = Array.from({ length: 30 }, (_, i) => ({ name: `c${i}`, count: i }));
+    const state = seated({ p2: { counters: many } });
     const { world, tiles, reads } = readableWorld();
     const t = table(state, undefined, undefined, world);
-    const poisonDrawn = (): number => tiles().filter(reads('☠ 3')).length;
-
     const { chips } = t.placard('p2');
-    expect(chips[0]).toBe('⚔ 10');
-    expect(chips.at(-1)).toBe(`+${5 - (chips.length - 1)}`);
+    const last = '29';                                   // the last counter, `c29 29`, is left out
+    const drawn = (): number => tiles().filter(reads(`c${last} ${last}`)).length;
+    expect(chips.at(-1)).toBe(`+${30 - (chips.length - 1)}`);
     const box = t.seat('p2').placard;
-    const shapes = t.shapesOn('p2');
-    expect(shapes).toHaveLength(2 + chips.length);   // under attack, the plate has two strokes
-    for (const { rect: r } of shapes) {
+    for (const { rect: r } of t.shapesOn('p2')) {
       expect(r.x).toBeGreaterThanOrEqual(box.x);
       expect(r.x + r.w).toBeLessThanOrEqual(box.x + box.w);
       expect(r.y).toBeGreaterThanOrEqual(box.y);
       expect(r.y + r.h).toBeLessThanOrEqual(box.y + box.h);
     }
-    // the texts on show are life and those chips, each once
-    const texts = t.furniture().placardLabels
-      .filter(({ hidden, anchor: a }) => hidden !== true
-        && a.x >= box.x && a.x <= box.x + box.w && a.y >= box.y && a.y <= box.y + box.h)
-      .map(l => l.text);
-    expect(texts.sort()).toEqual(['140', ...chips].sort());
-    // a chip that was left out has no text on the table either
-    expect(t.label('p2:placard:poison')!.hidden).toBe(true);
-    expect(poisonDrawn()).toBe(0);
+    // the texts on show are life, commander damage and those chips, each once
+    const shown = t.furniture().placardLabels
+      .filter(l => l.key.startsWith('p2:')).map(l => l.text);
+    expect(shown.sort()).toEqual([`${state.players[1]!.life}`, '0', '0', '0', ...chips].sort());
+    expect(drawn()).toBe(0);
 
     // …and it is back once there is room
     const later = structuredClone(state);
-    delete later.combat;
-    later.players[1]!.commanderDamage = [];
+    later.players[1]!.counters = many.slice(-1);
     t.scene.present(later, []);
     t.settle();
-    expect(t.placard('p2').chips).toEqual(['☠ 3']);
-    expect(t.label('p2:placard:poison')!.hidden).not.toBe(true);
-    expect(poisonDrawn()).toBe(1);
+    expect(t.placard('p2').chips).toEqual([`c${last} ${last}`]);
+    expect(drawn()).toBe(1);
 
     // …and gone again with it
     t.scene.present(structuredClone(state), []);
     t.settle();
     expect(t.placard('p2').chips).toEqual(chips);
-    expect(t.label('p2:placard:poison')!.hidden).toBe(true);
-    expect(poisonDrawn()).toBe(0);
-  });
-
-  it.each([
-    ['three', [['cmd-1', 12], ['cmd-2', 11], ['cmd-1b', 10]], ['12', '+2']],
-    ['one too long for its name', [['cmd-1', 123]], ['123']],
-  ] as [string, [Id, number][], string[]][])('keep a chip beside a long life total: %s', (_, rows, expected) => {
-    const state = seated({ p2: { life: rows.length === 1 ? 1400 : 140, ...hitBy(...rows) } });
-    for (const id of ['cmd-2', 'cmd-1b']) {
-      state.players[0]!.commandZone.push({ ...mkCommander('Tymna the Weaver'), id });
-    }
-    const t = table(state);
-    expect(t.placard('p2').chips).toEqual(expected);
-    const box = t.seat('p2').placard;
-    for (const { rect: r } of t.shapesOn('p2')) {
-      expect(r.x).toBeGreaterThanOrEqual(box.x);
-      expect(r.x + r.w).toBeLessThanOrEqual(box.x + box.w);
-    }
-    const shown = t.furniture().placardLabels
-      .filter(l => l.key.startsWith('p2:') && l.hidden !== true).map(l => l.text);
-    expect(shown.sort()).toEqual([`${state.players[1]!.life}`, ...expected].sort());
-  });
-
-  it('shed the commanders\u2019 names before any amount', () => {
-    const state = seated({ p2: { life: 27, ...hitBy(['cmd-1', 12], ['cmd-2', 11]) } });
-    state.players[0]!.commandZone.push({ ...mkCommander('Tymna the Weaver'), id: 'cmd-2' });
-    const t = table(state);
-    expect(t.placard('p2').chips).toEqual(['12', '11']);
-    expect(t.shapesOn('p2').slice(1).map(s => s.fill?.color)).toEqual([RED, RED]);
-  });
-
-  it('drop the smallest commander damage first, and poison after all of it', () => {
-    const state = seated({ p2: { life: 40, counters: [{ name: 'poison', count: 3 }] } });
-    const ids = ['p1', 'p3', 'p4'].map(id => state.players.find(p => p.id === id)!.commandZone[0]!.id);
-    Object.assign(state.players[1]!, hitBy([ids[0]!, 10], [ids[1]!, 18], [ids[2]!, 11]));
-    expect(table(state).placard('p2').chips).toEqual(['18', '☠ 3', '+2']);
-    state.players[1]!.life = 140;
-    expect(table(state).placard('p2').chips).toEqual(['☠ 3', '+3']);
-  });
-
-  it('keep life on the seam side of either hand', () => {
-    const t = table(seated({ p2: hitBy(['cmd-1', 7]), p4: hitBy(['cmd-1', 7]) }));
-    for (const id of ['p2', 'p4']) {
-      const { placard: box, corner } = t.seat(id);
-      const life = t.label(`${id}:life`)!;
-      const chip = t.shapesOn(id)[1]!.rect;
-      const seam = corner.left ? box.x + box.w : box.x;
-      expect(life.ax).toBe(corner.left ? 1 : 0);
-      expect(Math.abs(seam - life.anchor.x)).toBeLessThan(Math.abs(seam - middle(chip).x));
-      expect(Math.abs(seam - life.anchor.x)).toBeLessThan(box.w / 4);
-    }
-    expect(t.seat('p2').corner.left).not.toBe(t.seat('p4').corner.left);
+    expect(drawn()).toBe(0);
   });
 
   it('ring in the state\u2019s color, heavier than the nameplate, around the seat color', () => {
@@ -283,14 +206,14 @@ describe('the placards', () => {
     const expectRing = (id: Id, width: number): void => {
       const [plate, seat] = t.shapesOn(id);
       expect(plate!.stroke).toEqual({ ...plateOf(id).stroke, width });
-      expect(seat!.stroke).toEqual({ width: 2, color: seatColorNumber(state, id), alpha: 1 });
+      expect(seat!.stroke).toEqual({ width: 3, color: seatColorNumber(state, id), alpha: 1 });
       // a dark gap is left between the two strokes
-      expect(seat!.rect.x - 1 - (plate!.rect.x + width / 2)).toBe(1);
+      expect(seat!.rect.x - 1.5 - (plate!.rect.x + width / 2)).toBe(2);
     };
-    expectRing('p2', 3.5);
-    expectRing('p3', 4);
+    expectRing('p2', 5);
+    expectRing('p3', 6);
     t.scene.setPrompt({ ...targeting('p3'), selected: ['p3'] });
-    expectRing('p3', 5);
+    expectRing('p3', 8);
   });
 });
 
@@ -328,7 +251,7 @@ describe('the placard layer', () => {
     }
     expect(overIt).toContain(t.inner.world.effects.worldFx);   // over all of the 3D view
     // the other furniture stays under the cards
-    for (const { text } of t.furniture().labels.filter(l => l.hidden !== true)) {
+    for (const { text } of t.furniture().labels) {
       expect(Math.max(...orders(reads(text)))).toBeLessThan(Math.min(...card));
     }
   });
@@ -360,17 +283,16 @@ describe('the placard layer', () => {
 });
 
 describe('the nameplate', () => {
-  it('leaves life and what kills you to the placard, and keeps the other counters', () => {
+  it('says who sits there and leaves life, damage and every counter to the placard', () => {
     const t = table(seated({
       p2: { ...hitBy(['cmd-1', 7]), counters: [{ name: 'poison', count: 3 }, { name: 'energy', count: 2 }] },
     }));
     const { nameplate: n } = t.seat('p2');
     const near = [...t.furniture().labels, ...t.furniture().placardLabels]
       .filter(({ anchor: a }) => a.x >= n.x && a.x <= n.x + n.w && Math.abs(a.y - middle(n).y) < 60)
-      .map(({ key, text }) => [key, text]);
-    expect(near.map(([key]) => key)).not.toContain('p2:life');
-    expect(near.filter(([key]) => key!.includes(':chip:'))).toEqual([['p2:chip:counter:energy', '⚡ energy 2']]);
-    expect(t.placard('p2').chips).toEqual(['7', '☠ 3']);
+      .map(({ key }) => key);
+    expect(near.sort()).toEqual(['p2:commander', 'p2:name']);
+    expect(t.placard('p2').chips).toEqual(['☠ 3', '⚡ 2']);
   });
 });
 
@@ -385,6 +307,21 @@ describe('a player as a target', () => {
     t.tap(middle(t.seat('p2')[place]));   // not a candidate
     expect(onObjectClick).toHaveBeenCalledTimes(1);
     expect(onFocusSeat).toHaveBeenCalledTimes(1);
+  });
+
+  it('is picked anywhere on the placard, which is the mark for what points at them', () => {
+    const t = table(seated(), targeting('p1', 'p2', 'p3', 'p4'));
+    const onObjectClick = vi.fn();
+    Object.assign(t.scene, { onObjectClick });
+    for (const id of ['p1', 'p2', 'p3', 'p4']) {
+      const { x, y, w, h } = t.seat(id).placard;
+      for (const p of [{ x: x + 3, y: y + 3 }, { x: x + w - 3, y: y + 3 }, { x: x + 3, y: y + h - 3 }, { x: x + w - 3, y: y + h - 3 }]) {
+        t.tap(p);
+        expect(onObjectClick.mock.lastCall).toEqual([id]);
+        expect(t.inner.dropTargetAt(t.toScreen(p), 'x')).toBe(id);
+      }
+    }
+    expect(onObjectClick).toHaveBeenCalledTimes(16);
   });
 
   it.each(['placard', 'nameplate'] as const)('is where a drag released on the %s lands', place => {
@@ -411,14 +348,14 @@ describe('a player as a target', () => {
 
 describe('one gesture on a placard over a card', () => {
   const second = 'second';
-  /** p3's placard with p1's attacker `diagonal` under its middle; `second` is p1's too. */
+  /** p3's placard with p1's attacker `diagonal` under its inner corner; `second` is p1's too. */
   function over(prompt: PromptStoreState) {
     const { state } = crowded();
     state.players[0]!.battlefield.push(mkPerm('p1', { ...mkCreature('Second'), id: second }));
     const t = table(state, prompt, cardFace());
     const calls = { onObjectClick: vi.fn(), onPointTarget: vi.fn(), onInspect: vi.fn() };
     Object.assign(t.scene, calls);
-    const at = t.toScreen(middle(t.seat('p3').placard));
+    const at = t.toScreen(t.inner.actors.get('diagonal')!.pos);
     const event = (p: Point, button = 0) => ({ global: p, clientX: p.x, clientY: p.y, button, pointerType: 'mouse' });
     const press = (id: Id, p: Point): void => {
       t.inner.handleActorDown(t.inner.actors.get(id)!, event(p), false);

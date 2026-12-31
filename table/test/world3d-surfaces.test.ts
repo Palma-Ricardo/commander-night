@@ -202,7 +202,7 @@ describe('World3D', () => {
   it('draws only what the last furniture named', () => {
     const { world, drawn, labels } = mount();
     const shape = { rect: plate, fill: { color: 1, alpha: 1 } };
-    world.setFurniture(model({ shapes: [shape, shape], labels: [label('a', 'Ann'), label('b', 'Bo'), label('c', 'no', { hidden: true })] }));
+    world.setFurniture(model({ shapes: [shape, shape], labels: [label('a', 'Ann'), label('b', 'Bo')] }));
     world.frame(0);
     expect(drawn()).toHaveLength(5);   // the felt, two shapes, two labels
     world.setFurniture(model({ shapes: [shape], labels: [label('a', 'Ann')] }));

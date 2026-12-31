@@ -131,8 +131,10 @@ export interface ScenePlacard {
   /** world coordinates, like an actor's `x`/`y`. */
   rect: { x: number; y: number; w: number; h: number };
   life: number;
-  /** the chip labels, from life outward. */
+  /** the labels of incoming damage, poison and the other counters, from life outward. */
   chips: string[];
+  /** the commander damage from each opponent, in turn order after this player. */
+  commander: string[];
 }
 
 /** Where the 3D table's camera is: table units, y up from the felt, and radians. Yaw 0

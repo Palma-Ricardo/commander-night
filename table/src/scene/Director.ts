@@ -24,7 +24,7 @@ import type { GameEvent, GameState } from '@night/core';
 import { seatOfPlayer } from '../layout/world';
 import type { Size } from '../layout/types';
 import {
-  acrossSeat, camera, isLeftSeat, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
+  acrossSeat, camera, hudOverhang, isLeftSeat, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import {
   blendPose, CAMERA_SWING_MS, poseOf, seatPose, slidTo, swingBetween, type CameraPose, type CameraShot,
@@ -63,9 +63,6 @@ const CAMERA_FOLLOW_MS = 340;
 const DROP_THRESHOLD = 3;           // backlog past which we snap all but the newest
 const MIN_STEP_MS = 90;             // durations never scale below this while animating
 const DEFAULT_FLUSH_MS = 400;       // §6.4 budgeted-flush cap
-/** Screen px (see `placardRoom`). The placard goes up to 93 px under the panel without it,
- *  from 1280×720 to 1600×900. */
-const PLACARD_ROOM = 104;
 
 export interface DirectorOpts {
   viewport?: Size;
@@ -126,7 +123,7 @@ export class Director {
     this.viewport = opts.viewport ?? { w: 1920, h: 1080 };
     this.reducedMotion = opts.reducedMotion ?? false;
     this.controller = new CameraController(opts.facing);
-    this.camFrom = camera(TABLE_VIEW, this.viewport, this.cameraInset());
+    this.camFrom = this.framed(TABLE_VIEW);
     this.camTo = this.camFrom;
   }
 
@@ -217,9 +214,9 @@ export class Director {
     const after = this.controller.view();
     // The pile filling or emptying re-frames the same view (#9): the table slides
     // clear of the stack while a spell is on it, and spreads back when it resolves.
-    const inset = this.cameraInset() + this.placardRoom();
+    const inset = this.insetOf(after);
     this.stackSize = state.stack.length;
-    const gutterMoved = this.cameraInset() + this.placardRoom() !== inset;
+    const gutterMoved = this.insetOf(after) !== inset;
     // The whole table can change sides: the turn may pass while it is shown.
     if (sameView(before, after) && this.controller.side() === side && !gutterMoved) return;
     // The camera glides on its own clock (§7.3, CAMERA_FOLLOW_MS), decoupled from the
@@ -231,22 +228,14 @@ export class Director {
     this.moveCameraTo(after, hardCut ? 0 : CAMERA_FOLLOW_MS);
   }
 
-  /** Everything the camera must frame *beside* rather than under: the open log's
-   *  gutter and, while it is occupied and shown, the stack pile (§8, screen.ts). */
-  private cameraInset(): number {
-    return this.rightInset + (this.stackShown ? stackGutterWidth(this.viewport, this.stackSize) : 0);
-  }
-
-  /** What a view of a left seat leaves free beside the open log on top of that, for the
-   *  placard that slides toward the viewport panel there. The pile on the screen, while it
-   *  is shown, has made more room than this already. */
-  private placardRoom(): number {
-    return this.stackSize > 0 && !this.stackShown && this.rightInset > 0 ? PLACARD_ROOM : 0;
-  }
-
-  /** All of that, for `view`. */
+  /** Everything the camera must frame `view` *beside* rather than under: the open log's
+   *  gutter and, while it is occupied and shown, the stack pile (§8, screen.ts). In a left
+   *  seat's view the placards at the table's center come near the viewport panel, so that is
+   *  left free too, stack or none; the pile takes more room than it does. */
   private insetOf(view: CameraView): number {
-    return this.cameraInset() + (view.kind === 'seat' && isLeftSeat(view.seat) ? this.placardRoom() : 0);
+    const pile = this.stackShown ? stackGutterWidth(this.viewport, this.stackSize) : 0;
+    const panel = view.kind === 'seat' && isLeftSeat(view.seat) ? hudOverhang(this.viewport) : 0;
+    return this.rightInset + Math.max(pile, panel);
   }
 
   private framed(view: CameraView): CameraPreset {

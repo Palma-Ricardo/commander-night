@@ -246,7 +246,7 @@ export class SurfaceLayer {
         RASTER_MAX_SIDE / Math.ceil(Math.max(w, h)));
     }
     const seen = (): boolean => pose === undefined || inWindow(place(own()), pose, viewport);
-    return { at, shown: node.visible && scale > 0, resolution, place, seen };
+    return { at, shown: scale > 0, resolution, place, seen };
   }
 
   private drawLabel(spec: KeyedLabelSpec, node: Text, view: TableView, sharp: boolean): void {

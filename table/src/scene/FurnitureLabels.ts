@@ -28,8 +28,6 @@ export interface LabelSpec {
   /** Squeeze the text into this many world px (see `fitPlateLine`). */
   maxWidth?: number;
   turned?: HalfTurn;
-  /** Kept, but not shown this refresh. */
-  hidden?: boolean;
 }
 
 /** A label that names itself across refreshes, as `set` needs. */
@@ -97,7 +95,6 @@ export class FurnitureLabels {
       e.pass = this.pass;
     }
     e.node.anchor.set(spec.ax, spec.ay);
-    e.node.visible = spec.hidden !== true;
     this.order.push(e);
     return e;
   }
