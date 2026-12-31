@@ -216,3 +216,34 @@ describe('the arrows of a combat', () => {
     expect(t.arrows()).toEqual([attacks('p1-wolf', 'p2')]);
   });
 });
+
+describe('a lunge at a player', () => {
+  /** How far my attacker lunges when it deals its damage to `defender`, and from where. */
+  const lunge = (defender: Id) => {
+    const state = board(group('p1-bear', defender));
+    const t = setup(state);
+    const punch = vi.spyOn(t.inner.actors.get('p1-bear')!, 'lunge');
+    t.scene.present(structuredClone(state), [{ k: 'damage', targetId: defender, amount: 2, combat: true }]);
+    t.settle();
+    expect(punch).toHaveBeenCalledTimes(1);
+    const [dx, dy] = punch.mock.calls[0]!;
+    const from = t.pos('p1-bear'), target = middle(t.placard(defender));
+    expect(Math.atan2(dy, dx)).toBeCloseTo(Math.atan2(target.y - from.y, target.x - from.x), 9);
+    // How far short of the placard it is met at, along the way.
+    const end = { x: from.x + dx, y: from.y + dy };
+    const beyond = (by: number): Point => ({ x: end.x + dx / Math.hypot(dx, dy) * by, y: end.y + dy / Math.hypot(dx, dy) * by });
+    return { t, beyond };
+  };
+
+  it('straight across stops at the rim of their placard', () => {
+    const { t, beyond } = lunge('p4');
+    expect(inside(beyond(13.9), t.placard('p4'))).toBe(false);
+    expect(inside(beyond(14.1), t.placard('p4'))).toBe(true);
+  });
+
+  it.each(['p2', 'p3'])('beside or diagonal stops at the first placard on the way: %s', defender => {
+    const { t, beyond } = lunge(defender);
+    expect(inside(beyond(13.9), t.placard('p1'))).toBe(false);
+    expect(inside(beyond(14.1), t.placard('p1'))).toBe(true);
+  });
+});

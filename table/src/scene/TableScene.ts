@@ -1392,8 +1392,8 @@ export class TableScene implements DirectorSink {
   }
 
   /** §9 combat damage: everyone punching `targetId` lunges at it — an attacker
-   *  hits the defending player's placard, or falls just short into the blocker
-   *  that stopped it; a blocker punches back at its attacker (the pair clash
+   *  goes for the defending player's placard, as far as the first one on the way, or
+   *  falls just short into the blocker that stopped it; a blocker punches back at its attacker (the pair clash
    *  head-on when they trade). The lunge is a render-only there-and-back on the
    *  actor. Returns the time until the strike lands, so the caller can put the
    *  flash/number/shake on the hit; 0 ⇒ nobody lunged. */
@@ -1407,12 +1407,14 @@ export class TableScene implements DirectorSink {
       else if (g.blockerIds.includes(targetId)) punchers.push(...g.attackerIds);
       else if (g.attackerIds.includes(targetId)) punchers.push(...g.blockerIds);
     }
+    // A card passes under the placards, where it could not be seen.
+    const placards = this.seatsNow(state).map(s => s.placard);
     let impact = 0;
     for (const id of punchers) {
       const actor = this.actorByObject(id, 'battlefield');
       if (actor === undefined || actor.space === 'screen') continue;
       const from = actor.pos;   // live position — settled in the gap by damage time
-      const end = shortOf(target, from, isPlayer);
+      const end = shortOf(target, from, isPlayer, placards);
       if (end === undefined) continue;
       const dx = end.x - from.x, dy = end.y - from.y;
       const dur = Math.min(460, 220 + Math.hypot(dx, dy) * 0.3);
@@ -1456,7 +1458,7 @@ export class TableScene implements DirectorSink {
           // On one side of the table's middle no placard is between them.
           const across = (blocker.placement.x < MIDDLE.x) === (attacker.placement.x < MIDDLE.x);
           if (!across && hovered !== id && hovered !== bid) continue;
-          const end = shortOf(attacker.pos, blocker.pos, false);
+          const end = shortOf(attacker.pos, blocker.pos, false, []);
           if (end !== undefined) this.combatLine({ kind: 'block', from: bid, to: id }, blocker.pos, end, HL_COMBAT, !across);
         }
       }
@@ -1475,7 +1477,7 @@ export class TableScene implements DirectorSink {
     if (target === undefined) return;
     const from = attacker.pos;
     const line = whole
-      ? { from, to: shortOf(target, from, placard !== undefined) }
+      ? { from, to: shortOf(target, from, placard !== undefined, placard !== undefined ? [placard] : []) }
       : pointerTo(target, from, seats.map(s => s.placard));
     if (line?.to === undefined) return;
     const player = placard !== undefined ? defenderId
@@ -3600,16 +3602,15 @@ function pointerTo(target: Point, from: Point, placards: readonly Rect[]): { fro
   return end > edge ? { from: between(from, target, edge), to: between(from, target, end) } : undefined;
 }
 
-/** Where an attack that starts at `from` ends: just short of a player's placard, whose middle
- *  `target` is, or of a card, so that the faces meet edge-on. A placard is flat, so a card
- *  that lunges there raps on the plate itself. Undefined when there is hardly any way to go. */
-function shortOf(target: Point, from: Point, isPlayer: boolean): Point | undefined {
-  const dx = target.x - from.x, dy = target.y - from.y;
-  const len = Math.hypot(dx, dy);
-  // From the placard's middle to its rim, along the way.
-  const rim = len * Math.min(PLACARD.w / 2 / Math.abs(dx), PLACARD.h / 2 / Math.abs(dy));
-  const reach = len - (isPlayer ? rim + 14 : 58);
-  return reach >= 8 ? { x: from.x + dx / len * reach, y: from.y + dy / len * reach } : undefined;
+/** Where an attack that starts at `from` ends: just short of a card, so that the faces meet
+ *  edge-on, or of the first of these placards on the way. A placard is flat, so a card that
+ *  lunges there raps on the plate itself. `target` is the middle of what is attacked.
+ *  Undefined when there is hardly any way to go. */
+function shortOf(target: Point, from: Point, isPlayer: boolean, placards: readonly Rect[]): Point | undefined {
+  const len = Math.hypot(target.x - from.x, target.y - from.y);
+  const met = placards.map(r => meets(from, target, r)).filter(t => t < 1);
+  const reach = Math.min(isPlayer ? len : len - 58, ...met.map(t => t * len - 14));
+  return reach >= 8 ? between(from, target, reach / len) : undefined;
 }
 
 /** The centre of an on-screen bounding box (a projected actor face), if there is one. */
