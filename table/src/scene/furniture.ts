@@ -419,8 +419,9 @@ interface FittedChip {
   w: number; h: number;
 }
 
-/** The chips in rows, about the middle of `room`. Names go first when they are too many, then
- *  size, and only then whole chips, the least pressing first and of those the last, which a last `+N` counts. */
+/** The chips in rows, about the middle of `room`. When they are too many, names go first,
+ *  then size, and only then whole chips: the least pressing, and among equals the last. A
+ *  `+N` at the end counts those. */
 function fitChips(all: readonly PlacardChip[], room: Rect, measure: MeasureText): FittedChip[] {
   const lay = (
     chips: readonly PlacardChip[], { size, h, named }: typeof PLACARD_CHIP_STYLES[number],
@@ -429,7 +430,7 @@ function fitChips(all: readonly PlacardChip[], room: Rect, measure: MeasureText)
     const laid: FittedChip[] = [];
     for (const chip of chips) {
       const label = named ? chip.label : chip.short ?? chip.label;
-      const wanted = Math.round(measure(label, chipStyle(size, chip.ink))) + 2 * PLACARD_CHIP_PAD;
+      const wanted = Math.ceil(measure(label, chipStyle(size, chip.ink))) + 2 * PLACARD_CHIP_PAD;
       if (named && wanted > room.w) return undefined;
       const w = Math.min(wanted, room.w);
       if (d > 0 && d + w > room.w) { d = 0; v += h + PLACARD_CHIP_GAP; }

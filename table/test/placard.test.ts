@@ -35,6 +35,7 @@ function table(state: GameState, prompt?: PromptStoreState, face?: Texture, worl
     pointer?: Point;
     handleFeltTap(e: unknown): void;
     dropTargetAt(p: Point, sourceId: Id): Id | undefined;
+    seatPoint(playerId: Id, state: GameState): Point | undefined;
   };
   const seat = (id: Id): SeatLayout => seatLayouts(state).find(s => s.player.id === id)!;
   const toScreen = (p: Point): Point => inner.world.toScreen(p);
@@ -156,6 +157,12 @@ describe('the placards', () => {
     t.settle();
     expect(t.placard('p2')).toMatchObject({ chips: ['7'], commander: ['0', '0', '0'] });
     expect(t.shapesOn('p2').map(s => s.fill?.color)).toContain(DARK_RED);
+  });
+
+  it('write a chip that fits at the size of its style', () => {
+    const t = table(seated({ p2: { counters: [{ name: 'poison', count: 3 }, { name: 'energy', count: 12 }] } }));
+    // Both texts are a part of a pixel wider than a whole number.
+    expect(['poison', 'energy'].map(name => t.label(`p2:placard:${name}`)!.style.fontSize)).toEqual([28, 28]);
   });
 
   it('count the chips that do not fit', () => {
@@ -310,7 +317,8 @@ describe('a player as a target', () => {
   });
 
   it('is picked anywhere on the placard, which is the mark for what points at them', () => {
-    const t = table(seated(), targeting('p1', 'p2', 'p3', 'p4'));
+    const state = seated();
+    const t = table(state, targeting('p1', 'p2', 'p3', 'p4'));
     const onObjectClick = vi.fn();
     Object.assign(t.scene, { onObjectClick });
     for (const id of ['p1', 'p2', 'p3', 'p4']) {
@@ -320,6 +328,7 @@ describe('a player as a target', () => {
         expect(onObjectClick.mock.lastCall).toEqual([id]);
         expect(t.inner.dropTargetAt(t.toScreen(p), 'x')).toBe(id);
       }
+      expect(t.inner.seatPoint(id, state)).toEqual({ x: x + w / 2, y: y + h / 2 });
     }
     expect(onObjectClick).toHaveBeenCalledTimes(16);
   });

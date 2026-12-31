@@ -79,7 +79,9 @@ const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate 
 const INNER_GAP = 20;            // pile column → board rows
 export const HAND_GAP = 20;      // nameplate → opponent hand fan
 const PLATE_GAP = 10;            // a tapped land in the last row → the nameplate, at least
-const PLATE_RAIL_ROOM = 22;      // EDGE_MARGIN → the nameplate, on its rail side
+// EDGE_MARGIN → the nameplate, on its rail side. A strip of chips was here; the room is kept
+// so that the table's height does not change without it.
+const PLATE_RAIL_ROOM = 22;
 
 // h matches the held-fan (see OPP_HAND_SCALE). The width carries the turn mark and
 // the player over their commander; life is on the placard. A long commander name is
@@ -122,7 +124,7 @@ const FELT = {
 } as const;
 /** The wooden rail the felt is inlaid into (the scene bakes it at this width).
  *  A place setting lives on the *cloth*: quadrants tile the felt, not the table
- *  top, so a pile, a nameplate never rides up onto the wood
+ *  top, so a pile or a nameplate never rides up onto the wood
  *  (reviewed 2026-08-01 — the corner pile and the plate both overlapped it). */
 export const RAIL = 58;
 /** The whole table top, rail included — the extent the camera frames and the felt
