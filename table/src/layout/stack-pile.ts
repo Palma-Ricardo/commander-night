@@ -3,7 +3,7 @@
 
 import { LYING, type Stance } from '../camera/stance';
 import type { Transform } from './types';
-import { WORLD, type SeatLayout } from './world';
+import { MIDDLE, type SeatLayout } from './world';
 
 export const STACK_CARD_SCALE = 0.62;    // the battlefield's scale: 124 × 173.6
 export const STACK_PEEK = 12;            // of each buried card, table units: about its name line
@@ -16,8 +16,8 @@ export const STACK_PILE_DEPTH = 7;       // deeper items share the last place, a
 export function pilePlace(n: number, i: number, yaw: number): Transform & { stance: Stance } {
   const depth = Math.min(n - 1 - i, STACK_PILE_DEPTH);
   return {
-    x: WORLD.w / 2,
-    y: WORLD.h / 2 - STACK_PEEK * depth * Math.cos(yaw),
+    x: MIDDLE.x,
+    y: MIDDLE.y - STACK_PEEK * depth * Math.cos(yaw),
     rotation: 0,
     scale: STACK_CARD_SCALE,
     stance: {

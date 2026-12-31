@@ -20,12 +20,15 @@ const FELT_STOPS = [0x2a3a30, 0x1e2b23, 0x17211b, 0x121a16] as const;
 const LAMP = 0xe8c07a;         // the hanging lamp's warm core
 
 // Table geometry, in world px. The felt is *inlaid* into a wooden rail (the
-// mockup's `--rail: 40px` against its 1664-wide world; ours is 2400 wide, so this
-// is the same fraction) — an edge you can see the table end at. `RAIL` itself is
-// the layout's (seat quadrants tile the cloth inside it).
+// mockup's `--rail: 40px`, in proportion to the table as it was at first) — an edge you
+// can see the table end at. `RAIL` itself is the layout's (seat quadrants tile the cloth
+// inside it).
 const TABLE_RADIUS = 38;
 const FELT_RADIUS = 18;
 const WEAVE_PITCH = 7;         // spacing of the cloth's diagonal hairlines
+/** The widest texture that every GPU takes. The table's image is that wide at most, so it has
+ *  fewer px than the table has units. */
+const WIDEST = 4096;
 
 /** A soft pool of light: concentric discs painted outside-in, since a Graphics
  *  circle is a hard-edged disc and four of those at 5% is exactly what read as
@@ -112,7 +115,9 @@ export function bakeFelt(renderer: Renderer): Texture {
   // hand because a Graphics circle is a hard-edged disc.
   feather(g, w / 2, h * 0.46, w * 0.46, LAMP, 0.15, 1.5);
 
-  const tex = renderer.generateTexture({ target: g, frame: new Rectangle(0, 0, w, h), resolution: 1 });
+  const tex = renderer.generateTexture({
+    target: g, frame: new Rectangle(0, 0, w, h), resolution: Math.min(1, WIDEST / w),
+  });
   g.destroy();
   return tex;
 }

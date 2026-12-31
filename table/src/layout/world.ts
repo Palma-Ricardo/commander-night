@@ -18,24 +18,11 @@
 import type {
   Card, CombatGroup, CommandObject, GameState, Id, Permanent, Player, Spot,
 } from '@night/core';
-import { clampToQuadrant, defaultSlot, LANDS, SPELLS, spotToWorld } from './board-rect';
+import { defaultSlot, spotToWorld } from './board-rect';
 import { cardFacing } from './facing';
 import type { ActorPlacement, PlacedActor, Point, Rect, Transform } from './types';
 
-// ── the fixed world ──────────────────────────────────────────────────────────
-
-/** The cloth's extent, in table units. A constant — never a function of the
- *  player count: short lobbies are AI-filled, so the world is always four seats. */
-const FELT = { w: 2400, h: 1520 } as const;
-/** The wooden rail the felt is inlaid into (the scene bakes it at this width).
- *  A place setting lives on the *cloth*: quadrants tile the felt, not the table
- *  top, so a pile, a nameplate or its chip strip never rides up onto the wood
- *  (reviewed 2026-08-01 — the corner pile and the plate both overlapped it). */
-export const RAIL = 58;
-/** The whole table top, rail included — the extent the camera frames and the felt
- *  texture is baked at. The cloth keeps its size and the rail is added outside it,
- *  so seat-relative geometry is unchanged by the inlay. */
-export const WORLD = { w: FELT.w + 2 * RAIL, h: FELT.h + 2 * RAIL } as const;
+// ── sizes ────────────────────────────────────────────────────────────────────
 
 const CARD_TEX = { w: 200, h: 280 } as const;   // native portrait px (hand/stack/piles/hover)
 // Battlefield permanents render as a landscape "art box" — a name bar over the art
@@ -43,14 +30,7 @@ const CARD_TEX = { w: 200, h: 280 } as const;   // native portrait px (hand/stac
 // shorter than a full card, so the board cell has its own size; the piles, the
 // stack, the opponent hand and the hover preview all stay full portrait cards.
 const ARTBOX_TEX = { w: 200, h: 184 } as const;  // native battlefield art-box px
-const BOARD_SCALE = 0.62;                        // permanents on the felt
-// Lands are drawn smaller than the rest of the place setting (Issues.txt #12).
-// They are the most numerous thing on a Commander board and the least often
-// *looked at*: since auto-mana (T10) pays costs on its own, a land is read as a
-// count of untapped symbols, not as a card you pick. At three quarters of a
-// permanent they still read — name bar, art, tap glyph — while the mana row stops
-// eating the half of the quadrant that the threats need.
-const LAND_SCALE = 0.46;
+const BOARD_SCALE = 0.62;                        // permanents on the felt, lands too
 const PILE_SCALE = 0.42;                         // piles read a touch smaller
 // The nameplate and an opponent's held fan share the rail band, so they read as
 // one strip when they are the same height: the average of what each used to be
@@ -62,21 +42,26 @@ export const OPP_HAND_SCALE = 0.225;             // an opponent's held fan (back
 // grid. The dim + tap glyph (CardActor) carry the rest of the signal.
 export const TAP_ANGLE = 28 * Math.PI / 180;
 
-const CARD_W = ARTBOX_TEX.w * BOARD_SCALE;       // 124 — battlefield cell width
-export const CARD_H = ARTBOX_TEX.h * BOARD_SCALE; // ~114 — battlefield cell height
-const LAND_W = ARTBOX_TEX.w * LAND_SCALE;        // 92 — land cell width
-const LAND_H = ARTBOX_TEX.h * LAND_SCALE;        // ~85 — land cell height
+export const CARD_W = ARTBOX_TEX.w * BOARD_SCALE; // 124 — a permanent's width
+export const CARD_H = ARTBOX_TEX.h * BOARD_SCALE; // ~114 — a permanent's height
 const PILE_H = CARD_TEX.h * PILE_SCALE;          // ~118
 // A tapped card is rotated TAP_ANGLE, so its corners reach further than half its
-// width and height from the center. The land row reserves this (not the upright
-// half) so a tapped land clears the nameplate instead of dipping into it, and a
-// card at the edge of a mat is held in by it, so tapping never moves a card.
-function tappedHalf(w: number, h: number): { w: number; h: number } {
-  const sin = Math.sin(TAP_ANGLE), cos = Math.cos(TAP_ANGLE);
-  return { w: (w / 2) * cos + (h / 2) * sin, h: (w / 2) * sin + (h / 2) * cos };
-}
-const CARD_HALF = tappedHalf(CARD_W, CARD_H);
-const LAND_HALF = tappedHalf(LAND_W, LAND_H);
+// width and height from the center: this far up and down. The nameplate keeps clear
+// of it (see PLATE_GAP), so a tapped land does not dip into the plate.
+const TAPPED_HALF_H = (CARD_W / 2) * Math.sin(TAP_ANGLE) + (CARD_H / 2) * Math.cos(TAP_ANGLE);
+
+// ── a mat's board ────────────────────────────────────────────────────────────
+// A grid of cells, each a card and its gap, moved over in steps of a tile.
+
+export const TILE_W = 28;
+export const TILE_H = 32;
+export const CELL_W = 5 * TILE_W;                // 140 — a card's cell, the gap beside it included
+export const CELL_H = 4 * TILE_H;                // 128
+export const BOARD_COLS = 16;
+export const BOARD_ROWS = 8;                     // permanents from the gap, then lands at the rail
+const BOARD = { w: BOARD_COLS * CELL_W, h: BOARD_ROWS * CELL_H } as const;
+/** From the near boards to the far ones, across the table's horizontal center line. */
+export const CENTER_GAP = 4 * CELL_H;
 
 // An aura/equipment is not a permanent of its own on the felt: it is tucked under
 // the thing it enchants, offset just enough for its name bar to show past the
@@ -86,13 +71,13 @@ const LAND_HALF = tappedHalf(LAND_W, LAND_H);
 const ATTACH_PEEK = 24;          // per-attachment step past the host's top edge
 const ATTACH_SIDE = 10;          // per-attachment lateral step
 
-const GAP = 18;                  // between cards in a battlefield row
-const SEAM_MARGIN = 46;          // felt centre → first (spells) row
-const SIDE_MARGIN = 42;          // quadrant edge → row (non-pile side)
+const GAP = 18;                  // between cards in a battle lane
+const INNER_CARDS_APART = 180;   // the innermost cards of a left and a right mat, across the vertical seam
+const SIDE_MARGIN = INNER_CARDS_APART / 2 - (CELL_W - CARD_W) / 2;   // vertical seam → board
 const EDGE_MARGIN = 30;          // outer felt edge → pile column / nameplate band
 const INNER_GAP = 20;            // pile column → board rows
 export const HAND_GAP = 20;      // nameplate → opponent hand fan
-const LAND_GAP = 10;             // clear gap between the (tapped-aware) land row and the nameplate
+const PLATE_GAP = 10;            // a tapped land in the last row → the nameplate, at least
 // The seat-chip strip (energy and other counters) hangs on the rail side of the
 // plate — TableScene draws it 18 tall, 2 clear — so the band reserves it whether
 // or not a seat has chips today: a plate that moved when someone got
@@ -104,7 +89,7 @@ const CHIP_ROOM = 22;
 // cut to fit (`maxWidth`).
 export const NAMEPLATE = { w: 200, h: 63 } as const;
 /** A seat's life placard, in its quadrant's corner at the table center. It fits
- *  the two zones already kept clear there: SEAM_MARGIN and CORNER_CLEAR. */
+ *  two zones kept clear there: half the CENTER_GAP and CORNER_CLEAR. */
 export const PLACARD = { w: 172, h: 38 } as const;
 export const PLACARD_GAP = 4;    // placard → each of the two seams
 export const MAT_INSET = 8;      // quadrant edge → the mat's outline
@@ -121,6 +106,41 @@ const PILE_LABEL_GAP = 24;       // pile bottom → its count label baseline
 const PILE_STEP_AWAY = 2.2;      // world px per card toward the far edge (recession)
 const PILE_STEP_OUT = 1.6;       // world px per card outward (the visible thickness peek)
 const PILE_DEPTH_MAX = 7;        // cards past this share the top slot (label carries true size)
+
+// ── the fixed world ──────────────────────────────────────────────────────────
+
+/** From the side of a quadrant to its board, past the pile column. The first cell's gap is
+ *  part of the room between the two. */
+const PILE_SIDE = EDGE_MARGIN + PILE_W + INNER_GAP - (CELL_W - CARD_W) / 2;
+/** From the rail to the board: the nameplate with its chips, beside which an opponent's hand
+ *  is held, and room for the tapped lands that reach out of their cells toward it. */
+const RAIL_BAND = EDGE_MARGIN + CHIP_ROOM + NAMEPLATE.h + PLATE_GAP + Math.ceil(TAPPED_HALF_H - CELL_H / 2);
+
+/** The cloth's extent, in table units: two by two quadrants, each half the gap, a board and
+ *  what lies around it. A constant — never a function of the player count: short lobbies are
+ *  AI-filled, so the world is always four seats. */
+const FELT = {
+  w: 2 * (PILE_SIDE + BOARD.w + SIDE_MARGIN),
+  h: 2 * (CENTER_GAP / 2 + BOARD.h + RAIL_BAND),
+} as const;
+/** The wooden rail the felt is inlaid into (the scene bakes it at this width).
+ *  A place setting lives on the *cloth*: quadrants tile the felt, not the table
+ *  top, so a pile, a nameplate or its chip strip never rides up onto the wood
+ *  (reviewed 2026-08-01 — the corner pile and the plate both overlapped it). */
+export const RAIL = 58;
+/** The whole table top, rail included — the extent the camera frames and the felt
+ *  texture is baked at. */
+export const WORLD = { w: FELT.w + 2 * RAIL, h: FELT.h + 2 * RAIL } as const;
+/** The table's center. */
+export const MIDDLE: Point = { x: WORLD.w / 2, y: WORLD.h / 2 };
+/** How much wider the table is than the one the camera's distances and speeds were chosen
+ *  at, by eye: they grow with it, so that it looks and handles the same. */
+export const TABLE_GROWTH = WORLD.w / 2516;
+
+/** The strip between the near boards and the far ones, the table's full width. */
+export const gapRect = (): Rect => ({ x: 0, y: MIDDLE.y - CENTER_GAP / 2, w: WORLD.w, h: CENTER_GAP });
+
+// ── piles and hands ──────────────────────────────────────────────────────────
 
 export type PileZone = 'library' | 'graveyard' | 'exile' | 'command';
 export const PILE_FOOTPRINT = { w: PILE_W, h: CARD_TEX.h * PILE_SCALE } as const;
@@ -165,7 +185,7 @@ export function opponentHandHalfWidth(n: number): number {
 
 // ── seat → quadrant ──────────────────────────────────────────────────────────
 
-interface Corner { left: boolean; bottom: boolean }
+export interface Corner { left: boolean; bottom: boolean }
 
 // Display index (0 = you) → quadrant corner, per the §7.2 mockup.
 // Design §7.2: "you are bottom-left, and turn order runs clockwise from there."
@@ -174,7 +194,7 @@ interface Corner { left: boolean; bottom: boolean }
 // counter-clockwise until 2026-07-30 (Issues.txt #17): the seat after you sat to
 // your right on screen while the log said they followed you, so the compass and
 // the 1–4 keys ran against the direction play actually moved.
-const CORNER_BY_DISPLAY: Corner[] = [
+export const CORNER_BY_DISPLAY: readonly Corner[] = [
   { left: true, bottom: true },    // 0 you        — bottom-left
   { left: true, bottom: false },   // 1 next       — top-left
   { left: false, bottom: false },  // 2 across     — top-right
@@ -191,9 +211,7 @@ export interface SeatLayout {
   mat: Rect;                       // the quadrant inset by MAT_INSET on every side
   placard: Rect;                   // the life placard, in the center corner
   out: 1 | -1;                     // sign from the seam toward the outer edge (y)
-  boardTopY: number;               // centre-y of the seam-nearest permanent row
-  landRowY: number;                // centre-y of the rail-most land row (lands sit here)
-  columns: { x: number; w: number };  // the run the default grid's columns fill
+  board: Rect;                     // where permanents lie: BOARD_COLS × BOARD_ROWS cells
   bandY: number;                   // centre-y of the nameplate + pile band
   nameplate: Rect;
   piles: Record<PileZone, Point>;  // pile anchor centres
@@ -248,7 +266,6 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   const q = quadrantRect(corner);
   const out: 1 | -1 = corner.bottom ? 1 : -1;
 
-  const seamEdge = corner.bottom ? q.y : q.y + q.h;        // felt-centre side
   const outerEdge = corner.bottom ? q.y + q.h : q.y;       // rail side
 
   const mat: Rect = {
@@ -262,17 +279,11 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   };
 
   // Piles are a vertical column at the outer horizontal elbow (§7.2 ".zones"); the
-  // board rows inset past it so cards never collide with the stacks.
-  const boardInset = EDGE_MARGIN + PILE_W + INNER_GAP;
-  const boardLeftX = q.x + (corner.left ? boardInset : SIDE_MARGIN);
-  const boardRightX = q.x + q.w - (corner.left ? SIDE_MARGIN : boardInset);
-
-  const boardTopY = seamEdge + out * (SEAM_MARGIN + CARD_H / 2);
-  // Columns fill from the zones' side. Half a gap of margin on the first, so its
-  // cards start at the inset; right slots mirror left ones.
-  const columnsW = SPELLS.columns * (CARD_W + GAP);
-  const columns = {
-    x: corner.left ? boardLeftX - GAP / 2 : boardRightX + GAP / 2 - columnsW, w: columnsW,
+  // board is inset past it so cards never collide with the stacks.
+  const board: Rect = {
+    x: corner.left ? q.x + PILE_SIDE : q.x + q.w - PILE_SIDE - BOARD.w,
+    y: corner.bottom ? q.y + CENTER_GAP / 2 : q.y + q.h - CENTER_GAP / 2 - BOARD.h,
+    ...BOARD,
   };
 
   // The pile column, anchored at the player's outer corner. Far seats mirror the
@@ -304,12 +315,9 @@ function seatGeometry(display: number, player: Player): SeatLayout {
   // strip, which hangs off its rail side and is what actually reaches furthest
   // out. The fan sits beside the nameplate.
   const bandY = outerEdge - out * (EDGE_MARGIN + CHIP_ROOM + NAMEPLATE.h / 2);
-  // Lands are the back row of the place setting — pinned to the rail, just inboard
-  // of the nameplate band (§7.2). Permanents fill forward from the seam; lands fill
-  // back from here, so your mana sits in front of you and your threats face the
-  // contested centre. Overflow wraps toward the seam (board-rect.ts).
-  const landRowY = bandY - out * (NAMEPLATE.h / 2 + LAND_GAP + LAND_HALF.h);
-  const nameX = corner.left ? boardLeftX : boardRightX - NAMEPLATE.w;
+  // Its outer end is where the outermost cards of the board start.
+  const cardInset = (CELL_W - CARD_W) / 2;
+  const nameX = corner.left ? board.x + cardInset : board.x + board.w - cardInset - NAMEPLATE.w;
   const nameplate: Rect = { x: nameX, y: bandY - NAMEPLATE.h / 2, w: NAMEPLATE.w, h: NAMEPLATE.h };
   const handHalf = opponentHandHalfWidth(player.handSize);
   const handFan: Point = corner.left
@@ -318,7 +326,7 @@ function seatGeometry(display: number, player: Player): SeatLayout {
 
   return {
     display, player, corner, quadrant: q, mat, placard, out,
-    boardTopY, landRowY, columns, bandY, nameplate,
+    board, bandY, nameplate,
     piles, handFan,
   };
 }
@@ -417,14 +425,10 @@ function placeAttachments(
   if (kids === undefined) return;
   const cos = Math.cos(t.rotation + facing);
   const sin = Math.sin(t.rotation + facing);
-  // The peek is "just past the host's name bar", so it is a fraction of the host,
-  // not a fixed distance: on a small land row (#12) a constant step would shove an
-  // aura a whole card clear of what it enchants.
-  const k = t.scale / BOARD_SCALE;
   for (let i = kids.length - 1; i >= 0; i--) {
     const kid = kids[i]!;
-    const dx = ATTACH_SIDE * k * (i + 1);
-    const dy = -ATTACH_PEEK * k * (i + 1);
+    const dx = ATTACH_SIDE * (i + 1);
+    const dy = -ATTACH_PEEK * (i + 1);
     const kt: Transform = {
       x: t.x + dx * cos - dy * sin,
       y: t.y + dx * sin + dy * cos,
@@ -467,7 +471,7 @@ function placePermanent(
  *  attacks, and it has to march to a battle lane from somewhere that reads as the
  *  front line. `types` is the permanent's live type line (XMage's PermanentView
  *  reports post-effect types), so this flips both ways on its own. It decides the
- *  size a card is drawn at, and its default row when it has no spot. */
+ *  default row of a card that has no spot. */
 function inLandRow(p: Permanent): boolean {
   return p.types.includes('LAND') && !p.types.includes('CREATURE');
 }
@@ -483,9 +487,9 @@ function layoutBoard(
 ): void {
   const bf = seat.player.battlefield.filter(p => !att.nested.has(p.id));
   const cursed = att.onPlayer.get(seat.player.id) ?? [];
-  for (const { row, perms, scale, half } of [
-    { row: SPELLS, perms: [...bf.filter(p => !inLandRow(p)), ...cursed], scale: BOARD_SCALE, half: CARD_HALF },
-    { row: LANDS, perms: bf.filter(inLandRow), scale: LAND_SCALE, half: LAND_HALF },
+  for (const { lands, perms } of [
+    { lands: false, perms: [...bf.filter(p => !inLandRow(p)), ...cursed] },
+    { lands: true, perms: bf.filter(inLandRow) },
   ]) {
     const spotOf = (p: Permanent): Spot | undefined => {
       const spot = att.nested.has(p.id) ? undefined : spots[p.id];
@@ -495,13 +499,12 @@ function layoutBoard(
     for (const perm of perms) {
       let spot = spotOf(perm);
       if (spot === undefined) {
-        spot = { seat: seat.player.id, ...defaultSlot(row, taken) };
+        spot = { seat: seat.player.id, ...defaultSlot(lands, taken) };
         taken.push(spot);
       }
       if (inCombat.has(perm.id)) continue;
-      const mat = seats.find(s => s.player.id === spot.seat)!;
-      const at = clampToQuadrant(mat.quadrant, spotToWorld(seats, spot)!, half);
-      placePermanent(seat, perm, { ...at, rotation: perm.tapped ? TAP_ANGLE : 0, scale }, att, out);
+      const at = spotToWorld(seats, spot)!;
+      placePermanent(seat, perm, { ...at, rotation: perm.tapped ? TAP_ANGLE : 0, scale: BOARD_SCALE }, att, out);
     }
   }
 }
@@ -610,8 +613,7 @@ function layoutCombat(
   // Seam lanes centre their line-up on the border segment their quadrant owns
   // (rail margin at one end, the corner-clear zone at the other); the corner
   // lane fans about the corner itself.
-  const centreX = WORLD.w / 2;
-  const centreY = WORLD.h / 2;
+  const { x: centreX, y: centreY } = MIDDLE;
   for (const lane of lanes.values()) {
     const seat = lane.seat;
     const q = seat.quadrant;

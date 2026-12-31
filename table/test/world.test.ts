@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CARD_H, displaySeats, HAND_GAP, layoutWorld, MAT_INSET, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
-  PLACARD, PLACARD_GAP, RAIL, seatLayouts, seatOfPlayer, seatQuadrantRect, WORLD,
+  CARD_H, CARD_W, CENTER_GAP, displaySeats, HAND_GAP, layoutWorld, MAT_INSET, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth,
+  PLACARD, PLACARD_GAP, RAIL, seatLayouts, seatOfPlayer, seatQuadrantRect, TAP_ANGLE, WORLD,
+  type SeatLayout,
 } from '../src/layout/world';
 import type { Card, GameState, Id, Permanent, Spot } from '@night/core';
-import { boardRect, slot, SPELLS, spotToWorld } from '../src/layout/board-rect';
+import { boardRect, slot, spotToWorld } from '../src/layout/board-rect';
 import type { PlacedActor, Point } from '../src/layout/types';
 import { cid, fourSeats, mkCard, mkCreature, mkLand, mkPerm, mkPlayer, mkState } from './helpers';
 
 const byKey = (placed: PlacedActor[]): Map<string, PlacedActor> => new Map(placed.map(p => [p.key, p]));
+/** The default grid's first cell for a permanent, or a land, of `seat`: its center's y. */
+const rowY = (seat: SeatLayout, lands: boolean): number =>
+  spotToWorld([seat], { seat: seat.player.id, ...slot(lands, 0) })!.y;
 const inRect = (p: PlacedActor, r: { x: number; y: number; w: number; h: number }, pad = 0): boolean =>
   p.placement.x >= r.x - pad && p.placement.x <= r.x + r.w + pad &&
   p.placement.y >= r.y - pad && p.placement.y <= r.y + r.h + pad;
@@ -201,13 +205,13 @@ describe('layoutWorld', () => {
     const seat = seatLayouts(mkState([you], 'p1'))[0]!;
     const placed = layoutWorld(mkState([you], 'p1'), {});
     const lands = placed.filter(p => p.placement.zone === 'battlefield' && p.card?.types.includes('LAND'));
-    // The land row sits at the seat's rail-most land anchor, not tucked up behind
+    // The land row is the board's last, at the rail, not tucked up behind
     // the spells — so it is pinned to the bottom regardless of how few spells there are.
-    for (const l of lands) expect(l.placement.y).toBeCloseTo(seat.landRowY, 5);
-    expect(seat.landRowY).toBeGreaterThan(seat.boardTopY);   // rail is below the seam for you
+    for (const l of lands) expect(l.placement.y).toBeCloseTo(rowY(seat, true), 5);
+    expect(rowY(seat, true)).toBeGreaterThan(rowY(seat, false));   // rail is below the seam for you
   });
 
-  it('draws lands smaller than spells (#12)', () => {
+  it('draws lands the size of spells', () => {
     const you = mkPlayer('p1', 'You', {
       human: true,
       battlefield: [mkPerm('p1', mkCreature('A')), mkPerm('p1', mkLand('L1'))],
@@ -216,26 +220,24 @@ describe('layoutWorld', () => {
     const placed = layoutWorld(state, {});
     const spell = placed.find(p => p.card?.name === 'A')!;
     const land = placed.find(p => p.card?.name === 'L1')!;
-    expect(land.placement.scale).toBeLessThan(spell.placement.scale);
+    expect(land.placement.scale).toBe(spell.placement.scale);
   });
 
-  it('a small land row still clears the nameplate when every land is tapped', () => {
-    // The row is pinned by the reach of a *tapped* card's lowest corner, which
-    // shrank with the cards — it must hug the rail, not float where the big row sat.
-    const lands = Array.from({ length: 5 },
-      (_, i) => ({ ...mkPerm('p1', mkLand(`L${i}`)), tapped: true }));
-    const you = mkPlayer('p1', 'You', { human: true, battlefield: lands });
-    const state = mkState([you], 'p1');
-    const seat = seatLayouts(state)[0]!;
-    const placed = layoutWorld(state, {}).filter(p => p.card?.types.includes('LAND'));
-    const cardH = 184 * placed[0]!.placement.scale;
-    const cardW = 200 * placed[0]!.placement.scale;
-    const reach = (cardW / 2) * Math.sin(28 * Math.PI / 180) + (cardH / 2) * Math.cos(28 * Math.PI / 180);
-    for (const l of placed) {
-      expect(l.placement.y + reach).toBeLessThanOrEqual(seat.nameplate.y + 0.5);
+  it('the land row clears the nameplate when every land is tapped, at any seat', () => {
+    // A tapped card's lowest corner reaches past its cell, toward the plate.
+    const state = fourSeats();
+    for (const p of state.players) {
+      p.battlefield = Array.from({ length: 16 }, (_, i) => ({ ...mkPerm(p.id, mkLand(`L${i}`)), tapped: true }));
     }
-    // ...and it does hug it — within the gap, not half a quadrant clear of it.
-    expect(seat.nameplate.y - (seat.landRowY + reach)).toBeLessThan(24);
+    const placed = layoutWorld(state, {}).filter(p => p.placement.zone === 'battlefield');
+    const reach = (CARD_W / 2) * Math.sin(TAP_ANGLE) + (CARD_H / 2) * Math.cos(TAP_ANGLE);
+    for (const { player, nameplate: n, corner } of seatLayouts(state)) {
+      for (const { placement: { y } } of placed.filter(p => p.placement.ownerId === player.id)) {
+        const clear = corner.bottom ? n.y - (y + reach) : y - reach - (n.y + n.h);
+        expect(clear).toBeGreaterThanOrEqual(10);
+        expect(clear).toBeLessThan(12);   // ...and is no farther from it than that
+      }
+    }
   });
 
   it('moves an animated land up to the creature rows, and home again when it wears off', () => {
@@ -258,12 +260,12 @@ describe('layoutWorld', () => {
       pl.find(p => p.placement.zone === 'battlefield' && p.card?.id === id)!.placement.y;
 
     const awake = layoutWorld(mkState([board(animated)], 'p1'), {});
-    expect(yOf(awake, 'awoken')).toBeCloseTo(seat.boardTopY, 5);      // with the creatures
-    expect(yOf(awake, 'plain-land')).toBeCloseTo(seat.landRowY, 5);   // the plain land stays put
+    expect(yOf(awake, 'awoken')).toBeCloseTo(rowY(seat, false), 5);      // with the creatures
+    expect(yOf(awake, 'plain-land')).toBeCloseTo(rowY(seat, true), 5);   // the plain land stays put
 
     // Same permanent, animation ended: the type line is back to LAND, so is the card.
     const asleep = layoutWorld(mkState([board(dormant)], 'p1'), {});
-    expect(yOf(asleep, 'awoken')).toBeCloseTo(seat.landRowY, 5);
+    expect(yOf(asleep, 'awoken')).toBeCloseTo(rowY(seat, true), 5);
   });
 
   it('handles a crowded board (20 permanents) with no collisions', () => {
@@ -317,13 +319,13 @@ describe('card spots (protocol §10.2)', () => {
     const placed = layoutWorld(alone(...forests), {}).filter(p => p.placement.zone === 'battlefield');
     expect(placed.map(p => p.key).sort()).toEqual(forests.map(f => f.id).sort());
     const xs = placed.map(p => p.placement.x).sort((a, b) => a - b);
-    for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThan(92);   // a land's width
+    for (let i = 1; i < xs.length; i++) expect(xs[i]! - xs[i - 1]!).toBeGreaterThan(CARD_W);
   });
 
   it('a card lies at its spot, and stays there when another leaves', () => {
     const [a, b, c] = ['A', 'B', 'C'].map(n => mkPerm('p1', mkCreature(n))) as [Permanent, Permanent, Permanent];
     const spots: Record<Id, Spot> = {
-      [a.id]: { seat: 'p1', ...slot(SPELLS, 0) }, [b.id]: { seat: 'p1', ...slot(SPELLS, 1) },
+      [a.id]: { seat: 'p1', ...slot(false, 0) }, [b.id]: { seat: 'p1', ...slot(false, 1) },
       [c.id]: { seat: 'p1', u: 0.4, v: 0.55 },
     };
     const before = layoutWorld(alone(a, b, c), spots);
@@ -337,10 +339,10 @@ describe('card spots (protocol §10.2)', () => {
     const a = mkPerm('p1', mkCreature('A'));
     const b = mkPerm('p1', mkCreature('B'));
     const state = alone(b, a);
-    const placed = layoutWorld(state, { [a.id]: { seat: 'p1', ...slot(SPELLS, 0) } });
-    expect(at(placed, b.id)).toEqual(mine(state, slot(SPELLS, 1)));
+    const placed = layoutWorld(state, { [a.id]: { seat: 'p1', ...slot(false, 0) } });
+    expect(at(placed, b.id)).toEqual(mine(state, slot(false, 1)));
     expect(at(layoutWorld(state, { [a.id]: { seat: 'gone', u: 0.5, v: 0.5 } }), a.id))
-      .toEqual(mine(state, slot(SPELLS, 1)));
+      .toEqual(mine(state, slot(false, 1)));
   });
 
   it('a card at the very edge of the board stays whole on its own mat', () => {
@@ -384,9 +386,9 @@ describe('card spots (protocol §10.2)', () => {
       mkPlayer('p1', 'You', { human: true, battlefield: [curse] }), mkPlayer('p2', 'Ana', { battlefield: [bear] }),
     ], 'p1');
     const placed = layoutWorld(state, {
-      [bear.id]: { seat: 'p2', ...slot(SPELLS, 0) }, [curse.id]: { seat: 'p1', u: 0.5, v: 0.5 },
+      [bear.id]: { seat: 'p2', ...slot(false, 0) }, [curse.id]: { seat: 'p1', u: 0.5, v: 0.5 },
     });
-    expect(at(placed, curse.id)).toEqual(mine(state, slot(SPELLS, 1), 'p2'));
+    expect(at(placed, curse.id)).toEqual(mine(state, slot(false, 1), 'p2'));
   });
 
   it('an attacker leaves its spot for the lane, and is back at it after combat', () => {
@@ -448,18 +450,16 @@ describe('table dressing: placards, mats and the nameplate (E3b)', () => {
     for (const seat of seats) {
       const p = seat.placard;
       const farEdge = seat.corner.bottom ? p.y + p.h : p.y;
-      const rowEdge = seat.boardTopY - seat.out * (CARD_H / 2);
+      const rowEdge = rowY(seat, false) - seat.out * (CARD_H / 2);
       expect(Math.abs(farEdge - center.y)).toBeLessThan(Math.abs(rowEdge - center.y));
-      // the row is on the board, so this is the board's own first row
       const board = boardRect(seat);
-      expect(seat.boardTopY).toBeGreaterThan(board.y);
-      expect(seat.boardTopY).toBeLessThan(board.y + board.h);
+      expect(p.y + p.h <= board.y || p.y >= board.y + board.h).toBe(true);
     }
   });
 
   it('fits the two zones kept clear at the center corner', () => {
     expect(PLACARD.w + PLACARD_GAP).toBeLessThanOrEqual(180);   // CORNER_CLEAR
-    expect(PLACARD.h + PLACARD_GAP).toBeLessThanOrEqual(46);    // SEAM_MARGIN
+    expect(PLACARD.h + PLACARD_GAP).toBeLessThanOrEqual(CENTER_GAP / 2);
   });
 
   it('insets each mat from its quadrant, so neighbors\u2019 mats are apart', () => {

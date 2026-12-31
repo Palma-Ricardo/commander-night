@@ -35,7 +35,7 @@ import { quadBounds } from '../render/world/geometry';
 import type { WorldHit, WorldRenderer } from '../render/world/WorldRenderer';
 import { startApp, StartError, startWorld3D, type StartFailure } from '../render/world3d/load';
 import {
-  layoutWorld, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, WORLD, type PileZone, type SeatLayout,
+  layoutWorld, MIDDLE, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, type PileZone, type SeatLayout,
 } from '../layout/world';
 import { worldToSpot } from '../layout/board-rect';
 import { cardFacing, seatFacing } from '../layout/facing';
@@ -1104,7 +1104,7 @@ export class TableScene implements DirectorSink {
    *  to arrival; particles are spawned into the effects layer at world anchors. */
   private playJuice(to: GameState, events: readonly GameEvent[], duration: number): void {
     const me = to.me?.playerId;
-    const stack = { x: WORLD.w / 2, y: WORLD.h / 2 };   // the pile, where trigger ghosts and ribbons go
+    const stack = MIDDLE;   // the pile, where trigger ghosts and ribbons go
     let untapIdx = 0;
     for (const e of events) {
       switch (e.k) {
@@ -1687,7 +1687,7 @@ export class TableScene implements DirectorSink {
     const pile = ORIGIN_PILE[zone];
     if (pile !== undefined) return seat.piles[pile];
     if (zone === 'hand') return seat.handFan;
-    if (zone === 'stack') return { x: WORLD.w / 2, y: WORLD.h / 2 };
+    if (zone === 'stack') return MIDDLE;
     return undefined;
   }
 

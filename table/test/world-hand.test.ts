@@ -6,7 +6,7 @@ import { camera, seatView, TABLE_VIEW, type CameraView } from '../src/camera/cam
 import { basis, poseOf, project, seatPose, type CameraPose, type Vec3 } from '../src/camera/pose';
 import { corners, hitCard, type Placed } from '../src/camera/stance';
 import { layoutHandFan, layoutScreen } from '../src/layout/screen';
-import { HAND_TILT, handTilt, rowXOf, worldHandPlace } from '../src/layout/world-hand';
+import { HAND_TILT, handTilt, rowXOf, worldHandPlace, WORLD_HAND } from '../src/layout/world-hand';
 import { seatLayouts, WORLD } from '../src/layout/world';
 import { fourSeats, mkCard } from './helpers';
 
@@ -30,10 +30,11 @@ const placed = ({ x, y, rotation, scale, stance }: Place): Placed =>
 const all = (cards: Place[]): Vec3[] => cards.flatMap(c => corners(placed(c)));
 
 describe('the fan’s place', () => {
-  it.each([[3, 602.2, 713.8], [7, 490.6, 825.4], [12, 351.1, 964.9]])('%i cards are spread about the mat’s middle', (n, first, last) => {
-    const { cards } = hand(n, 15 * RAD);
+  it.each([[3, 55.8], [7, 167.4], [12, 306.9]])('%i cards are spread about the mat’s middle', (n, reach) => {
+    const { cards, seat } = hand(n, 15 * RAD);
+    const first = seat.mat.x + seat.mat.w / 2 - reach;
     cards.forEach((c, i) => {
-      expect(Math.abs(c.x - (first + i * (last - first) / (n - 1)))).toBeLessThan(0.1);
+      expect(Math.abs(c.x - (first + i * 2 * reach / (n - 1)))).toBeLessThan(0.1);
       expect(c.scale).toBe(0.45);
       expect(c.stance.yaw).toBe(0);
     });
@@ -41,10 +42,10 @@ describe('the fan’s place', () => {
   });
 
   it('bows and turns in the fan’s own plane, as the row does', () => {
-    const { cards, row } = hand(3, 15 * RAD);
+    const { cards, row, seat } = hand(3, 15 * RAD);
     expect(cards[0]!.stance.height).toBeCloseTo(73, 1);
-    expect(cards[0]!.y).toBeCloseTo(1707.5, 1);
-    expect(cards[1]).toMatchObject({ x: 658, y: 1700, rotation: 0, stance: { height: 75, yaw: 0, pitch: -75 * RAD } });
+    expect(cards[0]!.y).toBeCloseTo(WORLD_HAND.z + 7.5, 1);
+    expect(cards[1]).toMatchObject({ x: seat.mat.x + seat.mat.w / 2, y: WORLD_HAND.z, rotation: 0, stance: { height: 75, yaw: 0, pitch: -75 * RAD } });
     expect(cards.map(c => c.rotation)).toEqual(row.map(r => r.rotation));
   });
 
@@ -88,7 +89,7 @@ describe('the fan’s tilt', () => {
 
 describe('what a camera sees of it', () => {
   it.each<[string, CameraView, number]>([
-    ['the whole table', TABLE_VIEW, 712.9], ['my seat', seatView(0), 732.5], ['my neighbor’s', seatView(3), 732.5],
+    ['the whole table', TABLE_VIEW, 713.9], ['my seat', seatView(0), 733.8], ['my neighbor’s', seatView(3), 733.8],
   ])('is inside the hand band from %s', (_, view, top) => {
     const pose = poseFor(view);
     const topOf = (n: number): number =>
@@ -100,7 +101,7 @@ describe('what a camera sees of it', () => {
   it.each<[string, CameraPose]>([
     ...[1, 2].map((seat): [string, CameraPose] =>
       [`far seat ${seat}`, seatPose(camera(seatView(seat === 1 ? 3 : 0), VP), VP, Math.PI)]),
-    ['low across the table', { eye: { x: 658, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: 0.87, viewOffset: { x: 0, y: 0 } }],
+    ['low across the table', { eye: { x: 1282, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: 0.87, viewOffset: { x: 0, y: 0 } }],
   ])('is the backs from %s', (_, pose) => {
     for (const c of hand(12, handTilt(pose)).cards) {
       const { eye } = pose;
