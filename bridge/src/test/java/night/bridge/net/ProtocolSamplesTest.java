@@ -429,7 +429,7 @@ class ProtocolSamplesTest {
 
     @Test
     void tableMoveSampleDecodes() throws Exception {
-        assertEquals(new TableMove("c43", "g1", "sig-1", 0.25, 0.5, true),
+        assertEquals(new TableMove("c43", "g1", "sig-1", 0.28125, 0.5, true),
                 decoded("table.move.json").msg());
     }
 
@@ -441,20 +441,20 @@ class ProtocolSamplesTest {
     @Test
     void tableLayoutSampleIsReproducible() throws Exception {
         assertProduces("table.layout.json", new TableLayoutMsg("g1", List.of(
-                new CardSpot("sig-1", "p1", 0.25, 0.5),
-                new CardSpot("land-1", "p2", 0.75, 0.9))));
+                new CardSpot("sig-1", "p1", 0.28125, 0.5),
+                new CardSpot("land-1", "p2", 0.71875, 0.9375))));
     }
 
     @Test
     void tablePlacedSampleIsReproducible() throws Exception {
         assertProduces("table.placed.json", new TablePlaced("g1",
-                List.of(new CardSpot("sig-1", "p1", 0.25, 0.5)), "p1", true));
+                List.of(new CardSpot("sig-1", "p1", 0.28125, 0.5)), "p1", true));
     }
 
     @Test
     void tablePlacedOmitsAbsentByAndLive() throws Exception {
         JsonNode n = json.readTree(codec.encode(new TablePlaced("g1",
-                List.of(new CardSpot("sig-1", "p1", 0.25, 0.5)), null, null)));
+                List.of(new CardSpot("sig-1", "p1", 0.28125, 0.5)), null, null)));
         assertFalse(n.has("by"));
         assertFalse(n.has("live"));
     }

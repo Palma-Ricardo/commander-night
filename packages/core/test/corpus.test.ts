@@ -17,7 +17,8 @@ import type { CommandContext } from '../src/protocol/commands';
 import type { ClientMsg } from '../src/protocol/protocol';
 
 const samplesDir = fileURLToPath(new URL('../../../docs/protocol/samples/', import.meta.url));
-const files = fs.readdirSync(samplesDir).filter(f => f.endsWith('.json')).sort();
+// grid.json is no message but the grid's shared values (test/grid.test.ts).
+const files = fs.readdirSync(samplesDir).filter(f => f.endsWith('.json') && f !== 'grid.json').sort();
 
 const SERVER_TYPES = new Set([
   'session.welcome', 'ack', 'error', 'lobby.state',
@@ -50,7 +51,7 @@ const builders: Record<string, (c: CommandContext) => ClientMsg> = {
   'table.ping.card.json': c => cmd.tablePing(c, { gameId: 'g1', target: { card: 'sig-1' } }),
   'table.ping.point.json': c => cmd.tablePing(c, { gameId: 'g1', target: { seat: 'p2', u: 0.25, v: 0.5 } }),
 
-  'table.move.json': c => cmd.tableMove(c, { gameId: 'g1', card: 'sig-1', u: 0.25, v: 0.5, final: true }),
+  'table.move.json': c => cmd.tableMove(c, { gameId: 'g1', card: 'sig-1', u: 0.28125, v: 0.5, final: true }),
   'table.tidy.json': c => cmd.tableTidy(c, { gameId: 'g1' }),
 
   'game.answer.confirm.json': c => cmd.gameAnswer(c, {

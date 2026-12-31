@@ -2,7 +2,7 @@
   "t": "table.layout",
   "gameId": "g1",
   "spots": [
-    { "card": "sig-1", "seat": "p1", "u": 0.25, "v": 0.5 },
-    { "card": "land-1", "seat": "p2", "u": 0.75, "v": 0.9 }
+    { "card": "sig-1", "seat": "p1", "u": 0.28125, "v": 0.5 },
+    { "card": "land-1", "seat": "p2", "u": 0.71875, "v": 0.9375 }
   ]
 }

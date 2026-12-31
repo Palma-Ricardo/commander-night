@@ -242,10 +242,12 @@ player changes:
 
 - A new permanent is put down at a default free spot on its controller's placemat and then
   **never moves on its own**. Cards do not reflow when a neighbor leaves or arrives.
-- Its controller can drag it anywhere on the placemat. Every client sees the drag live.
-- **Tidy** re-lays out all of that player's cards with today's layout rules (lands row, spells
-  row). Today's layout function survives as exactly two things: the default spot for a new card,
-  and Tidy.
+- Its controller can drag it anywhere on the placemat. Every client sees the drag live. Positions
+  follow a grid (2026-12-30, Round 2 of the follow-ups; protocol §10.2): the board is 16 by 8 cards,
+  and a card moves in steps of a fifth of its cell across and a quarter of it up and down.
+- **Tidy** re-lays out all of that player's cards with today's layout rules: permanents in 6 rows of
+  16 from the center, lands in 2 rows of 16 from the rail, closer together when there are more.
+  Today's layout function survives as exactly two things: the default spot for a new card, and Tidy.
 - Attackers still step forward during combat and return to their own spot afterwards **(call)**.
 - **Prompts always win** (Ricardo, 2026-12-28). A drag moves a card only when nothing is
   happening: the player has no prompt, or only a plain priority prompt with an empty stack

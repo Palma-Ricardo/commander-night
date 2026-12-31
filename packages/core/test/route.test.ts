@@ -320,7 +320,7 @@ describe('route', () => {
     route(sample('table.layout.json'), ctx);
     expect(stores.spots.getState()).toEqual({
       gameId: 'g1',
-      spots: { 'sig-1': { seat: 'p1', u: 0.25, v: 0.5 }, 'land-1': { seat: 'p2', u: 0.75, v: 0.9 } },
+      spots: { 'sig-1': { seat: 'p1', u: 0.28125, v: 0.5 }, 'land-1': { seat: 'p2', u: 0.71875, v: 0.9375 } },
     });
   });
 
@@ -349,7 +349,7 @@ describe('route', () => {
       spots: [{ card: 'land-1', seat: 'p2', u: 0.1, v: 0.2 }, { card: 'new-1', seat: 'p1', u: 0.3, v: 0.4 }],
     }, ctx);
     expect(stores.spots.getState().spots).toEqual({
-      'sig-1': { seat: 'p1', u: 0.25, v: 0.5 },
+      'sig-1': { seat: 'p1', u: 0.28125, v: 0.5 },
       'land-1': { seat: 'p2', u: 0.1, v: 0.2 },
       'new-1': { seat: 'p1', u: 0.3, v: 0.4 },
     });
