@@ -296,7 +296,9 @@ at most one pending prompt; bridge-monotonic `promptId`; answers fenced by `prom
   card can be cast, the pump casts that one without showing which. The answer passes through the FSM
   like any prompt's, so the ask takes exactly one. Any other single choice is shown, because for an
   ability with no mana cost the picker is the only confirmation. While the seat is recovering (§5)
-  the picker is shown too, as nothing may be sent then.
+  the picker is shown too, as nothing may be sent then. A skip sent between XMage firing the picker
+  and the pump's paced answer aborts the picker, and the answer parks (§5): this needs a skip within
+  milliseconds of the click, and does what clicking the dead picker did before.
 - **Provisional kinds** (`distribute` from `GET_MULTI_AMOUNT`, `PLAY_XMANA` routing): mapped and
   implemented from source per protocol §15/§16 — 21 coverage games never fired them (structural:
   greedy bot always fills max targets, so distribution rides `chooseTargets`; X rides

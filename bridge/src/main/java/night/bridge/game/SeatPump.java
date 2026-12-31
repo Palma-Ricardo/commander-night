@@ -990,8 +990,13 @@ public final class SeatPump implements AutoCloseable {
             // like any prompt: one answer for this ask, and nothing left pending after it.
             fsm.present(prompt);
             PromptFsm.Outcome outcome = fsm.answer(prompt.promptId(), new Answer.Pick(cast));
-            log.debug("picker with only a cast answered: {} -> {}", prompt.options().getFirst().text(), outcome);
-            return;
+            if (outcome instanceof PromptFsm.Outcome.Applied) {
+                log.debug("picker with only a cast answered: {}", prompt.options().getFirst().text());
+                return;
+            }
+            // XMage still waits for this ask, so the player must get to see it.
+            log.warn("picker with only a cast not answered, showing it: {} -> {}",
+                    prompt.options().getFirst().text(), outcome);
         }
         GamePrompt emitted = prompt.emitted(store.nextSeq(), gameIdStr);
         fsm.present(emitted, requestData);
