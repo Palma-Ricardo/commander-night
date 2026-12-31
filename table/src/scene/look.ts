@@ -7,6 +7,7 @@ import {
   eyeSeeing, middleRay, orbitPivot, sameCamera, see, type CameraPose, type Seen, type Vec3,
 } from '../camera/pose';
 import type { Point, Size } from '../layout/types';
+import { TABLE_GROWTH } from '../layout/world';
 import { clampEye, type RoomBounds } from '../render/world3d/room-bounds';
 import { DRAG_SLOP_PX, PAN_OVERSHOOT, PAN_RISE_MS, PAN_SETTLE_MS } from '../tuning';
 
@@ -14,9 +15,9 @@ import { DRAG_SLOP_PX, PAN_OVERSHOOT, PAN_RISE_MS, PAN_SETTLE_MS } from '../tuni
 export const LOOK_SLOP_PX = DRAG_SLOP_PX;
 export const LOOK_RAD_PER_PX = 0.004;
 /** How fast the keys move the eye once it has got going, in table units per second. */
-export const LOOK_PAN_PER_S = 2000;
+export const LOOK_PAN_PER_S = 2000 * TABLE_GROWTH;
 /** How far a notch of the wheel moves it toward the middle of the view, in table units. */
-export const LOOK_WHEEL_STEP = 120;
+export const LOOK_WHEEL_STEP = 120 * TABLE_GROWTH;
 /** The px a classic wheel scrolls by in one notch. A finer wheel or a trackpad sends less. */
 const NOTCH_PX = 100;
 /** Px per unit of `WheelEvent.deltaY` in each `deltaMode`: px, lines, and pages, which are

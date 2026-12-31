@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { CAMERA_SWING_MS, poseOf } from '../src/camera/pose';
 import { layoutScreen } from '../src/layout/screen';
-import { handTilt } from '../src/layout/world-hand';
+import { WORLD } from '../src/layout/world';
+import { handTilt, WORLD_HAND } from '../src/layout/world-hand';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import { setHandOffset } from '../src/scene/carousel-store';
@@ -98,9 +99,11 @@ const near = (rect: ScreenAnchor | undefined, want: number[], within = 0.1): voi
 };
 
 const { fovY: FOV } = poseOf(camera(TABLE_VIEW, VP), VP);
+/** The middle of my mat, and of the fan. */
+const MAT_X = 1282;
 /** In my chair, looking down at my cards. */
-const CHAIR: ScenePose = { eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: FOV };
-const ACROSS: ScenePose = { eye: { x: 658, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: FOV };
+const CHAIR: ScenePose = { eye: { x: MAT_X, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: FOV };
+const ACROSS: ScenePose = { eye: { x: MAT_X, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: FOV };
 
 describe('the fan', () => {
   it('is the row again: one actor per card, with its rect in either', () => {
@@ -116,7 +119,7 @@ describe('the fan', () => {
       expect(t.seen(`h${i}`)).toMatchObject({ x: placement.x, y: placement.y, zone: 'hand', faceUp: true });
     }
     near(t.seen('h1').screen, box(1), 1e-6);
-    near(t.seen('h1').world, [463.6, 712.9, 510.6, 778.6]);
+    near(t.seen('h1').world, [450.0, 713.9, 474.8, 748.7]);
     expect(t.glue.handMirrors.size).toBe(3);        // mine alone
     expect(t.scene.scene().animating).toBe(false);
     expect(t.glue.handMirrors.get('h1')!.pose()).toMatchObject({ layer: 2, height: 75, facing: 0, alpha: 1 });
@@ -200,7 +203,7 @@ describe('cards that come and go', () => {
     const t = setup(2);
     t.scene.present(table(ids(3)), [move('h2', 'library', 'hand', 'draw')]);
     const mirror = t.glue.handMirrors.get('h2')!;
-    expect(mirror.pos.y).toBeLessThan(1636);           // over the felt
+    expect(mirror.pos.y).toBeLessThan(WORLD.h);          // over the felt
     expect(mirror.stanceNow.height).toBe(0);
     expect(t.seen('h2').animating).toBe(true);
     t.run(1000);
@@ -243,7 +246,7 @@ describe('a press on the fan', () => {
   it('finds the card where it is seen', () => {
     const t = setup(7);
     t.pose(CHAIR);
-    near(t.seen('h3').world, [746.4, 438.3, 853.6, 588.3]);
+    near(t.seen('h3').world, [740.8, 437.1, 859.2, 602.9]);
     const p = t.middle(t.seen('h3').world);
     expect(t.scene.scene().pickAt!(p)).toBe('h3');
     expect(t.inner.world.pick(p)).toEqual({ kind: 'card', key: 'h3' });

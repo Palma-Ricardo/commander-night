@@ -19,7 +19,7 @@
 
 import type { Point, Rect, Size } from '../layout/types';
 import { handBandHeight, isCompactViewport } from '../layout/screen';
-import { WORLD } from '../layout/world';
+import { CORNER_BY_DISPLAY, MIDDLE, WORLD, type Corner } from '../layout/world';
 import { poseOf, project, sameCamera, tableToWorld3d, type CameraShot } from './pose';
 
 export type CameraView = { kind: 'table' } | { kind: 'seat'; seat: number };
@@ -105,16 +105,7 @@ export function safeArea(viewport: Size, rightInset = 0): Rect {
   };
 }
 
-// Seat corner in world coords (mirrors CORNER_BY_DISPLAY in world.ts). Display 0
-// is bottom-left; then clockwise on screen — 1 top-left, 2 top-right, 3 bottom-right.
-function seatCorner(seat: number): { left: boolean; bottom: boolean } {
-  switch (((seat % 4) + 4) % 4) {
-    case 0: return { left: true, bottom: true };
-    case 1: return { left: true, bottom: false };
-    case 2: return { left: false, bottom: false };
-    default: return { left: false, bottom: true };
-  }
-}
+const seatCorner = (seat: number): Corner => CORNER_BY_DISPLAY[((seat % 4) + 4) % 4]!;
 
 /** Whether a seat's view is framed against the window's left edge. */
 export const isLeftSeat = (seat: number): boolean => seatCorner(seat).left;
@@ -139,8 +130,8 @@ export function seatFocusRect(seat: number): Rect {
   const c = seatCorner(seat);
   const outerX = c.left ? 0 : WORLD.w;
   const outerY = c.bottom ? WORLD.h : 0;
-  const innerX = c.left ? WORLD.w / 2 + BLEED_X : WORLD.w / 2 - BLEED_X;
-  const innerY = c.bottom ? WORLD.h / 2 - BLEED_Y : WORLD.h / 2 + BLEED_Y;
+  const innerX = c.left ? MIDDLE.x + BLEED_X : MIDDLE.x - BLEED_X;
+  const innerY = c.bottom ? MIDDLE.y - BLEED_Y : MIDDLE.y + BLEED_Y;
   return {
     x: Math.min(outerX, innerX),
     y: Math.min(outerY, innerY),

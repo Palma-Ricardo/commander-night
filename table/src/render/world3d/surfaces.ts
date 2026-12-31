@@ -7,6 +7,7 @@ import { FlatMaterial, Mesh3D, PlaneGeometry, Quaternion, type Container3D } fro
 import { CanvasSource, CanvasTextGenerator, Texture, type Text } from 'pixi.js';
 import { projectFace, type CameraPose, type Vec3 } from '../../camera/pose';
 import type { Point, Rect, Size } from '../../layout/types';
+import { TABLE_GROWTH } from '../../layout/world';
 import type { FurnitureShape } from '../../scene/furniture';
 import { FurnitureLabels, type HalfTurn, type KeyedLabelSpec } from '../../scene/FurnitureLabels';
 import type { Projector } from '../../scene/interaction';
@@ -119,8 +120,8 @@ export function layTile(
 export const FINE = 2;
 
 /** At a pose the eye can be next to a label or a badge. It is drawn at most this many times
- *  as fine as the preset would have it, */
-export const RASTER_MAX_RATIO = 4;
+ *  as fine as the preset would have it, which shows a larger table that much smaller, */
+export const RASTER_MAX_RATIO = 4 * TABLE_GROWTH;
 /** and no label's image is longer than this many px. */
 const RASTER_MAX_SIDE = 2048;
 /** An image this near the resolution it should have, as a part of that, is left as it is at

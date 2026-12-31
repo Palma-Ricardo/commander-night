@@ -11,9 +11,10 @@ import {
   type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
-import { seatLayouts, WORLD } from '../src/layout/world';
+import { MIDDLE, seatLayouts, TABLE_GROWTH, WORLD } from '../src/layout/world';
+import { PARTWAY } from './frozen-numbers';
 import { FROZEN, seenFrom } from './frozen-view';
-import { mkPlayer, mkState } from './helpers';
+import { inRoom, mkPlayer, mkState } from './helpers';
 
 const VIEWPORTS: readonly Size[] = [{ w: 1600, h: 900 }, { w: 1280, h: 720 }];
 const VIEWS = [TABLE_VIEW, seatView(0), seatView(1), seatView(2), seatView(3)];
@@ -27,7 +28,7 @@ const dot = (a: Vec3, b: Vec3): number => a.x * b.x + a.y * b.y + a.z * b.z;
 
 /** A pose no preset can reach: turned, looking down less steeply, the picture slid. */
 const TURNED: CameraPose = {
-  eye: { x: 1900, y: 1400, z: 2600 }, yaw: 0.6, pitch: -0.5, fovY: 0.8, viewOffset: { x: 0.07, y: -0.11 },
+  eye: inRoom({ x: 1900, y: 1400, z: 2600 }), yaw: 0.6, pitch: -0.5, fovY: 0.8, viewOffset: { x: 0.07, y: -0.11 },
 };
 /** Straight ahead and level, so the horizon is the screen's middle row. */
 const LEVEL: CameraPose = { ...TURNED, yaw: 0, pitch: 0, viewOffset: { x: 0, y: 0 } };
@@ -87,17 +88,16 @@ describe('poseOf', () => {
   it('stays on them partway through a camera move', () => {
     const vp = { w: 1920, h: 1080 };
     const pose = poseOf(lerpPreset(camera(TABLE_VIEW, vp), camera(seatView(2), vp), 0.4), vp);
-    const seen = seenFrom([
-      21.36396952989078, 1544.4165890319005, 25.48800965054989, -191.59877892023752, 1757.3793374820289, 1125.380307384624]);
+    const seen = seenFrom(PARTWAY);
     for (const p of POINTS) expect(gap(project(pose, vp, onFelt(p))!, seen.toScreen(p))).toBeLessThan(1e-9);
   });
 
-  it('has its eye 1500 from the middle of the table, over its near half, looking straight up it', () => {
+  it('has its eye as far from the middle of the table as it is wide for, over its near half, looking straight up it', () => {
     const { eye, yaw, pitch } = poseOf(camera(TABLE_VIEW, VP), VP);
-    expect(eye.x).toBe(1258);
-    expect(eye.y).toBeCloseTo(1448.8887394336025, 9);
-    expect(eye.z).toBeCloseTo(1206.228567653781, 9);
-    expect(Math.hypot(eye.x - 1258, eye.y, eye.z - 818)).toBeCloseTo(1500, 9);
+    expect(eye.x).toBe(MIDDLE.x);
+    expect(eye.y).toBeCloseTo(1448.8887394336025 * TABLE_GROWTH, 9);   // the cosine and the sine of 15°, by 1500
+    expect(eye.z - MIDDLE.y).toBeCloseTo(388.228567653781 * TABLE_GROWTH, 9);
+    expect(eye.z).toBeLessThan(WORLD.h);
     expect(yaw).toBe(0);
     expect(pitch).toBeCloseTo(-1.3089969389957472, 12);   // 15° short of straight down
   });
@@ -105,7 +105,8 @@ describe('poseOf', () => {
   it('has table x to the right, table y toward the viewer and height upward', () => {
     const pose = poseOf(camera(TABLE_VIEW, VP), VP);
     const at = (x: number, y: number, z: number) => project(pose, VP, { x, y, z })!;
-    const middle = at(1258, 0, 818), right = at(1358, 0, 818), nearer = at(1258, 0, 918), higher = at(1258, 100, 818);
+    const { x, y: z } = MIDDLE;
+    const middle = at(x, 0, z), right = at(x + 100, 0, z), nearer = at(x, 0, z + 100), higher = at(x, 100, z);
     expect(right.x).toBeGreaterThan(middle.x + 1);
     expect(right.y).toBeCloseTo(middle.y, 9);
     expect(nearer.x).toBeCloseTo(middle.x, 9);
@@ -117,10 +118,12 @@ describe('poseOf', () => {
   });
 
   it('gives the vertical field of view in radians and the slide in fractions of the viewport', () => {
-    const { fovY, viewOffset } = poseOf({ x: 100, y: 50, scale: 0.3, tilt: 0.2 }, VP);
-    expect(fovY).toBeCloseTo(1.5707963267948966, 10);           // 900 px high, 450 px deep
-    expect(viewOffset.x).toBeCloseTo(-0.201625, 10);            // (1258 × 0.3 + 100) / 1600 − ½
-    expect(viewOffset.y).toBeCloseTo(-0.17177777777777778, 10); // (818 × 0.3 + 50) / 900 − ½
+    // The scale at which a window 900 px high shows a right angle: 450 px deep.
+    const scale = 0.3 / TABLE_GROWTH;
+    const { fovY, viewOffset } = poseOf({ x: 100, y: 50, scale, tilt: 0.2 }, VP);
+    expect(fovY).toBeCloseTo(Math.PI / 2, 10);
+    expect(viewOffset.x).toBeCloseTo((MIDDLE.x * scale + 100) / 1600 - 0.5, 10);
+    expect(viewOffset.y).toBeCloseTo((MIDDLE.y * scale + 50) / 900 - 0.5, 10);
   });
 });
 

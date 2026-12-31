@@ -9,13 +9,13 @@ import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, project, tableToWorld3d, type CameraPose, type CameraShot } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
-import { seatLayouts, TAP_ANGLE, WORLD } from '../src/layout/world';
+import { MIDDLE, seatLayouts, TABLE_GROWTH, TAP_ANGLE, WORLD } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
 import { SETTLE_MS, World3D } from '../src/render/world3d/World3D';
 import { buildFurniture, CommanderMemo, type BuiltFurniture, type FurnitureModel } from '../src/scene/furniture';
 import { FROZEN, seenFrom } from './frozen-view';
-import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import { inRoom, mkCreature, mkPerm, mkPlayer, mkState, onTable } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
 
 standInCanvas();
@@ -31,10 +31,10 @@ const card = (over: Partial<CardPose> = {}): CardPose => ({
 });
 
 const TURNED: CameraPose = {
-  eye: { x: 1900, y: 1400, z: 2600 }, yaw: 0.6, pitch: -0.5, fovY: 0.8, viewOffset: { x: 0.07, y: -0.11 },
+  eye: inRoom({ x: 1900, y: 1400, z: 2600 }), yaw: 0.6, pitch: -0.5, fovY: 0.8, viewOffset: { x: 0.07, y: -0.11 },
 };
 /** Looking at the table's center from `out` away on the ground, turned by `yaw`. */
-const around = (yaw: number, pitch: number, out = 1500): CameraPose => ({
+const around = (yaw: number, pitch: number, out = 1500 * TABLE_GROWTH): CameraPose => ({
   eye: {
     x: WORLD.w / 2 + Math.sin(yaw) * out, y: -Math.tan(pitch) * out, z: WORLD.h / 2 + Math.cos(yaw) * out,
   },
@@ -191,9 +191,9 @@ describe('picking at a pose', () => {
 
   it('never finds a card behind the eye, which has no place on the screen', () => {
     const { world, drawn } = mount(INSIDE);
-    const behind = card({ x: 1258, y: 1400, chrome: { ...bare, pt: '2/2' }, highlight: { color: 1, width: 1, pulse: 1, fill: 0 } });
+    const behind = card({ ...onTable(1258, 1400), chrome: { ...bare, pt: '2/2' }, highlight: { color: 1, width: 1, pulse: 1, fill: 0 } });
     world.putCard('behind', behind);
-    world.putCard('ahead', card({ x: 1258, y: 300 }));
+    world.putCard('ahead', card(onTable(1258, 300)));
     expect(world.cardQuad('behind')).toBeUndefined();
     expect(world.scaleAt(behind)).toBe(0);
     expect(world.cardQuad('ahead')).toBeDefined();
@@ -205,11 +205,11 @@ describe('picking at a pose', () => {
 
   it('gives a card reaching past the eye the box of what is in front of it', () => {
     const { world } = mount(INSIDE);
-    world.putCard('a', card({ x: 1258, y: 818 }));
+    world.putCard('a', card(MIDDLE));
     const quad = world.cardQuad('a')!;
     for (const p of quad) expect([p.x, p.y].every(Number.isFinite)).toBe(true);
     // Its far edge is in front, so that is where the box begins.
-    expect(Math.min(...quad.map(p => p.y))).toBeCloseTo(onFelt(INSIDE, { x: 1258, y: 818 - 46 }).y, 6);
+    expect(Math.min(...quad.map(p => p.y))).toBeCloseTo(onFelt(INSIDE, { x: MIDDLE.x, y: MIDDLE.y - 46 }).y, 6);
   });
 });
 
@@ -288,9 +288,9 @@ describe('text furniture', () => {
   it('is rastered at twice the size it has on the screen, near or far', () => {
     const { world, labels, look } = mount(around(0, -0.8));
     const label = { style: { fontSize: 20 }, ax: 0.5, ay: 0.5 };
-    const anchors = { near: { x: 1300, y: 1500 }, far: { x: 1300, y: 100 } };
+    const anchors = { near: onTable(1300, 1500), far: onTable(1300, 100) };
     world.setFurniture(model({ labels: Object.entries(anchors).map(([key, anchor]) => ({ ...label, key, text: key, anchor })) }));
-    for (const pose of [around(0, -0.8), undefined, around(Math.PI, -0.8), around(0, -0.8, 1200)]) {
+    for (const pose of [around(0, -0.8), undefined, around(Math.PI, -0.8), around(0, -0.8, 1200 * TABLE_GROWTH)]) {
       look(pose);
       rest(world);
       for (const [key, anchor] of Object.entries(anchors)) {
@@ -302,7 +302,7 @@ describe('text furniture', () => {
   it('is never rastered finer than the cap, however near the eye is', () => {
     const { world, labels, look } = mount();
     const anchor = { x: 1300, y: 700 };
-    const long = 'x'.repeat(100);
+    const long = 'x'.repeat(200);
     world.setFurniture(model({
       labels: ['life', long].map(text => ({ key: text, text, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor })),
     }));
@@ -317,17 +317,18 @@ describe('text furniture', () => {
   });
 
   it('is not rastered again while it is off the screen', () => {
+    const PILE = onTable(60, 1500);
     const { world, labels, look } = mount(around(0, -0.8));
     const put = (text: string): void => world.setFurniture(model({
-      labels: [{ key: 'count', text, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor: { x: 60, y: 1500 } }],
+      labels: [{ key: 'count', text, style: { fontSize: 20 }, ax: 0.5, ay: 0.5, anchor: PILE }],
     }));
     put('GY 1');
     rest(world);
     const first = labels.get('GY 1')!;
-    const beside: CameraPose = { ...around(0, -0.8), eye: { x: 2300, y: 500, z: 1900 } };
+    const beside: CameraPose = { ...around(0, -0.8), eye: inRoom({ x: 2300, y: 500, z: 1900 }) };
     look(beside);
-    const p = world.toScreen({ x: 60, y: 1500 });
-    expect(world.scaleAt({ x: 60, y: 1500 })).toBeGreaterThan(0);
+    const p = world.toScreen(PILE);
+    expect(world.scaleAt(PILE)).toBeGreaterThan(0);
     expect(p.x).toBeLessThan(-100);
     rest(world);
     put('GY 2');
@@ -352,7 +353,7 @@ describe('text furniture', () => {
   it('is not drawn behind the eye, and is again in front of it', () => {
     const { world, labels, look, showing } = mount(INSIDE);
     world.setFurniture(model({
-      labels: [{ key: 'count', text: 'GY 12', style: { fontSize: 20 }, ax: 0, ay: 0, anchor: { x: 1258, y: 1400 } }],
+      labels: [{ key: 'count', text: 'GY 12', style: { fontSize: 20 }, ax: 0, ay: 0, anchor: onTable(1258, 1400) }],
     }));
     world.frame(0);
     expect(labels.size).toBe(0);
@@ -369,7 +370,7 @@ describe('an effect at a pose', () => {
 
   it('is not drawn while any of it is behind the eye', () => {
     const { world, look } = mount(INSIDE);
-    const ahead = { x: 1258, y: 300 }, behind = { x: 1258, y: 1400 };
+    const ahead = onTable(1258, 300), behind = onTable(1258, 1400);
     world.effects.dustRing(ahead);
     world.effects.dustRing(behind);
     world.effects.attackArrow(behind, ahead);
@@ -396,9 +397,9 @@ describe('the scene at a pose', () => {
     const screenOf = (id: string) => t.scene.scene().actors.find(a => a.objectId === id)!.screen;
     return { ...t, screenOf };
   };
-  const NEAR_SEAT = { x: 600, y: 1500 };
+  const NEAR_SEAT = onTable(600, 1500);
   /** Low and level just short of the far half: all of the near one is behind it. */
-  const FAR_HALF: CameraPose = { ...INSIDE, eye: { x: WORLD.w / 2, y: 80, z: 790 }, pitch: 0 };
+  const FAR_HALF: CameraPose = { ...INSIDE, eye: { x: WORLD.w / 2, y: 80, z: MIDDLE.y - 28 }, pitch: 0 };
 
   it('shows the harness’s pose until it is cleared', () => {
     const t = setup();
@@ -444,7 +445,7 @@ describe('the scene at a pose', () => {
 });
 
 describe('the pointer at a pose', () => {
-  const SPOTS = { left: { seat: 'p1', u: 0.4, v: 0.4 }, right: { seat: 'p1', u: 0.52, v: 0.4 } };
+  const SPOTS = { left: { seat: 'p1', u: 0.4, v: 0.4 }, right: { seat: 'p1', u: 0.46, v: 0.4 } };
   const creature = (id: string) => mkPerm('p1', { ...mkCreature(id), id });
   const setup = (pose?: CameraPose, candidates?: string[]) => {
     const state = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, {
@@ -527,7 +528,7 @@ describe('the pointer at a pose', () => {
     expect(a.top).toBeGreaterThanOrEqual(0);
     expect(a.left + a.width).toBeLessThanOrEqual(1920);
     expect(a.top + a.height).toBeLessThanOrEqual(1080);
-    t.scene.scene().setPose!(around(Math.PI, -0.8, -4000));   // looking away from the table
+    t.scene.scene().setPose!(around(Math.PI, -0.8, -4000 * TABLE_GROWTH));   // looking away from the table
     t.inner.director.tick(16);
     expect(t.scene.anchorFor('left')).toBeUndefined();
   });

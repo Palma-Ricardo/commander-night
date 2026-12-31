@@ -10,9 +10,9 @@
 import { Container3D, FlatMaterial, Geometry3D, Mesh3D } from '@pixi/3d';
 import { CanvasSource, Color, Texture } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
-import { WORLD } from '../../layout/world';
+import { MIDDLE, WORLD } from '../../layout/world';
 import { CPU_CANVAS } from '../canvas2d';
-import { ROOM, TABLE_BODY } from './room-bounds';
+import { ROOM, SHADE_Y, TABLE_BODY } from './room-bounds';
 import { linear, LOCAL_LIGHTS, PLASTER, RoomModels, type ModelFiles, type Rgb } from './room-models';
 
 const LEG = { width: 110, inset: 70 } as const;
@@ -35,7 +35,7 @@ const PANELING: Rgb = [69, 50, 36];
 // ── the light ────────────────────────────────────────────────────────────────
 
 /** Under the lamp's shade, over the middle of the table. */
-export const LAMP: Vec3 = { x: WORLD.w / 2, y: 1960, z: WORLD.h / 2 };
+export const LAMP: Vec3 = { x: MIDDLE.x, y: SHADE_Y - 8, z: MIDDLE.y };
 const LAMP_COLOR = 0xffd9a8;
 /** Nearer to it than this the light grows no more. */
 const LAMP_NEAR = 200;

@@ -63,9 +63,9 @@ const CAMERA_FOLLOW_MS = 340;
 const DROP_THRESHOLD = 3;           // backlog past which we snap all but the newest
 const MIN_STEP_MS = 90;             // durations never scale below this while animating
 const DEFAULT_FLUSH_MS = 400;       // §6.4 budgeted-flush cap
-/** Screen px (see `placardRoom`). The placard goes up to 57 px under the panel without it,
+/** Screen px (see `placardRoom`). The placard goes up to 93 px under the panel without it,
  *  from 1280×720 to 1600×900. */
-const PLACARD_ROOM = 72;
+const PLACARD_ROOM = 104;
 
 export interface DirectorOpts {
   viewport?: Size;

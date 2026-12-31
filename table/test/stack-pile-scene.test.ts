@@ -8,8 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { seatView } from '../src/camera/camera';
 import { CAMERA_SWING_MS, turnBetween } from '../src/camera/pose';
 import { layoutScreen } from '../src/layout/screen';
-import { PLACARD_SLIDE_MS, pilePlace } from '../src/layout/stack-pile';
+import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, PLACARD_SLIDE_MS, pilePlace, STACK_CARD_SCALE } from '../src/layout/stack-pile';
 import type { Point } from '../src/layout/types';
+import { MIDDLE, PLACARD, PLACARD_GAP } from '../src/layout/world';
 import type { CardActor } from '../src/render/CardActor';
 import type { WorldEffects } from '../src/render/world/WorldRenderer';
 import { ORDER } from '../src/render/world3d/surfaces';
@@ -20,7 +21,7 @@ import { boxOnScreen, cardFace, image, mountScene, standInCanvas, world3d } from
 standInCanvas();
 
 const VP = { w: 1600, h: 900 };
-const CENTER = { x: 1258, y: 818 };
+const CENTER = MIDDLE;
 
 const spell = (id: string, o: Partial<StackItem> = {}): StackItem =>
   ({ id: `s-${id}`, kind: 'spell', controllerId: 'p1', text: [], card: mkCard(id, ['INSTANT'], { id }), ...o });
@@ -101,13 +102,17 @@ const near = (got: number[], want: number[], within = 0.1): void =>
 describe('where the pile is', () => {
   it('is at the table’s center, wherever its mirror is', () => {
     const t = setup(table(spells(1)), { hidden: true });
-    near(rect(t.seen('c0').world), [773.8, 277.1, 826.2, 347.0]);
+    const { toScreen } = t.scene.scene();
+    const [w, h] = [200 * STACK_CARD_SCALE / 2, 280 * STACK_CARD_SCALE / 2];
+    const [far, near1, near2] = [[-w, -h], [-w, h], [w, h]].map(([x, y]) => toScreen!({ x: CENTER.x + x!, y: CENTER.y + y! })!);
+    const alone = rect(t.seen('c0').world);
+    near(alone, [near1!.x, far!.y, near2!.x, near1!.y]);
     expect(t.seen('c0').screen!.left).toBeGreaterThanOrEqual(1600);
     expect(t.seen('c0')).toMatchObject({ ...CENTER, zone: 'stack' });
     t.scene.setStackHidden(false);
     t.run(1000);
     const shown = rect(t.seen('c0').world);
-    near([shown[0]!, shown[2]!], [637.7, 690.2]);        // the camera made room for the mirror
+    expect(shown[2]!).toBeLessThan(alone[0]!);           // the camera made room for the mirror
     expect(t.scene.scene().animating).toBe(false);
   });
 
@@ -125,7 +130,7 @@ describe('where the pile is', () => {
       expect(places).toHaveLength(4);
       for (const [i, { placement }] of places.entries()) {
         near(rect(t.seen(`c${i}`).screen), rect(boxOnScreen(placement)), 1e-6);
-        expect(t.seen(`c${i}`)).toMatchObject({ x: 1258, y: pilePlace(4, i, 0).y });
+        expect(t.seen(`c${i}`)).toMatchObject({ x: CENTER.x, y: pilePlace(4, i, 0).y });
       }
       expect(t.scene.scene().animating).toBe(false);
     }
@@ -170,7 +175,7 @@ describe('the pile under the pointer', () => {
     const { pickAt } = t.scene.scene();
     for (let i = 1; i <= 8; i++) {
       const [left, top, right] = rect(t.seen(`c${i}`).world) as [number, number, number];
-      expect(pickAt!({ x: (left + right) / 2, y: top + 2 }), `c${i}`).toBe(t.card(`c${i}`).key);
+      expect(pickAt!({ x: (left + right) / 2, y: top + 1 }), `c${i}`).toBe(t.card(`c${i}`).key);
     }
   });
 
@@ -181,8 +186,8 @@ describe('the pile under the pointer', () => {
     const mirror = t.mirror('c0')!;
     t.click(mirror, t.middle(t.seen('c0').screen!));
     expect(t.onObjectClick.mock.calls).toEqual([['c0']]);
-    // Below the placards, which end at y 860.
-    t.click('table', t.scene.scene().toScreen!({ x: 1258, y: 890 })!);
+    // Below the placards.
+    t.click('table', t.scene.scene().toScreen!({ x: CENTER.x, y: CENTER.y + 72 })!);
     expect(t.onObjectClick.mock.calls).toEqual([['c0'], ['c2']]);
   });
 
@@ -191,10 +196,10 @@ describe('the pile under the pointer', () => {
     t.scene.setPrompt(asking(['c0', 'c1', 'p1', 'p2', 'p3', 'p4']));
     t.run(1000);
     const { toScreen } = t.scene.scene();
-    t.click('table', toScreen!({ x: 1240, y: 797 })!);   // an inner end of a placard, before it slid away
+    t.click('table', toScreen!({ x: CENTER.x - 18, y: CENTER.y - 21 })!);   // an inner end of a placard, before it slid away
     expect(t.onObjectClick.mock.calls).toEqual([['c1']]);
     t.onObjectClick.mockClear();
-    const over = { x: 1100, y: 797 };   // a placard's own ground, off the pile
+    const over = { x: CENTER.x - 158, y: CENTER.y - 21 };   // a placard's own ground, off the pile
     t.click(t.mirror('c1')!, toScreen!(over)!);
     expect(t.onObjectClick.mock.calls).toEqual([['c1']]);
     t.click('table', toScreen!(over)!);
@@ -205,7 +210,7 @@ describe('the pile under the pointer', () => {
     const t = setup(table(spells(2)));
     t.scene.setPrompt(asking(['p1-bear', 'c0']));
     t.run(1000);
-    t.on('table', 'pointerdown', t.scene.scene().toScreen!({ x: 1258, y: 890 })!);
+    t.on('table', 'pointerdown', t.scene.scene().toScreen!({ x: CENTER.x, y: CENTER.y + 72 })!);
     t.drop(t.middle(t.seen('p1-bear').screen!));
     expect(t.onPointTarget).not.toHaveBeenCalled();
     expect(t.onObjectClick).not.toHaveBeenCalled();
@@ -243,11 +248,13 @@ describe('the pile under the pointer', () => {
 
 const free = (yawDeg: number): ScenePose => {
   const yaw = yawDeg * Math.PI / 180;
-  return { eye: { x: 1258 + 900 * Math.sin(yaw), y: 1000, z: 818 + 900 * Math.cos(yaw) }, yaw, pitch: -Math.atan2(1000, 900), fovY: 0.9 };
+  return { eye: { x: CENTER.x + 900 * Math.sin(yaw), y: 1000, z: CENTER.y + 900 * Math.cos(yaw) }, yaw, pitch: -Math.atan2(1000, 900), fovY: 0.9 };
 };
 
 describe('the placards make room for the pile', () => {
-  const HOME = [1082, 1262], APART = [1020, 1324], WIDE = [979, 1365];
+  /** The left ends of the left placards and of the right ones, moved apart by twice `by`. */
+  const ends = (by: number): number[] => [CENTER.x - PLACARD_GAP - PLACARD.w - by, CENTER.x + PLACARD_GAP + by];
+  const HOME = ends(0), APART = ends(PLACARD_SLIDE), WIDE = ends(PLACARD_SLIDE_FREE);
   type Table = ReturnType<typeof setup>;
   const xs = (t: Table): number[] => [...new Set(t.scene.scene().placards.map(p => p.rect.x))].sort((a, b) => a - b);
   const gone = (id: Id): GameEvent[] => [move(id, 'stack', 'graveyard', 'resolve')];
@@ -330,7 +337,7 @@ describe('the placards make room for the pile', () => {
 
   it.each([
     ['a preset', undefined],
-    ['a free pose close by', { eye: { x: 1758, y: 400, z: 818 }, yaw: Math.PI / 2, pitch: -0.6, fovY: 0.9 }],
+    ['a free pose close by', { eye: { x: CENTER.x + 500, y: 400, z: CENTER.y }, yaw: Math.PI / 2, pitch: -0.6, fovY: 0.9 }],
   ])('without a label rastered again, at %s', (_, pose) => {
     const labelTexture = vi.fn(() => image());
     const t = setup(table(), { labelTexture, hidden: true });   // no mirror, so the camera stands still
@@ -340,7 +347,7 @@ describe('the placards make room for the pile', () => {
     expect(count).toBeGreaterThan(0);
     t.scene.present(table(spells(1)));
     t.run(PLACARD_SLIDE_MS);
-    expect(t.scene.scene().placards[0]!.rect.x).not.toBe(1082);
+    expect(t.scene.scene().placards[0]!.rect.x).not.toBe(HOME[0]);
     expect(labelTexture).toHaveBeenCalledTimes(count);
   });
 
@@ -413,7 +420,7 @@ describe('the placards and the viewport panel beside an open log', () => {
       expect(Math.abs(last - before)).toBeLessThan(1e-6);          // no jump
       t.run(1000, () => {
         const now = reach(t);
-        expect(Math.abs(now - last)).toBeLessThan(12);
+        expect(Math.abs(now - last)).toBeLessThan(14);
         last = now;
       });
       expect(last).toBeLessThan(w - LOG - PANEL);
@@ -446,7 +453,7 @@ describe('an ask for a spell or a player, over the pile', () => {
     t.scene.present(table(spells(3)));             // no events: the pile is there at once
     t.scene.setPrompt(asking(candidates));
     t.glue.tick(16);
-    const world = { x: 1258 - 30, y: 797 };
+    const world = { x: CENTER.x - 30, y: CENTER.y - 21 };
     const under = t.scene.scene().placards.find(({ rect: r }) =>
       world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
     expect(under).toBeDefined();
@@ -497,7 +504,7 @@ describe('an ask for a spell or a player, over the pile', () => {
       if (pose !== undefined) t.scene.scene().setPose!(pose);
       t.run(1000);
       t.scene.setPrompt(asking(['c0', 'c1']));   // the mirrors, which spread over the pile, set out only now
-      const at = (): Point => t.scene.scene().toScreen!({ x: 1258, y: 880 })!;   // below the placards
+      const at = (): Point => t.scene.scene().toScreen!({ x: CENTER.x, y: CENTER.y + 62 })!;   // below the placards
       expect(t.inner.world.cardsAt(at()).map(key => t.inner.actors.get(key)!.objectId)).toEqual(['c2', 'c1', 'c0']);
       // No candidate, so `pointTarget` answers nothing with it.
       expect(dropped(t, at)).toEqual(['c2']);
@@ -588,13 +595,13 @@ describe('the pile and the camera', () => {
     t.scene.present(table([spell('h')]), cast('h'));       // answered by other means
     t.run(500);
     expect(t.card('h')).toBe(held);
-    near(Object.values(held.pos), [1258, 818], 1e-9);      // no longer the pointer's
+    near(Object.values(held.pos), [CENTER.x, CENTER.y], 1e-9);      // no longer the pointer's
     t.scene.focusSeat(2);
     t.run(CAMERA_SWING_MS);
     t.glue.endDrag({ clientX: 700, clientY: 300 });
     t.run(1000);
     expect(held.stanceNow.yaw).toBe(Math.PI);
-    near(Object.values(held.pos), [1258, 818], 1e-9);
+    near(Object.values(held.pos), [CENTER.x, CENTER.y], 1e-9);
   });
 });
 

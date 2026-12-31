@@ -123,7 +123,7 @@ describe('dragging my permanent', () => {
   it('keeps the point it was grabbed by under the pointer', () => {
     const t = setup(PRIORITY, cardFace());
     t.press('bear');
-    t.inScene.pointer = { x: t.inScene.pointer.x + 20, y: t.inScene.pointer.y };
+    t.inScene.pointer = { x: t.inScene.pointer.x + 10, y: t.inScene.pointer.y };
     t.fire('pointerdown', 'bear');
     const before = t.center('bear').x;
     t.by(10, 0);

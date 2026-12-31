@@ -9,6 +9,7 @@ import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { stackAnchor, stackGutterWidth } from '../src/layout/screen';
 import type { CardActor } from '../src/render/CardActor';
 import type { Point } from '../src/layout/types';
+import { MIDDLE } from '../src/layout/world';
 import { HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { mountScene, standInCanvas } from './scene-harness';
@@ -18,7 +19,7 @@ standInCanvas();
 const VP = { w: 1920, h: 1080 };
 const HIDDEN = stackAnchor(VP, 0, false);
 /** Where the pile lies on the table, shown or hidden on the screen. */
-const CENTER = { x: 1258, y: 818 };
+const CENTER = MIDDLE;
 const wolf = mkPerm('p2', { ...mkCreature('Wolf'), id: 'wolf' });
 const shock = mkCard('Shock', ['INSTANT'], { id: 'shock' });
 const growth = mkCard('Growth', ['INSTANT'], { id: 'growth' });

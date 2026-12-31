@@ -264,7 +264,7 @@ describe('Director — camera is the director\'s (§7.3)', () => {
     const { dir } = spy();
     dir.present(game('a', 'p1'), []);
     dir.focusSeat(0);                      // pinned bottom-left
-    const moved = dir.keepVisible([{ x: 2200, y: 200 }]);   // deep in the far quadrant
+    const moved = dir.keepVisible([{ x: WORLD.w - 300, y: 200 }]);   // deep in the far quadrant
     expect(moved).toBe(true);
     expect(dir.cameraView()).toEqual(TABLE_VIEW);
     // the prompt clears (or the spell resolves) → the transient pull-back releases
@@ -275,7 +275,7 @@ describe('Director — camera is the director\'s (§7.3)', () => {
 
   // The placard that slides toward the viewport panel takes room beside an open log, so a left
   // seat is framed smaller and shows more to the far side: such a point needs no wider view.
-  it.each([[0, { x: 400, y: 480 }], [2, { x: WORLD.w - 400, y: WORLD.h - 480 }]])(
+  it.each([[0, { x: 700, y: 1000 }], [2, { x: WORLD.w - 700, y: WORLD.h - 1000 }]])(
     '§14: judges what seat %i’s view shows by the frame it has beside an open log and a hidden pile', (seat, point) => {
       const small = { w: 1280, h: 720 };
       const pulls = (stacked: boolean): boolean => {
@@ -725,7 +725,7 @@ describe('Director — a far seat is seen from its own side', () => {
     dir.focusSeat(1);
     run(dir, CAMERA_SWING_MS);
     expect(dir.keepVisible([{ x: 300, y: 300 }])).toBe(false);
-    expect(dir.keepVisible([{ x: 300, y: 300 }, { x: 2300, y: 1500 }])).toBe(true);
+    expect(dir.keepVisible([{ x: 300, y: 300 }, { x: WORLD.w - 300, y: WORLD.h - 300 }])).toBe(true);
     run(dir, CAMERA_SWING_MS);
     expect(dir.cameraView()).toEqual(TABLE_VIEW);
     expect(dir.cameraShot().pose).toEqual(TABLE_FROM_FAR);   // from the side it was on
@@ -744,7 +744,7 @@ describe('Director — a far seat is seen from its own side', () => {
 });
 
 describe('Director — one swing a turn, and clockwise', () => {
-  const BOTH_ENDS = [{ x: 300, y: 300 }, { x: 2300, y: 1500 }];   // no seat's view shows both
+  const BOTH_ENDS = [{ x: 300, y: 300 }, { x: WORLD.w - 300, y: WORLD.h - 300 }];   // no seat's view shows both
   const start = (active: string): Director => {
     const { dir } = spy(FAR_FACE);
     dir.present(game('a', active), []);

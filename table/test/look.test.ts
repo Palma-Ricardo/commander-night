@@ -6,6 +6,7 @@ import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
   basis, orbitPivot, poseOf, project, seatPose, unproject, type CameraPose, type Vec3,
 } from '../src/camera/pose';
+import { TABLE_GROWTH, WORLD } from '../src/layout/world';
 import { clampEye, EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
 import {
   LOOK_PAN_PER_S, LOOK_PITCH_MAX, LOOK_PITCH_MIN, LOOK_RAD_PER_PX, LOOK_SLOP_PX, LOOK_WHEEL_STEP, LookGesture,
@@ -168,8 +169,8 @@ describe('the point it turns about', () => {
     ['near', { ...POSE, viewOffset: { x: 0, y: 0 } }, true],
     ['near, in a slid picture', POSE, true],
     ['beyond the table, but in reach', { ...POSE, pitch: -0.28 }, true],
-    ['too far', { ...POSE, pitch: -0.15, viewOffset: { x: 0, y: 0 } }, false],
-    ['too far, in a slid picture', { ...POSE, pitch: -0.12 }, false],
+    ['too far', { ...POSE, pitch: -0.1, viewOffset: { x: 0, y: 0 } }, false],
+    ['too far, in a slid picture', { ...POSE, pitch: -0.02 }, false],
     ['level', { ...POSE, pitch: 0, viewOffset: { x: 0, y: 0 } }, false],
     ['above the horizon', { ...POSE, pitch: 0.3 }, false],
   ] as const)('is on the line through the middle of the window, on the felt’s plane or in reach of it: %s', (_, pose, onPlane) => {
@@ -278,7 +279,7 @@ describe('the point it turns about', () => {
   });
 
   it('has the turn end at a wall, and go back from it', () => {
-    const from = { ...POSE, eye: { x: 5100, y: 1500, z: 1000 }, yaw: Math.PI / 2 - 0.5, pitch: -0.4 };
+    const from = { ...POSE, eye: { x: EYE_BOUNDS.maxX - 158, y: 1500, z: 1000 }, yaw: Math.PI / 2 - 0.5, pitch: -0.4 };
     const pivot = feltAt(from);
     // The big one would come back inside further around.
     const [some, end, more, back] = drag(from, [-20, 0], [-250, 0], [-50, 0], [60, 0]);
@@ -364,15 +365,15 @@ describe('any mix of them', () => {
 });
 
 describe('its numbers', () => {
-  it('are 2000 units a second, 120 a notch and 45 degrees up', () => {
+  it('are 2000 units a second and 120 a notch for a table of the first size, and 45 degrees up', () => {
     const look = held();
     look.key('KeyD', true);
     step(look, { ...POSE, yaw: 0 }, PAN_RISE_MS);
-    expect(step(look, { ...POSE, yaw: 0 }, 1000)!.eye.x).toBeCloseTo(POSE.eye.x + 2000, 9);
+    expect(step(look, { ...POSE, yaw: 0 }, 1000)!.eye.x).toBeCloseTo(POSE.eye.x + 2000 * TABLE_GROWTH, 9);
     look.key('KeyD', false);
     step(look, POSE, PAN_SETTLE_MS);
     look.wheel(-100);
-    expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - 120, 9);
+    expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - 120 * TABLE_GROWTH, 9);
     expect(LOOK_PITCH_MAX).toBeCloseTo(Math.PI / 4, 12);
   });
 });
@@ -450,7 +451,7 @@ describe('moving', () => {
     'goes as far as the wheel did: %i in mode %i', (delta, mode, want) => {
       const look = held();
       look.wheel(delta, mode);
-      expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - want, 9);
+      expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - want * TABLE_GROWTH, 9);
     });
 
   it('takes no other keys', () => {
@@ -688,7 +689,9 @@ describe('the room', () => {
   it('keeps the eye inside its walls', () => {
     const far = 1e6;
     expect(clampEye({ x: -far, y: -far, z: -far }, EYE_BOUNDS)).toEqual({ x: -2742, y: 80, z: -3182 });
-    expect(clampEye({ x: far, y: far, z: far }, EYE_BOUNDS)).toEqual({ x: 5258, y: 1850, z: 4818 });
+    expect(clampEye({ x: far, y: far, z: far }, EYE_BOUNDS)).toEqual({
+      x: WORLD.w + 2742, y: Math.ceil(1500 * TABLE_GROWTH) + 350, z: WORLD.h + 3182,
+    });
     expect(clampEye(POSE.eye, EYE_BOUNDS)).toEqual(POSE.eye);
     expect(EYE_BOUNDS.minX).toBeGreaterThan(ROOM.minX);
     expect(EYE_BOUNDS.maxY).toBeLessThan(ROOM.ceilingY);

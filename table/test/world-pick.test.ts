@@ -9,7 +9,8 @@ import { poseOf, project, type CameraPose } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
 import { spotToWorld } from '../src/layout/board-rect';
 import type { Point } from '../src/layout/types';
-import { seatLayouts, WORLD } from '../src/layout/world';
+import { MIDDLE, seatLayouts, WORLD } from '../src/layout/world';
+import { FRAMING } from './frozen-numbers';
 import type { CardPose } from '../src/render/card-pose';
 import { cardQuad, pickCard, pointInQuad, type Quad } from '../src/render/world/geometry';
 import type { Projector } from '../src/scene/interaction';
@@ -301,13 +302,11 @@ it('the harness is told where the table is on the screen by what draws it', () =
   const preset = t.inner.director.cameraPreset();
   const { camera: seen, toScreen } = t.scene.scene();
   // The whole table at 1920×1080, as numbers: the camera has not gone to the seat yet.
-  for (const [p, want] of [
-    [{ x: 0, y: 0 }, { x: 406.5470304205123, y: 24.25999999999999 }],
-    [{ x: 1700, y: 1234 }, { x: 1199.0622311581747, y: 589.2069892974786 }],
-  ] as const) {
+  const [corner, , , , center] = FRAMING['1920x1080'][0];
+  for (const [p, [x, y]] of [[{ x: 0, y: 0 }, corner], [MIDDLE, center]] as const) {
     const got = toScreen!(p)!;
-    expect(got.x).toBeCloseTo(want.x, 6);
-    expect(got.y).toBeCloseTo(want.y, 6);
+    expect(got.x).toBeCloseTo(x, 6);
+    expect(got.y).toBeCloseTo(y, 6);
   }
   expect(seen).toStrictEqual({ view: 'seat:0', x: preset.x, y: preset.y, scale: preset.scale });
 });

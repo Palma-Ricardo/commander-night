@@ -1,6 +1,8 @@
 // Feel-tuning constants (prompts-on-the-table §9). Deliberately plain consts —
 // adjusting one is a rebuild, not a settings surface (decided 2026-07-25).
 
+import { TABLE_GROWTH } from './layout/world';
+
 /** Drag-to-cast: the bottom fraction of the viewport that still means "hand".
  *  A card released above this line casts; at or below it, it goes back to the hand,
  *  in the slot it is over.
@@ -25,7 +27,7 @@ export const DRAG_HOME_MS = 180;
 
 /** The farthest from the eye (table units) that the point the free camera turns about may be:
  *  where it is when the middle of the window shows the table's plane farther off, or not at all. */
-export const ORBIT_REACH = 4000;
+export const ORBIT_REACH = 4000 * TABLE_GROWTH;
 
 /** How long the picture of a view, which is slid clear of the hand and the panels, takes to
  *  slide back to the middle of the window once the free camera takes over (ms). */

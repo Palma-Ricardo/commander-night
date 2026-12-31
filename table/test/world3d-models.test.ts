@@ -8,7 +8,7 @@ import { FlatMaterial, getAttributeData, loadGlb, Mesh3D, View3D, type Container
 import { Assets, Texture, TextureSource } from 'pixi.js';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, seatPose } from '../src/camera/pose';
-import { WORLD } from '../src/layout/world';
+import { seatQuadrantRect, WORLD } from '../src/layout/world';
 import { LAMP, lightAt, Room, WAINSCOT } from '../src/render/world3d/room';
 import { EYE_BOUNDS, ROOM, TABLE_BODY } from '../src/render/world3d/room-bounds';
 import {
@@ -74,8 +74,10 @@ const standardEyes = () => [{ w: 1600, h: 900 }, { w: 844, h: 390 }, { w: 2560, 
 
 describe('where the furniture stands', () => {
   it('has a chair at each of the four seats, facing the table', () => {
+    const out = seatQuadrantRect(0).w / 2;
     expect(placed('chair').map(({ x, z, turn }) => [x, z, turn])).toEqual([
-      [629, 1896, Math.PI], [1887, 1896, Math.PI], [629, -260, 0], [1887, -260, 0]]);
+      [CENTER.x - out, WORLD.h + 260, Math.PI], [CENTER.x - out, -260, 0],
+      [CENTER.x + out, -260, 0], [CENTER.x + out, WORLD.h + 260, Math.PI]]);
   });
 
   it('knows where in its file each model is, and how large', async () => {
@@ -504,7 +506,8 @@ describe('Room.ready', () => {
         expect(min[k]).toBeCloseTo(Math.min(...boxes.map(b => b.min[k])), -1);
         expect(max[k]).toBeCloseTo(Math.max(...boxes.map(b => b.max[k])), -1);
       }
-      for (const c of getAttributeData(mesh.geometry!, 'aColor', 4)) expect(c >= 0 && Number.isFinite(c)).toBe(true);
+      const odd = [...getAttributeData(mesh.geometry!, 'aColor', 4)].filter(c => !(c >= 0 && Number.isFinite(c)));
+      expect(odd).toEqual([]);
     }
   });
 

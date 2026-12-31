@@ -3,7 +3,9 @@
 // typed GameState pieces — tsc checks every field against the wire model.
 
 import type { Card, CommandObject, GameState, Permanent, Player } from '@night/core';
-import type { Size } from '../src/layout/types';
+import type { Vec3 } from '../src/camera/pose';
+import type { Point, Size } from '../src/layout/types';
+import { MIDDLE, TABLE_GROWTH } from '../src/layout/world';
 
 let idc = 0;
 export const cid = (tag = 'c'): string => `${tag}-${(++idc).toString(16).padStart(4, '0')}`;
@@ -83,3 +85,14 @@ export const SUPPORTED_VIEWPORTS: Size[] = [
   { w: 915, h: 412 },
   { w: 740, h: 360 },
 ];
+
+/** The table's size when most of these tests chose a place to stand or to look at. A place is
+ *  written as it was there, and is as far from the middle now, for how much the table has grown. */
+const FIRST = { w: 2516, h: 1636 } as const;
+export const onTable = (x: number, y: number): Point =>
+  ({ x: MIDDLE.x + (x - FIRST.w / 2) * TABLE_GROWTH, y: MIDDLE.y + (y - FIRST.h / 2) * TABLE_GROWTH });
+/** The same for a place over the table or beside it: an eye's. */
+export const inRoom = ({ x, y, z }: Vec3): Vec3 => {
+  const at = onTable(x, z);
+  return { x: at.x, y: y * TABLE_GROWTH, z: at.y };
+};

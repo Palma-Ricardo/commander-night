@@ -12,7 +12,7 @@ import type { Point, Size } from '../src/layout/types';
 import { WORLD } from '../src/layout/world';
 import type { CardPose } from '../src/render/card-pose';
 import { FILL, LAMP, lightAt, Room, type RoomImages } from '../src/render/world3d/room';
-import { EYE_BOUNDS, ROOM, TABLE_BODY } from '../src/render/world3d/room-bounds';
+import { EYE_BOUNDS, ROOM, SHADE_Y, TABLE_BODY } from '../src/render/world3d/room-bounds';
 import { LOCAL_LIGHTS } from '../src/render/world3d/room-models';
 import { World3D } from '../src/render/world3d/World3D';
 import type { FurnitureModel } from '../src/scene/furniture';
@@ -179,11 +179,11 @@ describe('lightAt', () => {
   it('hangs over the middle of the table, above the highest eye', () => {
     expect([LAMP.x, LAMP.z]).toEqual([WORLD.w / 2, WORLD.h / 2]);
     expect(LAMP.y).toBeGreaterThan(EYE_BOUNDS.maxY);
-    expect(LAMP.y).toBeLessThan(1968);   // where the lamp's shade begins
+    expect(LAMP.y).toBeLessThan(SHADE_Y);   // where the lamp's shade begins
   });
 
   it('leaves the floor under the table dark, is brightest around it, and fades to the walls', () => {
-    const under = floor(LAMP.x, LAMP.z), around = floor(LAMP.x, LAMP.z + 1700), corner = floor(ROOM.minX, ROOM.minZ);
+    const under = floor(LAMP.x, LAMP.z), around = floor(LAMP.x, WORLD.h + 882), corner = floor(ROOM.minX, ROOM.minZ);
     expect(around).toBeGreaterThan(3 * under);
     expect(around).toBeGreaterThan(2 * corner);
     expect(corner).toBeGreaterThan(0);

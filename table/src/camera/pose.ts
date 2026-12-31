@@ -9,14 +9,14 @@
 //   z = table y   → toward the viewer at yaw 0 (the near, bottom edge of the table)
 // The origin stays at the table's own origin; nothing is re-centered.
 //
-// A preset's camera is D = 1500 from the table center and looks at it, raised `tilt` from
-// straight down toward the near edge. With (dx, dy) measured from the center, a table point
+// A preset's camera is D = `EYE_DISTANCE` from the table center and looks at it, raised
+// `tilt` from straight down toward the near edge. With (dx, dy) measured from the center, a table point
 // is D − dy·sin tilt deep and −dy·cos tilt above the axis. A focal length of D·scale screen
 // px then gives the center the preset's `scale`, and the picture is slid to put the center
 // at (x, y) + scale·center.
 
 import type { Point, Size } from '../layout/types';
-import { WORLD } from '../layout/world';
+import { MIDDLE, TABLE_GROWTH } from '../layout/world';
 import { ORBIT_REACH } from '../tuning';
 import type { CameraPreset } from './camera';
 
@@ -51,16 +51,15 @@ export interface CameraShot { preset: CameraPreset; pose?: CameraPose }
 export interface Projected extends Point { depth: number; scale: number }
 
 export const NEAR = 20;
-export const FAR = 15000;
+export const FAR = 15000 * TABLE_GROWTH;
 
 /** Eye distance of a preset, in table px. Larger is a gentler perspective; chosen by eye. */
-const EYE_DISTANCE = 1500;
+export const EYE_DISTANCE = 1500 * TABLE_GROWTH;
 
 /** The camera that `preset` describes. */
 export function poseOf(preset: CameraPreset, viewport: Size): CameraPose {
   const { x, y, scale, tilt } = preset;
-  const cx = WORLD.w / 2;
-  const cy = WORLD.h / 2;
+  const { x: cx, y: cy } = MIDDLE;
   return {
     eye: { x: cx, y: EYE_DISTANCE * Math.cos(tilt), z: cy + EYE_DISTANCE * Math.sin(tilt) },
     yaw: 0,
@@ -78,7 +77,7 @@ export function poseOf(preset: CameraPreset, viewport: Size): CameraPose {
  *  screen where `preset` puts the near seat diagonally across from it. */
 export function seatPose(preset: CameraPreset, viewport: Size, facing: number): CameraPose {
   const pose = poseOf(preset, viewport);
-  const cx = WORLD.w / 2, cz = WORLD.h / 2;
+  const { x: cx, y: cz } = MIDDLE;
   const dx = pose.eye.x - cx, dz = pose.eye.z - cz;
   const sin = Math.sin(facing), cos = Math.cos(facing);
   return {

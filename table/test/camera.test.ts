@@ -121,9 +121,9 @@ describe('projection round-trip', () => {
 });
 
 describe('seat order (§7.2: you bottom-left, turn order clockwise)', () => {
-  // Two corner tables exist — CORNER_BY_DISPLAY (world.ts) places the cards, and
-  // seatCorner (camera.ts) frames them. They must agree, and both must run
-  // clockwise; they disagreed with the spec until 2026-07-30 (Issues.txt #17).
+  // CORNER_BY_DISPLAY (world.ts) places the cards and frames them, and must run clockwise.
+  // There were two such tables once, which disagreed with the spec until 2026-07-30
+  // (Issues.txt #17).
   it('walks the quadrants clockwise on screen from bottom-left', () => {
     const centres = [0, 1, 2, 3].map(seat => {
       const q = seatQuadrantRect(seat);

@@ -164,8 +164,8 @@ const stand = (page: Page, { eye, yaw, pitch }: Stand): Promise<void> => page.ev
   { eye, yaw: yaw * Math.PI / 180, pitch: pitch * Math.PI / 180, fovY: 50 * Math.PI / 180 });
 
 const FREE = {
-  chair: { eye: { x: 700, y: 1000, z: 2500 }, yaw: -18, pitch: -29 },       // over my own chair
-  corner: { eye: { x: 4400, y: 1500, z: 3800 }, yaw: 46.5, pitch: -19 },    // the room, from a corner of it
+  chair: { eye: { x: 1324, y: 1000, z: 3822 }, yaw: -18, pitch: -29 },       // over my own chair
+  corner: { eye: { x: 6896, y: 1500, z: 5122 }, yaw: 46.5, pitch: -19 },    // the room, from a corner of it
 };
 
 test('free: the table and its room from two free poses, and a far seat from its own side', async ({ page }) => {
@@ -196,8 +196,8 @@ test('pile: two spells at the center, from the whole table, my seat and a far on
 
 /** My hand on the table: from my chair, and from behind it. */
 const HAND: Record<string, Stand> = {
-  chair: { eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -35 },
-  behind: { eye: { x: 658, y: 700, z: 2700 }, yaw: 0, pitch: -28 },
+  chair: { eye: { x: 1282, y: 420, z: 3458 }, yaw: 0, pitch: -35 },
+  behind: { eye: { x: 1282, y: 700, z: 4058 }, yaw: 0, pitch: -28 },
 };
 
 test('hand: the fan at my edge of the table, and a card held over it', async ({ page }) => {

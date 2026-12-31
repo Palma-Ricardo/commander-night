@@ -161,7 +161,7 @@ test('a buried spell is targeted by a click on its strip in the pile', async ({ 
     { message: 'the ask brings the pile on the screen back' }).toBe(true);
 
   // Spread for the choice, it covers the pile at my own seat. From here the pile is below it.
-  await stand(page, { x: 1258, y: 600, z: 1300 }, -40);
+  await stand(page, { x: 2506, y: 600, z: 1961 }, -40);
   const at = await pointOn(page, lower, 'world');
   await page.mouse.click(at.x, at.y);
   await waitForPrompt(page, 'priority');
@@ -183,7 +183,7 @@ test('the hand is on the table too, and a card is cast from there with the camer
   await dragTo(page, from, from.y - 20);
   await releaseForNothing(page, opt, promptId);
 
-  await stand(page, { x: 658, y: 420, z: 2100 }, -35);
+  await stand(page, { x: 1282, y: 420, z: 3458 }, -35);
   const again = await pointOn(page, opt, 'world');
   await dragTo(page, again, again.y - 150);
   await releaseToCast(page, opt);

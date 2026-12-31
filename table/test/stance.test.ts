@@ -8,6 +8,7 @@ import {
 } from '../src/camera/stance';
 import type { Transform } from '../src/layout/types';
 import { TAP_ANGLE } from '../src/layout/world';
+import { HELD } from './frozen-numbers';
 
 const card = (over: Partial<Placed> = {}): Placed =>
   ({ x: 1258, y: 818, w: 124, h: 173.6, rotation: 0, ...LYING, ...over });
@@ -94,12 +95,10 @@ describe('a held card', () => {
     ({ ...spot, ...stance, w: FACE.w * scale, h: FACE.h * scale });
 
   it.each([
-    ['the whole table', TABLE, [1258, 999.87, 1336.49], 0.4070],
-    ['my seat', SEAT, [1207.34, 1070.42, 1157.13], 0.2477],
-    ['a far seat', FAR, [1308.66, 1070.42, 478.87], 0.2477],
-  ] as const)('is where it was computed to be at %s', (_, pose, want, scale) => {
+    ['the whole table', TABLE, HELD.table], ['my seat', SEAT, HELD.seat], ['a far seat', FAR, HELD.farSeat],
+  ] as const)('is where it was computed to be at %s', (_, pose, [x, y, z, scale]) => {
     const card = matchedPose(pose, VP, at(800, 690), FACE);
-    near({ x: card.x, y: card.stance.height, z: card.y }, want, 0.01);
+    near({ x: card.x, y: card.stance.height, z: card.y }, [x, y, z], 0.01);
     expect(Math.abs(card.scale - scale)).toBeLessThan(1e-4);
     expect(card.stance).toMatchObject({ yaw: pose.yaw, pitch: pose.pitch });
   });

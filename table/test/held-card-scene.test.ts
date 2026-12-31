@@ -7,12 +7,14 @@ import { EventBoundary, Texture, TextureSource, type Container, type Graphics } 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMERA_SWING_MS } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
+import { MIDDLE } from '../src/layout/world';
+import { WORLD_HAND } from '../src/layout/world-hand';
 import type { CardActor } from '../src/render/CardActor';
 import type { CardPose } from '../src/render/card-pose';
 import { setHandOffset } from '../src/scene/carousel-store';
 import { HL_ACTION, HL_CAST } from '../src/scene/interaction';
 import { CAST_THRESHOLD, DRAG_HOME_MS } from '../src/tuning';
-import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
+import { inRoom, mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
@@ -130,7 +132,7 @@ type T = ReturnType<typeof setup>;
 const near = (got: readonly number[], want: readonly number[], within: number): void =>
   got.forEach((v, i) => expect(Math.abs(v - want[i]!), `${got} is ${want}`).toBeLessThan(within));
 
-const FREE: ScenePose = { eye: { x: 1258, y: 700, z: 2100 }, yaw: 0.35, pitch: -0.52, fovY: 0.87 };
+const FREE: ScenePose = { eye: inRoom({ x: 1258, y: 700, z: 2100 }), yaw: 0.35, pitch: -0.52, fovY: 0.87 };
 const VIEWS: [string, (t: T) => void][] = [
   ['the whole table', () => {}],
   ['my seat', t => t.scene.focusSeat(0)],
@@ -265,8 +267,8 @@ describe('the swap line', () => {
     }
     expect(t.glue.drag).toBeUndefined();
     let over = 0;
-    for (let ms = 0; ms < 600; ms += 4) {
-      t.glue.tick(4);
+    for (let ms = 0; ms < 600; ms += 1) {     // it is clear of the row within a frame
+      t.glue.tick(1);
       const { x, y, h } = t.drawn('b');
       if (y + h / 2 <= LINE + 2) continue;
       over += 1;
@@ -453,7 +455,7 @@ describe('while it is held', () => {
     t.scene.present(table(s => { s.stack = stack; }));
     t.run(1000);
     t.press('b');
-    const at = t.scene.scene().toScreen!({ x: 1258, y: 818 })!;
+    const at = t.scene.scene().toScreen!(MIDDLE)!;
     t.to(at.x, at.y);
     expect(t.inner.world.pick(at)).toEqual({ kind: 'card', key: 'b' });
     t.scene.present(table(s => { s.stack = stack; s.players[0]!.graveyard = [mkCard('b', ['SORCERY'], { id: 'b' })]; }, without('b')),
@@ -489,7 +491,7 @@ describe('while it is held', () => {
       t.release();
       t.run(1000);
       expect(t.onObjectClick).not.toHaveBeenCalled();
-      expect(t.actor('b').pos).toEqual({ x: 1258, y: 818 });
+      expect(t.actor('b').pos).toEqual(MIDDLE);
     }
   });
 
@@ -501,7 +503,7 @@ describe('while it is held', () => {
     t.to(800, 300);
     t.run(1000);
     t.release();
-    expect(t.actor('b').pos).toEqual({ x: 1258, y: 818 });
+    expect(t.actor('b').pos).toEqual(MIDDLE);
     expect(t.onObjectClick).not.toHaveBeenCalled();
   });
 
@@ -573,7 +575,7 @@ describe('the highlight of a card that letting go would cast', () => {
   ] as const)('also of one taken from the fan, seen from %s', (_, free, steps) => {
     const t = setup();
     // In my chair the fan is above the cast line, so there a card must have been lifted too.
-    if (free) t.scene.scene().setPose!({ eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: 1.247 });
+    if (free) t.scene.scene().setPose!({ eye: { x: 1282, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: 1.247 });
     t.run(300);
     const fan = t.scene.scene().actors.find(a => a.objectId === 'b')!.world!;
     const p = { x: fan.left + fan.width / 2, y: fan.top + fan.height / 2 };
@@ -722,7 +724,7 @@ describe('a cast, all the way', () => {
     path.run(80);                              // the answer takes a moment
     path.now(() => t.scene.present(table(s => { s.stack = [spell('b')]; }, without('b')), cast('b')));
     path.run(1000);
-    expect(t.actor('b').pos).toEqual({ x: 1258, y: 818 });
+    expect(t.actor('b').pos).toEqual(MIDDLE);
     path.now(() => t.scene.present(
       table(s => { s.players[0]!.battlefield.push(mkPerm('p1', mkCard('b', ['CREATURE'], { id: 'b' }))); }, without('b')),
       [move('b', 'stack', 'battlefield', 'resolve')]));
@@ -762,7 +764,7 @@ describe('a cast, all the way', () => {
     }
   });
 
-  const FROM_AFAR: ScenePose = { eye: { x: 658, y: 1100, z: 200 }, yaw: Math.PI, pitch: -0.87, fovY: 0.87 };
+  const FROM_AFAR: ScenePose = { eye: inRoom({ x: 658, y: 1100, z: 200 }), yaw: Math.PI, pitch: -0.87, fovY: 0.87 };
   it.each<(typeof VIEWS)[number]>([
     ...VIEWS.filter(([view]) => ['the whole table', 'my seat', 'a free pose'].includes(view)),   // it is in sight there
     ['a free pose across the table', t => t.scene.scene().setPose!(FROM_AFAR)],
@@ -799,7 +801,7 @@ describe('a cast, all the way', () => {
     path.now(() => t.scene.present(
       table(s => { s.players[0]!.commandZone = []; s.stack = [spell('boss', COMMANDER)]; }), cast('boss', 'command')));
     path.run(1000);
-    expect(boss.pos).toEqual({ x: 1258, y: 818 });
+    expect(boss.pos).toEqual(MIDDLE);
     path.now(() => t.scene.present(
       table(s => { s.players[0]!.commandZone = []; s.players[0]!.battlefield.push(mkPerm('p1', COMMANDER)); }),
       [move('boss', 'stack', 'battlefield', 'resolve')]));

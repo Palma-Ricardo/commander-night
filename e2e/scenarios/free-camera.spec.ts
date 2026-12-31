@@ -18,7 +18,7 @@ const STEP_MS = 20_000;
 const VIEW = { width: 1600, height: 900 };
 const START = { x: 700, y: 420 };
 /** scene/look.ts */
-const RAD_PER_PX = 0.004, WHEEL_STEP = 120;
+const RAD_PER_PX = 0.004, WHEEL_STEP = 120 * 5012 / 2516;
 
 type Camera = NonNullable<NightScene['camera']>;
 

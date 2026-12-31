@@ -11,7 +11,7 @@ import {
 } from '@pixi/3d';
 import { Assets, Color } from 'pixi.js';
 import type { Vec3 } from '../../camera/pose';
-import { WORLD } from '../../layout/world';
+import { MIDDLE as CENTER, seatQuadrantRect, WORLD } from '../../layout/world';
 import { ROOM, TABLE_BODY } from './room-bounds';
 
 /** Table units to a unit of the kit's, for a piece that does not say. */
@@ -75,7 +75,7 @@ export interface Placement { model: ModelName; x: number; y: number; z: number; 
 const EVEN: Vec3 = { x: SCALE, y: SCALE, z: SCALE };
 
 const { floorY, ceilingY, minX, maxX, minZ, maxZ } = ROOM;
-const MIDDLE = { x: WORLD.w / 2, z: WORLD.h / 2 };
+const MIDDLE = { x: CENTER.x, z: CENTER.y };
 /** How far the middle of a bookcase is from the wall behind it. */
 const CASE_OUT = MODELS.bookcaseClosedWide.d * SCALE / 2;
 /** Two at the north wall and one in the middle of the south wall. */
@@ -126,12 +126,32 @@ const TABLE: Placement = {
   },
 };
 
+/** How far the middle of a chair is from the table's edge. */
+const CHAIR_OUT = 260;
+/** One at the middle of each mat's outer edge, facing the table. */
+const CHAIRS = [0, 1, 2, 3].map((seat): Placement => {
+  const { x, y, w } = seatQuadrantRect(seat), near = y >= MIDDLE.z;
+  return {
+    model: 'chair', x: x + w / 2, y: floorY, z: near ? WORLD.h + CHAIR_OUT : -CHAIR_OUT, turn: near ? Math.PI : 0,
+  };
+});
+
+/** How far the rug reaches past the table's ends, and past its long sides. */
+const RUG_OUT = { x: 940, z: 470 } as const;
+const RUG: Placement = {
+  model: 'rugRectangle', ...MIDDLE, y: floorY, turn: 0,
+  scale: {
+    x: (WORLD.w + 2 * RUG_OUT.x) / MODELS.rugRectangle.w,
+    y: SCALE,
+    z: (WORLD.h + 2 * RUG_OUT.z) / MODELS.rugRectangle.d,
+  },
+};
+
 export const FURNITURE: readonly Placement[] = [
   TABLE,
-  ...[1896, -260].flatMap(z => [629, 1887].map((x): Placement =>
-    ({ model: 'chair', x, y: floorY, z, turn: z > MIDDLE.z ? Math.PI : 0 }))),
+  ...CHAIRS,
   { model: 'lampSquareCeiling', ...MIDDLE, y: ceilingY - MODELS.lampSquareCeiling.h * SCALE, turn: 0 },
-  { model: 'rugRectangle', ...MIDDLE, y: floorY, turn: 0 },
+  RUG,
   ...CASES,
   ...BOOKS.map(([at, board, along]): Placement => {
     const { x, z, turn } = CASES[at]!;

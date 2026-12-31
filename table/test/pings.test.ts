@@ -7,6 +7,7 @@ import { followPings } from '../src/chrome/pings';
 import { seatPointToWorld } from '../src/layout/seat-point';
 import { PLACARD_SLIDE } from '../src/layout/stack-pile';
 import { seatLayouts, WORLD } from '../src/layout/world';
+import { WORLD_HAND } from '../src/layout/world-hand';
 import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import type { Effects } from '../src/render/Effects';
@@ -49,7 +50,7 @@ function table3d() {
   state.me.hand = [mkCard('Shock', ['INSTANT'], { id: 'mine' })];
   m.scene.present(state, []);
   m.settle();
-  m.scene.scene().setPose!({ eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -0.61, fovY: 0.87 });
+  m.scene.scene().setPose!({ eye: { x: 1282, y: 420, z: WORLD_HAND.z + 400 }, yaw: 0, pitch: -0.61, fovY: 0.87 });
   m.settle();
   const glue = m.scene as unknown as {
     pointer?: Point; pointerOverKey?: string; handleActorOver(a: CardActor, e: unknown, inFan: boolean): void;

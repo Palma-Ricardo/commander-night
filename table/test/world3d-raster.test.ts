@@ -10,6 +10,7 @@ import { camera, TABLE_VIEW } from '../src/camera/camera';
 import { poseOf, type CameraPose } from '../src/camera/pose';
 import { LYING } from '../src/camera/stance';
 import type { Point, Size } from '../src/layout/types';
+import { MIDDLE } from '../src/layout/world';
 import type { CardChrome, CardPose } from '../src/render/card-pose';
 import { rasterStep } from '../src/render/world3d/cards';
 import { RASTER_MAX_RATIO } from '../src/render/world3d/surfaces';
@@ -22,6 +23,8 @@ const VP: Size = { w: 1600, h: 900 };
 const FACE: Size = { w: 200, h: 184 };
 const PRESET = camera(TABLE_VIEW, VP);
 const HOME = poseOf(PRESET, VP);
+/** The row the cards lie in. */
+const CARDS_Y = MIDDLE.y - 118;
 const FRAME = 20;                       // ms, so 6 of them settle the camera
 const image = (w = 8, h = 8): Texture => new Texture({ source: new TextureSource({ width: w, height: h }) });
 const face = image(FACE.w, FACE.h);
@@ -29,7 +32,7 @@ const face = image(FACE.w, FACE.h);
 /** The whole-table view as a pose, `by` as far from the table's middle: all of it is
  *  drawn 1/`by` as large. */
 const back = (by: number, slide = 0): CameraPose => {
-  const middle = { x: 1258, y: 0, z: 818 };
+  const middle = { x: MIDDLE.x, y: 0, z: MIDDLE.y };
   const { eye } = HOME;
   return { ...HOME, eye: {
     x: middle.x + (eye.x - middle.x) * by + slide, y: eye.y * by, z: middle.z + (eye.z - middle.z) * by,
@@ -87,7 +90,7 @@ function mount(rasterMs = 2) {
   const card = (key: string, x: number, pt: string, over: Partial<CardPose> = {}): void => {
     const chrome: CardChrome = { counters: false, tapped: false, faceDown: false, pt };
     world.putCard(key, {
-      x, y: 700, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
+      x, y: CARDS_Y, rotation: 0, facing: 0, scale: 0.5, restScale: 0.5, lift: 0, stretch: { x: 1, y: 1 }, ...LYING, layer: 0,
       texture: face, tint: 0xffffff, alpha: 1, fade: 1, flash: 0, chrome, ...over,
     });
   };
@@ -105,7 +108,7 @@ function mount(rasterMs = 2) {
 /** Ten labels in a row, the first in the middle of the table and each farther from it. */
 const TEN = Array.from({ length: 10 }, (_, i) => `L${i}`);
 const row = Object.fromEntries(TEN.map((key, i) =>
-  [key, { x: 1258 + (i % 2 === 0 ? 1 : -1) * (Math.ceil(i / 2) * 100 - (i % 2 === 0 ? 0 : 10)), y: 818 }]));
+  [key, { x: MIDDLE.x + (i % 2 === 0 ? 1 : -1) * (Math.ceil(i / 2) * 100 - (i % 2 === 0 ? 0 : 10)), y: MIDDLE.y }]));
 
 /** Ten labels sharp at `from`, and the camera just moved to where they no longer are. */
 function moved({ from, to }: { from: CameraPose; to?: CameraPose } = { from: back(2), to: back(1) }, rasterMs?: number) {
@@ -158,12 +161,12 @@ describe('text at a pose', () => {
   it('is left alone where the window does not show it', () => {
     const t = mount();
     t.aim(back(2));
-    t.put({ here: { x: 1258, y: 818 }, there: { x: 60, y: 818 } });
+    t.put({ here: MIDDLE, there: { x: 60, y: MIDDLE.y } });
     t.card('there', 60, '1/1');
     t.frame();
     t.aim(back(0.3));
     t.card('there', 60, '1/1');
-    expect(t.world.toScreen({ x: 160, y: 818 }).x).toBeLessThan(0);
+    expect(t.world.toScreen({ x: 160, y: MIDDLE.y }).x).toBeLessThan(0);
     t.taken();
     expect(t.settle()).toEqual([]);
     expect(Array.from({ length: 5 }, () => t.frame()).flat()).toEqual(['here']);
@@ -179,7 +182,7 @@ describe('text at a pose', () => {
 
   it('is never made finer than the cap, on a card neither', () => {
     const t = mount();
-    const at = { x: 1258, y: 700 }, badge = { x: at.x + 50, y: at.y + 46 };
+    const at = { x: MIDDLE.x, y: CARDS_Y }, badge = { x: at.x + 50, y: at.y + 46 };
     t.aim(back(1));
     t.put({ label: badge });
     t.card('a', at.x, '1/1');
@@ -198,9 +201,9 @@ describe('text at a pose', () => {
 
   it('on cards takes turns with the labels', () => {
     const t = mount();
-    const put = (): void => { t.card('near', 1258, '1/1'); t.card('far', 1800, '2/2'); };
+    const put = (): void => { t.card('near', MIDDLE.x, '1/1'); t.card('far', MIDDLE.x + 542, '2/2'); };
     t.aim(back(2));
-    t.put({ near: { x: 1300, y: 760 }, far: { x: 2000, y: 760 } });
+    t.put({ near: { x: MIDDLE.x + 42, y: MIDDLE.y - 58 }, far: { x: MIDDLE.x + 742, y: MIDDLE.y - 58 } });
     put();
     t.frame();
     t.aim(back(1));
@@ -213,11 +216,11 @@ describe('text at a pose', () => {
   it('on a card that comes to rest after the camera is made sharp then, on a moving one not', () => {
     const t = mount();
     t.aim(back(1));
-    t.card('a', 1258, '1/1');
+    t.card('a', MIDDLE.x, '1/1');
     t.settle();
     for (let i = 0; i < 5; i++) t.frame();
     for (let i = 1; i <= 4; i++) {
-      t.card('a', 1258, '1/1', { scale: 0.5 + i / 10 });
+      t.card('a', MIDDLE.x, '1/1', { scale: 0.5 + i / 10 });
       expect(t.frame()).toEqual([]);
     }
     expect([t.frame(), t.frame()]).toEqual([['badge'], []]);
@@ -225,7 +228,7 @@ describe('text at a pose', () => {
 
   it('forgets what has gone from the table', () => {
     const t = moved();
-    t.card('a', 1258, '1/1');
+    t.card('a', MIDDLE.x, '1/1');
     t.settle();
     t.frame();
     t.world.removeCard('a');
@@ -235,13 +238,13 @@ describe('text at a pose', () => {
 });
 
 describe('a value that changes at a pose', () => {
-  const at = { x: 1258, y: 818 };
+  const at = MIDDLE;
   /** A label and a card's P/T among the ten, all made for another size. */
   const start = () => {
     const t = mount();
     const put = (life: string, pt: string): void => {
       t.put({ ...row, [life]: at });
-      t.card('a', 1258, pt);
+      t.card('a', MIDDLE.x, pt);
     };
     t.aim(back(2));
     put('40', '1/1');
@@ -296,7 +299,7 @@ describe('text at a preset', () => {
     const t = mount();
     const near = { ...PRESET, scale: PRESET.scale * 1.01 };
     t.aim();
-    t.put({ here: { x: 1258, y: 818 }, there: { x: 60, y: 818 } });
+    t.put({ here: MIDDLE, there: { x: 60, y: MIDDLE.y } });
     t.card('there', 60, '1/1');
     for (let i = 0; i < 5; i++) t.world.frame(FRAME);
     const badgeOf = (made: { what: string; resolution: number }[]) => made.find(m => m.what === 'badge')?.resolution;
@@ -308,10 +311,10 @@ describe('text at a preset', () => {
       const made = t.taken();
       if (preset.scale === near.scale && preset.x !== near.x) { expect(made).toEqual([]); continue; }
       const finest = (what: string): number | undefined => made.find(m => m.what === what)?.resolution;
-      expect(finest('here')).toBe(2 * t.world.scaleAt({ x: 1258, y: 818 }));
-      expect(finest('there')).toBe(2 * t.world.scaleAt({ x: 60, y: 818 }));
+      expect(finest('here')).toBe(2 * t.world.scaleAt(MIDDLE));
+      expect(finest('there')).toBe(2 * t.world.scaleAt({ x: 60, y: MIDDLE.y }));
       badge = badgeOf(made) ?? badge;   // its sizes come in steps
-      expect(badge).toBe(rasterStep(2 * 0.5 * t.world.scaleAt({ x: 60, y: 700 })));
+      expect(badge).toBe(rasterStep(2 * 0.5 * t.world.scaleAt({ x: 60, y: CARDS_Y })));
     }
   });
 });
@@ -331,7 +334,7 @@ describe('the world says it is making text sharp', () => {
     expect(t.world.sharpening).toBe(true);
     for (let i = 0; i < 6; i++) t.frame();
     expect(t.world.sharpening).toBe(false);
-    t.card('a', 1258, '1/1');
+    t.card('a', MIDDLE.x, '1/1');
     t.frame();
     expect(t.world.sharpening).toBe(true);
     t.frame();
