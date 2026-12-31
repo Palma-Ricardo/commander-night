@@ -72,6 +72,21 @@ function angleDelta(a: number, b: number): number {
   return d;
 }
 
+/** What the badge in the card's corner says, and the kind of counter that number counts, if
+ *  it does: the pip need not tell of those as well. */
+interface CornerStat { text?: string; counter?: string }
+const NO_STAT: CornerStat = {};
+
+/** Gated by type, as the details panel is (core's card-details): XMage ships "0" power,
+ *  toughness, loyalty and defense on cards that have none, and every land would say "0/0". */
+function cornerStat(card: Card): CornerStat {
+  const { types, power, toughness, loyalty, defense } = card;
+  if (types.includes('CREATURE') && power !== undefined && toughness !== undefined) return { text: `${power}/${toughness}` };
+  if (types.includes('PLANESWALKER') && loyalty !== undefined) return { text: loyalty, counter: 'loyalty' };
+  if (types.includes('BATTLE') && defense !== undefined) return { text: defense, counter: 'defense' };
+  return NO_STAT;
+}
+
 /** What a tween moves. The stance is seen on the 3D table only. */
 type Spot = Transform & Stance;
 
@@ -219,8 +234,8 @@ export class CardActor {
   private get texW(): number { return this.texture.width; }
   private get texH(): number { return this.texture.height; }
 
-  /** Work out the battlefield art-box overlays (design T4): a P/T badge for
-   *  creatures, a pip for counters, a tap glyph when tapped. Only battlefield, face-up cards get chrome;
+  /** Work out the battlefield art-box overlays (design T4): a badge with P/T, loyalty or
+   *  defense, a pip for other counters, a tap glyph when tapped. Only battlefield, face-up cards get chrome;
    *  the hand, stack and piles stay bare full-card faces. Guarded by a signature so
    *  the common no-change transition is a cheap string compare, and so `chrome` stays
    *  the same object until a view has something to rebuild. */
@@ -231,13 +246,8 @@ export class CardActor {
     const tapped = artbox && p.tapped === true;
     const w = this.texW;
     const h = this.texH;
-    // Only creatures carry a P/T badge. XMage ships power/toughness as "0"/"0" for
-    // lands and enchantments too, so gating on `power !== undefined` alone painted a
-    // spurious "0/0" on every land — gate on the CREATURE type instead.
-    const pt = artbox && card.types.includes('CREATURE')
-      && card.power !== undefined && card.toughness !== undefined
-      ? `${card.power}/${card.toughness}` : undefined;
-    const counters = artbox && (card.counters ?? []).some(c => c.count > 0);
+    const { text: pt, counter: told } = artbox ? cornerStat(card) : NO_STAT;
+    const counters = artbox && (card.counters ?? []).some(c => c.count > 0 && c.name.toLowerCase() !== told);
     // A stack card's printed text box isn't always what's resolving (an ability's
     // source lists all its abilities; a modal spell lists all its modes), so we lay
     // the actual effect over the box — the ability's rules, or the chosen mode(s)

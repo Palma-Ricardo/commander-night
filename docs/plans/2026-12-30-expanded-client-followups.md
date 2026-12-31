@@ -89,9 +89,10 @@ Calls made, each cheap to change:
 - **Holding the side (A4).** On a far player's turn I choose my blocks from their side. A pull-back from a far
   seat I pinned stays on that side too, and Esc during a far player's combat shows the whole table from their
   side. Backtick is always from mine.
-- **Counters (A5b).** The pip is 22 px of the card's own size with a white ring around it. Every planeswalker
-  and battle has one, as loyalty and defense are counters and are drawn nowhere else on the card. An
-  attachment's pip is hidden under its host; a right-click on the attachment still lists its counters.
+- **Counters (A5b).** The pip is 22 px of the card's own size with a white ring around it. A
+  planeswalker's loyalty and a battle's defense show as a number where a creature has its P/T, and those
+  counters alone give no pip; the inspect sheet still lists them. An attachment's pip is
+  hidden under its host; a right-click on the attachment still lists its counters.
 - **Cast highlight (B2).** Gold above the cast line, also for a commander dragged from the command zone. Off
   the canvas the card shows its usual highlight.
 - **The fan (A7).** A press on it is a press on the card in the row, at every view. Where the row covers it,

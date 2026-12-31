@@ -132,6 +132,49 @@ describe('CardActor.pose', () => {
     expect(hidden.tint).toBe(0x8b8b8b);
   });
 
+  describe('what the P/T slot says, and which counters it leaves to the pip', () => {
+    // As XMage ships them: "0" for every number the card does not have.
+    const zeros = { power: '0', toughness: '0', loyalty: '0', defense: '0' };
+    const loyalty = { name: 'loyalty', count: 4 }, charge = { name: 'charge', count: 1 };
+    const chromeOf = (types: string[], over: Partial<Card>) => actorAt(at(), mkCard('X', types, { ...zeros, ...over })).pose().chrome;
+
+    it('a planeswalker shows its loyalty, and no pip for that alone', () => {
+      expect(chromeOf(['PLANESWALKER'], { loyalty: '4', counters: [loyalty] })).toMatchObject({ pt: '4', counters: false });
+      expect(chromeOf(['PLANESWALKER'], { loyalty: '4', counters: [{ name: 'Loyalty', count: 4 }] }).counters).toBe(false);
+    });
+
+    it('a planeswalker keeps the pip for a counter of another kind', () => {
+      expect(chromeOf(['PLANESWALKER'], { loyalty: '4', counters: [loyalty, charge] })).toMatchObject({ pt: '4', counters: true });
+      expect(chromeOf(['PLANESWALKER'], { loyalty: '4', counters: [loyalty, { ...charge, count: 0 }] }).counters).toBe(false);
+      expect(chromeOf(['PLANESWALKER'], { loyalty: '4', counters: [{ name: 'defense', count: 1 }] }).counters).toBe(true);
+    });
+
+    it('a battle shows its defense, and no pip for that alone', () => {
+      const defense = { name: 'defense', count: 5 };
+      expect(chromeOf(['BATTLE'], { defense: '5', counters: [defense] })).toMatchObject({ pt: '5', counters: false });
+      expect(chromeOf(['BATTLE'], { defense: '5', counters: [defense, charge] }).counters).toBe(true);
+    });
+
+    it('a creature shows power and toughness and any counter, also when it is a planeswalker', () => {
+      const body = { power: '3', toughness: '2', loyalty: '4', counters: [loyalty] };
+      expect(chromeOf(['CREATURE'], body)).toMatchObject({ pt: '3/2', counters: true });
+      expect(chromeOf(['CREATURE', 'PLANESWALKER'], body)).toMatchObject({ pt: '3/2', counters: true });
+    });
+
+    it('any other card shows nothing there', () => {
+      expect(chromeOf(['ENCHANTMENT'], { counters: [loyalty] })).toMatchObject({ pt: undefined, counters: true });
+    });
+
+    it('a change of loyalty redraws it', () => {
+      const texture = mkTexture();
+      const walker = (n: number): Card => mkCard('X', ['PLANESWALKER'], { ...zeros, loyalty: `${n}`, counters: [{ ...loyalty, count: n }] });
+      const actor = actorAt(at(), walker(4), texture);
+      actor.card = walker(3);
+      actor.setTexture(texture);
+      expect(actor.pose().chrome.pt).toBe('3');
+    });
+  });
+
   it('a chrome change alone wakes a card at rest; an identical refresh keeps the same object', () => {
     const texture = mkTexture();
     const actor = actorAt(at(), mkCard('Rock', ['ARTIFACT']), texture);

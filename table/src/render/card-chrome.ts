@@ -1,6 +1,6 @@
 // What goes on and around a card's face, for both world renderers: the badges (P/T,
-// the counters' pip, the tap glyph, a stack card's effect panel) and the measures of its halo
-// and cast glow.
+// loyalty or defense, the counters' pip, the tap glyph, a stack card's effect panel) and the
+// measures of its halo and cast glow.
 
 import { Container, Graphics, GraphicsPath, Text, TextStyle } from 'pixi.js';
 import type { Point, Rect } from '../layout/types';
@@ -76,8 +76,8 @@ const PLATE_RADIUS = 4;
 // this many× denser instead; the art tier already carries ~2.44× the pixels.
 const STACK_TEXT_RES = 3;
 
-/** A P/T badge pinned to the card's bottom-right corner — the same embossed cream
- *  plate as the name plate, with the color-identity edge. Text-driven so anthem/
+/** The P/T, loyalty or defense badge pinned to the card's bottom-right corner — the same
+ *  embossed cream plate as the name plate, with the color-identity edge. Text-driven so anthem/
  *  counter swings re-render from the live card (never baked into the texture). */
 function ptBadge(pt: string, w: number, h: number, edge: number): Container {
   const c = new Container();

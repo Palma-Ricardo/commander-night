@@ -761,6 +761,7 @@ place. In short:
 |---|---|
 | Badges upright at the viewer's corners | They lie on the card and turn with it |
 | A plate that names each kind of counter | One blue pip; a click on it opens the inspect sheet, which lists the counters with a note on each |
+| Loyalty and defense named on that plate | A number where a creature has its P/T; those counters alone give no pip |
 | The hand's fan only with the free camera | The fan at every view |
 | The row fades during a look | The row stays |
 | The preview after 350 ms | After 60 ms |

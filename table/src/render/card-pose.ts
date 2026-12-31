@@ -12,13 +12,14 @@ export type { CardLayer };
  *  it is laid out on) changes, so a view may rebuild on identity alone. The one gap:
  *  a color change that leaves everything else alone does not refresh `ptEdge`. */
 export interface CardChrome {
-  /** "power/toughness", on battlefield creatures. */
+  /** On the battlefield: a creature's "power/toughness", or else a planeswalker's loyalty or
+   *  a battle's defense. */
   pt?: string;
   /** The P/T plate's color-identity edge; set whenever `pt` is. */
   ptEdge?: number;
   /** Nothing sets this yet. */
   damaged?: boolean;
-  /** Whether there are any counters on it: they show as one pip. */
+  /** Whether there are counters on it that `pt` does not tell of: they show as one pip. */
   counters: boolean;
   /** Whether the tap glyph shows. A face-down permanent dims but has no glyph. */
   tapped: boolean;
