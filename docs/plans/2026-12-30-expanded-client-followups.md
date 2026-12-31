@@ -303,7 +303,7 @@ Seen by nobody in a browser, and tested only in units:
 - Block lines, attacks on a player beside or diagonal, the lines on hover, and the lunge. The scripted opponents
   never block or attack.
 - The lethal rings, `+N`, and a placard with six counters.
-- A stack of more than three, another player's item on it, and the pull-back for a deep one.
+- A stack of more than three, and the pull-back for a deep one.
 - The frame rate and the loading time with the larger table, on any GPU.
 
 For Ricardo to look at, in a real browser: the size of the cards at his own seat, whether the pull-back for a deep
