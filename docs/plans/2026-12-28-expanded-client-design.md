@@ -7,6 +7,9 @@ this up, not things Ricardo decided; correct them freely.
 This document amends `docs/plans/2026-07-21-table-client-design.md` (the table client) where the
 two disagree; §9 lists exactly which of its decisions change.
 
+The table was made larger on 2026-12-30/31 (Round 2 of the follow-ups). What that replaced is marked where it
+stands, and the table as it is now is in §6.4, "Follow-ups, Round 2 as built".
+
 ## 1. Intent
 
 The table client works and has no missing features that block a game night. The goal now is the
@@ -125,6 +128,7 @@ carry over to 3D; E4 is the renderer change.
 | Q (hold) | Quick Tap | |
 | T | Open/close chat | E2. |
 | Tab | Ping | E2. |
+| W, A, S, D and the wheel | Move the free camera | E4b and the follow-ups (§6.4). Hold the right button to turn it. |
 
 **Passing priority — Arena's keys** (Ricardo, 2026-12-28, superseding the same day's earlier
 "Space is Pass Until Response"). Space passes priority once, as it does today; Enter is Pass
@@ -242,16 +246,21 @@ player changes:
 
 - A new permanent is put down at a default free spot on its controller's placemat and then
   **never moves on its own**. Cards do not reflow when a neighbor leaves or arrives.
-- Its controller can drag it anywhere on the placemat. Every client sees the drag live. Positions
-  follow a grid (2026-12-30, Round 2 of the follow-ups; protocol §10.2): the board is 16 by 8 cards,
-  and a card moves in steps of a fifth of its cell across and a quarter of it up and down.
+- Its controller can drag it to any point of a grid on the placemat, and every client sees the drag live.
+  *(Positions were free until Round 2 of the follow-ups; protocol §10.2 has the grid.)* The board is
+  16 by 8 cells, each a card and its gap, and a card moves in steps of a tile, a fifth of a cell
+  across and a quarter of one up and down. The bridge and the client snap to it alike.
   A card being moved is lifted off the felt, with whatever is attached to it, and follows the
-  pointer smoothly. Its mover sees an outline on the felt where it will lie; the others see it
+  pointer smoothly. It rises straight up from where it lay, so perspective puts it a little off the
+  pointer. Its mover sees an outline on the felt where it will lie; the others see it
   float from spot to spot. It falls when it is let go, or when nothing more is heard of it.
-- **Tidy** re-lays out all of that player's cards with today's layout rules: permanents in 6 rows of
-  16 from the center, lands in 2 rows of 16 from the rail, closer together when there are more.
-  Today's layout function survives as exactly two things: the default spot for a new card, and Tidy.
-- Attackers still step forward during combat and return to their own spot afterwards **(call)**.
+- **Tidy** re-lays out all of that player's cards in the default rows: permanents in 6 rows of
+  16 from the center gap, lands in 2 rows of 16 from the rail, closer together when there are more. Lands
+  are the size of other permanents. Past 456 permanents or 152 lands it fills the tile rows in between. A new
+  card on a full mat is shifted a tile at a time off the card it would cover.
+- Attackers and blockers go to the gap at the table's center during combat, each in its own controller's
+  half, and return to their own spot afterwards. *(They stepped forward into lanes along the seams until
+  Round 2.)*
 - **Prompts always win** (Ricardo, 2026-12-28). A drag moves a card only when nothing is
   happening: the player has no prompt, or only a plain priority prompt with an empty stack
   **(call on the exact boundary)**. In every other state a drag keeps today's meaning (declare
@@ -267,7 +276,8 @@ player changes:
   positions are no longer derivable from game state, the bridge owns them: it assigns the default
   spot when a card enters and applies moves and Tidy. Positions travel on their own relay messages
   (§7) rather than in the keyframe.
-- Nothing prevents a player from overlapping their own cards; Tidy is the remedy **(call)**.
+- Nothing prevents a player from overlapping their own cards; Tidy is the remedy **(call, confirmed by
+  Ricardo for the grid)**.
 
 **Hand reorder:** drag cards within your hand to reorder. The order is local to your client (only
 you see your hand) and lasts for the game **(call)**.
@@ -282,23 +292,30 @@ colors stay as specified; seat color is told apart from danger red and brass by 
 (outlines and chip fills) **(call; judged on screenshots)**.
 
 **Life placards** sit at the center of the table, one per seat on its owner's side, edged in the
-seat color. A placard holds **life and what kills you**: the life total as the big number, then
-commander damage, poison and incoming unblocked damage as chips. The nameplate keeps the player's
-name, commander name and other counters, and gets narrower. A player can be targeted by clicking
+seat color. *(Redone in Round 2 of the follow-ups; before, they were one row high, and the nameplate held the
+other counters.)* The four are a 2 by 2 grid, 400 × 236 each, in the middle of the gap between the near and
+the far boards. The life total is the big number, at the end toward the table's middle. At the outer end is a
+column of three commander damage chips, one per opponent. Between them are the counters: poison, energy, rad,
+experience, any other kind by name, and incoming unblocked damage. The nameplate keeps only the player's
+name and commander name. A player can be targeted by clicking
 either the placard or the nameplate; both show the target ring and the incoming-damage warning.
 Life and damage numbers and arrows aimed at a player land on the placard. Placards are drawn above
-the battlefield cards, so nothing on the felt hides a life total. A press on a placard goes to the
+the battlefield cards, so nothing on the felt hides a life total. Only a card being moved, in the air, can
+pass over one. A press on a placard goes to the
 card beneath it unless that player can be picked (a target prompt, or an attack being declared).
 
 **Commander damage** chips are filled with the color of the seat whose commander dealt it (its
-owner: the chip must not change color when a commander is stolen) **(call)**. A seat with one
-commander shows only the amount; with two, each chip also carries the start of the name. When the
-owner cannot be worked out the chip keeps today's dark red. Two exceptions to the color rule, both
-because the game state carries no owner: a commander that is stolen and first seen after a reload
-shows its controller's color until it is seen in a command zone; and a double-faced commander,
-whose battlefield id differs from its command-zone id, always shows its controller's color. When a
-placard is crowded, names are shed first, then the smallest commander damage amounts fold into
-`+N`; poison and then incoming damage fold last.
+owner: the chip must not change color when a commander is stolen) **(call)**. *(As in Round 2 of the
+follow-ups; before, there was a chip per commander, some with the start of its name, and they were the first
+to fold when a placard was crowded.)* Every opponent has a chip at all times, in turn order, dimmed at 0. Two
+commanders of one owner share it, as `12/4`, the most first; which is which is not shown. Damage whose
+opponent cannot be worked out, or from the player's own commander, is a red chip among the counters.
+Two exceptions to the color rule, both because the game state carries no owner: a commander that is stolen and first
+seen after a reload shows its controller's color until it is seen in a command zone; and a double-faced
+commander, whose battlefield id differs from its command-zone id, always shows its controller's color.
+A red ring marks 21 damage by one commander, and 10 poison. When the counters do not fit, names shorten to
+three letters, then the text gets smaller, and only then do chips fold into `+N`: other counters first,
+poison late, incoming damage never.
 
 **Hover:** resting the pointer on a card for a short delay (about 350 ms) opens the preview, with a
 details panel beside it: types, power/toughness and damage, loyalty, counters, status (tapped,
@@ -313,8 +330,9 @@ status and a breakdown of what changed power/toughness are left out: the bridge 
 plus a Settings toggle; the choice is remembered. Hidden, the pile collapses to the tab with the
 item count and the camera takes its room back. It reopens by itself while a prompt asks you to pick
 something on the stack: a target choice only, not priority or mana payment. There is no world-space
-stack yet; that arrives with E4, and the screen pile then becomes its mirror **(call)**. Which
-player controls each stack item is not shown: the game state does not carry it for spells.
+stack yet; that arrives with E4, and the screen pile then becomes its mirror **(call)**. *(It has: §6.4.)*
+Which player controls each stack item is not written on the screen pile. *(Since Round 2 each item on the
+table faces that player.)*
 
 ### 6.4 E4 — 3D
 
@@ -344,7 +362,8 @@ cards at the center. No bridge or protocol work.
   nothing you must read turns upside down. The stack pile and your hand face you **(calls)**.
   *Changed by Ricardo while E4b was built: text furniture lies flat and faces its own seat, and
   only the badges stay upright (see E4b). Changed again in the follow-ups: the badges lie on the card
-  and follow its turn too.*
+  and follow its turn too. And in Round 2: the stack does not face you either. It lies in a fixed row, and
+  each item faces its player.*
   Hover and inspect always show a card upright.
 - **Seam, then 3D world** (the build approach, below).
 
@@ -437,13 +456,14 @@ the text above and below, or was settled while building:
   table asked for by hand is from my side.
 - *The free camera* (as changed in the follow-ups; before, it looked around in place) turns about what
   the middle of the window shows while the right mouse button is held on the table: the point where
-  that line meets the table's plane, or 4000 units along it if the plane is farther or not there.
+  that line meets the table's plane, or 4000 units along it if the plane is farther or not there (about
+  8000 on the larger table of Round 2).
   Whatever moves the eye gives it a new point. Turning never changes the distance to it: where the eye
   would leave the room, the turn stops. W, A, S and D move the eye level with the floor, at any time in
   a game and without the button: the first key, or turn of the wheel, takes the free camera from the
   view on the screen. It gets going in 90 ms and comes to rest a little past its stop and back (260
   ms), or stops dead under reduced motion. The wheel is a dolly toward the middle of the window and
-  away from it, by its delta (120 units per classic notch), and not a zoom. Letting go leaves the
+  away from it, by its delta (120 units per classic notch, 239 since Round 2), and not a zoom. Letting go leaves the
   camera where it is; Esc glides to the seat that is followed by then. The eye stays inside the room
   and above the felt.
   - WASD belong to the camera alone: `A` attacked with everything before, which now has only its
@@ -481,7 +501,7 @@ the text above and below, or was settled while building:
 - *Text sharpens within a budget.* After a camera move, labels and badges are rastered again from the
   middle of the screen outward, for at most about 3 ms a frame (`RASTER_BUDGET_MS`): at once when a
   preset is reached, and at any other pose when the camera has stood still for 120 ms (`SETTLE_MS`) and
-  the button is up. A raster is at most 4 times as fine as the preset's (`RASTER_MAX_RATIO`). Worst
+  the button is up. A raster is at most 4 times as fine as the preset's (`RASTER_MAX_RATIO`; about 8 since Round 2). Worst
   main-thread frame before and after, `parity` board, 1600×900, integrated Radeon: after a flight 21–25
   → about 4 ms, a follow glide 9–14 → 3.7–4.6 ms, a swing 9–11 → 3.8–4.5 ms. The price is that text at
   the edge of the screen is sharp only 300–390 ms after a glide to the whole table. (With the room, a
@@ -531,16 +551,20 @@ that is easing its half turn (E4c) and the thin furniture outlines (E4d).
 **E4c — world-space hand and physical stack.** *Built (2026-12-30), behind `?renderer=3d`.* What
 differs from the text below, or was settled while building:
 
-- *The pile* is the real stack on the 3D table. It lies at the table's center, its yaw follows the
-  camera's, and each item adds 3 units of height. The seven newest cards are spread 12 units apart;
-  older ones share the lowest place. The screen pile is the mirror: the same cards, the same clicks, the
+- *The pile* is the real stack on the 3D table, at the table's center. *(Its place and turn are from Round 2 of
+  the follow-ups. Before, it turned to face the viewer, with the seven newest cards 12 units apart.)* It is a
+  row along the gap that stays put whatever the camera does: the oldest on the left as my side sees
+  it, each newer one 44 units to the right and 3 units higher. From ten items on it closes up, so
+  that it is never wider than four cards. Each item faces its controller's side of the table, or that of
+  its source's controller where XMage names none. The screen pile is the mirror: the same cards, the same clicks, the
   same tab and setting. `stackHidden` hides the mirror only.
-- *The placards make room.* While the stack is not empty the life placards slide apart, 62 units a side at
-  the preset views and 103 with the free camera, where the pile can be turned to a corner. The slide takes
-  240 ms. It goes back at once when the stack empties. During a swing between seats it stays at 62.
-- *The camera leaves more room* at my own seat, and at any seat view in the left column, while the stack
-  is not empty, the mirror is hidden and the log is open: 72 px more on the right, so that the slid
-  placard clears the viewport panel.
+- *The placards make room.* While the stack is not empty the life placards slide apart, each side by half the
+  row's width, at every view. The slide takes 240 ms, and begins to go back at once when the stack empties.
+- *The camera leaves room for them.* A seat view in the left column always leaves the viewport panel's width
+  free, or the screen pile's if that is wider. Where the row is so long that a seat view would cut a placard
+  off, or have it under the panel, the camera pulls back to the whole table until the row is shorter or
+  gone, as it does for a prompt that names something off screen.
+  *(Both points are as in Round 2. Before, the slide was 62 or 103 units, and the camera left 72 px.)*
 - *A click goes to the card seen on top.* A pile card that the ask does not name swallows the click, even
   over a placard that it does name: a click that does nothing can be made again, a wrong answer cannot be
   taken back. *A drop* answers with the pile card seen on top if the ask names it, else with the player
@@ -590,10 +614,12 @@ Known gaps, accepted for now:
 - When an ask names spells on the stack, the mirror spreads and covers the pile at my own seat (1600×900,
   log open). The spread cards take the click there; the pile's do where nothing covers them.
 - From a low eye the pile's height hardly shows, and the older cards are hidden behind the top one.
-- With seven attackers in a lane and a spell on the stack, the last one passes under the outer end of a
-  placard. With the free camera the sixth just does.
+- ~~With seven attackers in a lane and a spell on the stack, the last one passes under the outer end of a
+  placard. With the free camera the sixth just does.~~ Gone in Round 2: fighters stand clear of the placards
+  however far they slide.
 - With the free camera and nine items on the stack, the screen pile can cover part of a life total.
-- In windows about 900 to 1217 px wide the slid placard may lose a few px under the viewport panel.
+- In windows about 900 to 1217 px wide the slid placard may lose a few px under the viewport panel. *(Not
+  looked at again at those widths since Round 2, which pulls the camera back for a placard it would cut off.)*
 - When the stack refills 100 ms or more after it emptied, the placards show a part of their slide.
 - A chair within 400 units of the eye could cut into a held card.
 - A hand card that is discarded while it is held starts its flight behind the row.
@@ -606,7 +632,7 @@ For Ricardo's judgment, in a real browser on a real GPU, as everything was drawn
 - the sharpness of the screen cards, and whether a card still flashes its text frame on its first showing;
 - narrow windows, where the slid placard may lose a few px under the panel;
 - the fan from behind the chair, whose back hides most of it;
-- the look of a deep pile, and seven attackers in a lane with a spell on the stack.
+- the look of a deep pile. *(And seven attackers in a lane with a spell on the stack, until Round 2.)*
 
 The design as it was:
 
@@ -677,7 +703,7 @@ was settled while building:
 - *The fan's cards ask for their own pictures only while the fan is seen.* At a preset view they borrow the
   row's. *(Changed in the follow-ups: the fan is seen at every view, so they always have their own.)*
 - *A view is judged by its own frame.* The camera pulls back to the whole table for a point that a seat view
-  does not show; it now counts the room beside the log as that view has it, the 72 px of E4c included.
+  does not show; it now counts the room beside the log as that view has it, the viewport panel's included.
 - *Tests.* The scenes in the unit tests stand on the real 3D world, without a GPU. Where they used to be held
   against the 2D table they are held against numbers written down from it. Core 557 as before, table 1279 →
   1293. `npm run e2e:parity` now takes review shots: `e4-review-*.png` for the boards that were shot as
@@ -721,7 +747,8 @@ Known gaps, accepted for now:
   whether a full hand makes that a visible hitch. *(Changed in the follow-ups: they are decoded as cards
   come to hand.)*
 - A deliberate change of the framing means writing down new numbers in `table/test/`: `framing.test.ts`,
-  `frozen-view.ts`, `pose.test.ts` and `world-pick.test.ts`.
+  `frozen-view.ts`, `pose.test.ts` and `world-pick.test.ts`. *(Since Round 2 `regen-frozen.ts` there writes them
+  to `frozen-numbers.ts`. They come from the camera under test, so they catch only a change nobody meant.)*
 
 For Ricardo to check, in a real browser on a real GPU, as everything here was drawn by software:
 
@@ -792,6 +819,25 @@ place. In short:
 
 The calls made on the way and what is left for Ricardo's eye are in that document, under "As built".
 
+**Follow-ups, Round 2 as built** (2026-12-31). The table became larger, and what lies at its center moved. In short:
+
+| Was | Is |
+|---|---|
+| A table of 2516 units' width | 5012 × 2958, rail included. Each mat's board is 16 × 8 cells of 140 × 128: 6 rows of permanents, 2 of lands |
+| The near and the far mats meet at a seam | A gap of 4 cells (512) between their boards, for placards, stack and combat |
+| Lands at 3/4 the size of other permanents | The same size |
+| A card lies anywhere on its mat | On a grid of 1/5 by 1/4 of a cell |
+| A dragged card slides on the felt | It rises 60 units and falls onto its ghost; others see it float too, without the ghost |
+| Placards one row high, counters on the nameplate | 400 × 236 each, in a 2 × 2 grid, with all counters and three commander damage chips |
+| Attackers and blockers in lanes along the seams and at the center corner, tilted there | One row a seat, outward from the placards, in its own half of the gap, never turned |
+| An arrow to the target for 1.5 s | A short pointer in the defender's color for as long as it attacks; the whole line while the pointer is on the attacker |
+| Blockers in contact with their attacker | Across the gap from it, with a line: always when straight across, else on hover |
+| A pile that turns to the viewer | A fixed row; each item faces its player |
+| Two abilities with one text look alike on the stack | Pointing at an ability draws an arrow to its source |
+
+The room, the walls and the camera's distances and speeds grew with the table (`TABLE_GROWTH`, 1.99); furniture kept its
+size. At a seat's view a card is about half as large on the screen as before.
+
 **Known risks.** `@pixi/3d` is pre-1.0 and has had no release since the spike; the seam keeps a
 move to three.js confined to one implementation. Rules text is readable only up close in 3D, so
 hover and inspect stay essential. A long-lived stack of branches behind a switch drifts from
@@ -814,7 +860,8 @@ Written into `docs/protocol/v1.md` before any code.
   - `table.layout` (the whole table) follows every keyframe, and `table.placed` carries a new card's
     default spot, so every client and every reconnect sees the same table.
   - A spot is `{seat, u, v}` over the seat's board rectangle (the battlefield area inside its
-    quadrant, without nameplate and zone furniture).
+    quadrant, without nameplate and zone furniture), on a grid since protocol §10.2 was changed for
+    Round 2. The bridge moves a spot off the grid to the nearest point of it.
   - The bridge checks that the mover controls the card and that `u`, `v` are in `[0,1]`; it keeps a
     card's spot for the whole game.
 
@@ -853,10 +900,12 @@ hand-to-table dragging and the camera movement feel right. The gate is passed.
 |---|---|
 | Camera: presets only, "free pan/zoom is not wanted" | Presets stay as homes; a free camera is added (E4). |
 | Cards always upright, never rotated per seat | In 3D, cards face their controller; far seats are turned 180° (E4). |
-| Layout is a pure function of state; cards reflow | Battlefield positions are player-owned shared state. The layout function only supplies default spots and Tidy (E3). |
+| Layout is a pure function of state; cards reflow | Battlefield positions are player-owned shared state, on a grid. The layout function only supplies default spots and Tidy (E3). |
 | Renderer: 2D Pixi, depth faked | Real 3D in the browser (E4). |
 | Hand is screen-space only | World-space hand, mirrored to the screen (E4). |
-| Life totals on nameplates | Placards at the table center (E3). |
+| Life totals on nameplates | Placards at the table center (E3), a 2 × 2 grid that fills it (follow-ups). |
+| Two halves that meet at a seam; lands smaller than the rest | A gap of four cards between them, and one card size (follow-ups). |
+| Attackers march to the border they share with the defender, blockers in contact | Both stand in their own half of the gap, joined by lines (follow-ups). |
 | Enter is only "primary affirmative" | On a plain priority ask, Enter is Pass Until Response; Shift+Enter is Pass Turn (E1). |
 | Every seat is always asked for priority (no information leak) | Reversed: a seat with no legal action is passed automatically, except in Full Control (E1). |
 | Hover preview behind Alt | Hover shows it directly, after a short delay (E3; 60 ms since the follow-ups). |

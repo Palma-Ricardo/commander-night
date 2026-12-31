@@ -324,6 +324,11 @@ Everything in §7 that reads as a design decision is a consequence of this table
 
 ### 7.2 The world
 
+> The table has been about twice as wide since 2026-12-31 (5012 × 2958 units, rail included), with a gap of
+> four cards between the near and the far boards, and lands the size of other permanents. Where this section and
+> §9 place combat, life totals and the stack, see `docs/plans/2026-12-28-expanded-client-design.md` §6.4,
+> "Follow-ups, Round 2 as built".
+
 ```
        ┌───────────────────────┬───────────────────────┐
        │  ▣ Marta 31   [pile]  │  [pile]  ▣ Tom 40 ◐   │   far half:

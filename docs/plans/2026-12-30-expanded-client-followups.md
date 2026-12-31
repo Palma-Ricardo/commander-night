@@ -162,45 +162,45 @@ is intended.
 
 ### Size and gaps
 
-- [ ] **T1. Each mat fits 16 cards in a row, with 6 rows of permanents and 2 rows of lands.** A
+- [x] **T1. Each mat fits 16 cards in a row, with 6 rows of permanents and 2 rows of lands.** A
       player's piles are outside this space.
-- [ ] **T2. A 4-card gap between the near pair of players and the far pair.** The gap between the
+- [x] **T2. A 4-card gap between the near pair of players and the far pair.** The gap between the
       two players of an adjacent pair stays as it is.
 
 ### Life placards
 
-- [ ] **T3. The placards become a larger 2×2 grid filling the center of the board, inside the
+- [x] **T3. The placards become a larger 2×2 grid filling the center of the board, inside the
       4-card gap.**
-- [ ] **T4. Three color-coded commander-damage chips toward the outer edge of each player's
+- [x] **T4. Three color-coded commander-damage chips toward the outer edge of each player's
       placard.**
-- [ ] **T5. Poison, energy, rad, experience and the like sit inside the placard's area.**
-- [ ] **T6. The placards still move out of the way for the stack**, with more room to do so.
+- [x] **T5. Poison, energy, rad, experience and the like sit inside the placard's area.**
+- [x] **T6. The placards still move out of the way for the stack**, with more room to do so.
 
 ### Combat
 
-- [ ] **T7. Attackers move from their controller's positions to the center gap; arrows point to
+- [x] **T7. Attackers move from their controller's positions to the center gap; arrows point to
       their targets (toward the placard).**
-- [ ] **T8. Blockers meet them on their own controller's side of the gap.** A diagonal attacker or
+- [x] **T8. Blockers meet them on their own controller's side of the gap.** A diagonal attacker or
       blocker never crosses the center.
 
 ### The stack
 
-- [ ] **T9. Hovering an ability on the stack points to its source**, which tells apart two
+- [x] **T9. Hovering an ability on the stack points to its source**, which tells apart two
       abilities with the same text.
-- [ ] **T10. The stack piles horizontally when it holds many things.** *To check first: what it
+- [x] **T10. The stack piles horizontally when it holds many things.** *To check first: what it
       does today past three items.*
-- [ ] **T11. The stack's orientation is fixed, and each item faces its controller (its source).**
+- [x] **T11. The stack's orientation is fixed, and each item faces its controller (its source).**
       Players on opposite sides see both orientations when both have something on the stack.
 
 ### Moving cards
 
-- [ ] **T12. A dragged permanent rises above the table, with a ghost on the felt where it will
+- [x] **T12. A dragged permanent rises above the table, with a ghost on the felt where it will
       land.** Let go, it falls straight down onto the ghost.
-- [ ] **T13. Positions follow a tight grid, not free placement.** Grid tiles are about 1/5 by 1/4
+- [x] **T13. Positions follow a tight grid, not free placement.** Grid tiles are about 1/5 by 1/4
       of a card, and sized so that two adjacent cards have a distinct gap. A card occupies a cell
       of 5 × 4 tiles that is slightly larger than the card, and snaps in tile steps. Two cards may
       overlap: a drop lands on the grid point under the pointer.
-- [ ] **T14. Other players see the same floating card, but not the ghost.**
+- [x] **T14. Other players see the same floating card, but not the ghost.**
 
 Earlier notes that Round 2 answers: crowded placards (T3–T5), attackers hidden under placards
 (T7–T8), identical abilities in the spread row (T9), wide boards (T1), the feel of the drop (T12),
@@ -227,4 +227,79 @@ Ricardo's answers on 2026-12-30, and the calls the plan makes from them (the pla
   it blocks, since the two no longer touch.
 - *Call:* the stack is a row along the gap, oldest on the left; it closes up once it is wider
   than four cards.
+
+### As built
+
+Built on 2026-12-30 and 31; the plan is `2026-12-30-expanded-client-followups-round2-plan.md`.
+To look at it: `npm run scenario:up`, then `http://localhost:5273/?scenario=big-board`, a table with 20 permanents
+and 12 lands on two of the mats.
+
+Calls made, each cheap to change unless it says otherwise:
+
+- **Size (T1, T2).** The table is 5012 × 2958 units, rail included; it was 2516 wide. The innermost cards of two
+  neighbors stay 180 units apart, as before, which makes the margin beside a board 82 (`SIDE_MARGIN`).
+  The band between a board and the rail is 141 deep, so that a tapped land in the last row clears the
+  nameplate by 10.
+- **The room.** It grew with the table and the furniture did not. The ceiling, the lamp and the highest
+  eye are higher, as the camera has to stand almost twice as far off. The camera's speeds grew alike. A close look
+  may draw text twice as fine as before, so that it stays as sharp.
+- **Seat views.** They reach far enough past the middle to show all four placards whole, at a cost of about
+  7% of zoom (`BLEED_Y`).
+- **Placards (T3).** 400 × 236 each, 8 apart, life at the end toward the table's middle. Each faces its own seat.
+- **Commander damage (T4).** One chip per opponent, always there, dimmed at 0. Partner commanders
+  share their owner's chip as `12/4`, and the chip does not say which is which. Damage from an unknown owner, or from
+  one's own commander, is a red chip among the counters.
+- **Counters (T5).** They wrap in rows. When they do not fit, names shorten, then the text gets smaller, and
+  only then do some fold into `+N`; incoming damage never does.
+- **Lethal rings.** Not asked for: a red ring marks 21 damage from one commander, and 10 poison.
+- **Making room for the stack (T6).** Each side slides by half the row's width. A deep stack, from about four
+  items, would push a placard off a seat's view or under the viewport panel. The camera then pulls back
+  to the whole table until the stack is shorter, as it does for a target off screen. A seat you ask for while the
+  stack is deep is shown at once, and the pull-back comes with the next change on the table.
+- **Attackers (T7).** They stand upright in one row in their own half of the gap, outward from the placards, and
+  close up when there are many. *The arrow is not what was asked for word for word:* a full line to a player
+  beside or diagonal ran across other life totals for the whole combat. So a short pointer stands at the
+  card's front edge in the attacked player's color, and the full line shows while the pointer of the
+  mouse is on the attacker. An attack on a battle has its controller's color, as the state does not name its
+  protector.
+- **Blockers (T8).** They stand opposite their attacker, in their own half, several of them fanned. The line to the
+  attacker always shows when both are on the same side of the table's middle. Otherwise it would cross the
+  placards, so it shows only while the mouse is on one of the two.
+- **The lunge.** An attacker that deals damage stops at the first placard on its way, which for a player beside or
+  diagonal is its own controller's.
+- **Pointing at the source (T9).** An arrow from the ability, on the table or on the screen pile, with its head at the source.
+  The arrow that always stands at the top item points the other way, from source to stack, as decided before.
+  A source in a hand, or itself on the stack, gets no arrow.
+- **The row (T10).** Before, the pile spread its seven newest cards 12 units apart and hid the rest. Now each is
+  44 units from the last. From ten items on the row closes up and stays four cards wide.
+- **Facing (T11).** An item without a controller faces the side of its source's controller, else mine.
+- **Moving (T12, T14).** The card rises 60 units, straight up from where it lay. Perspective then shows it a little
+  off the pointer. It follows the pointer smoothly while the ghost snaps. In the air it is drawn over the placards. A card
+  that another player holds still comes down after 1.5 s without news.
+- **Grid (T13).** The bridge moves a spot off the grid to the nearest point. A new card takes the first cell of its rows
+  that no card of that player overlaps. On a full mat it goes over the others, a tile further each round, and
+  never exactly on another while there is a free spot. Tidy closes the rows up when there are more cards than cells;
+  past 456 permanents or 152 lands it fills the tile rows in between.
+
+Known:
+
+- At the whole-table view (1600×900) a card is about 30 px wide and a stack item about 20: known by its color, not
+  by its text. The screen pile and the hover preview are what one reads.
+- Attack pointers are small there, 11 to 14 px. They have a least thickness of 2 px.
+- Past about 13 attackers in one row the cards overlap, and a pointer can reach over the next card.
+- The fans of blockers of neighboring attackers can overlap.
+- Trigger ghosts fly to the middle of the row, not to the new item's place in it.
+- From behind my own chair its back hides most of the hand's fan.
+
+Seen by nobody in a browser, and tested only in units:
+
+- Another player's card floating, a tapped card's ghost, and moving a card with the free camera.
+- Block lines, attacks on a player beside or diagonal, the lines on hover, and the lunge. The scripted opponents
+  never block or attack.
+- The lethal rings, `+N`, and a placard with six counters.
+- A stack of more than three, another player's item on it, and the pull-back for a deep one.
+- The frame rate and the loading time with the larger table, on any GPU.
+
+For Ricardo to look at, in a real browser: the size of the cards at his own seat, whether the pull-back for a deep
+stack helps or annoys, whether the short attack pointers say enough, and the feel of the lift and the fall.
 

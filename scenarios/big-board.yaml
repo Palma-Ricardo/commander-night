@@ -1,0 +1,14 @@
+name: big-board
+description: >
+  The larger table with a late game on it: 20 permanents and 12 lands on the hero's mat and on
+  AI 1's, on the hero's second turn, so that the hero can attack across the gap. For looking at
+  the size of the cards and the table, by hand and in the spec of the same name.
+startAt: { turn: 2 }
+opponents: passive
+seats:
+  hero:
+    battlefield: [Forest x4, Plains x4, Island x4, Grizzly Bears x4, Hill Giant x3, Serra Angel x3, Craw Wurm x2, Air Elemental x2, Giant Spider x2, Sol Ring, Mind Stone, Icy Manipulator, Glorious Anthem]
+  ai1:
+    battlefield: [Forest x4, Plains x4, Island x4, Grizzly Bears x4, Hill Giant x3, Serra Angel x3, Craw Wurm x2, Air Elemental x2, Giant Spider x2, Sol Ring, Mind Stone, Icy Manipulator, Glorious Anthem]
+  ai2: {}
+  ai3: {}
