@@ -1,122 +1,155 @@
 package night.bridge.game;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import night.bridge.game.Placement.Cell;
 import night.bridge.game.Placement.Row;
 import night.bridge.game.Placement.Spot;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/** The grid of protocol §10.2. Spots are compared exactly: the client computes the same doubles. */
 class PlacementTest {
 
-    private static final double EPS = 1e-9;
-
-    private static void assertSpot(double u, double v, Spot actual) {
-        assertEquals(u, actual.u(), EPS, "u of " + actual);
-        assertEquals(v, actual.v(), EPS, "v of " + actual);
+    /** A spot on the grid, and its cell inside the rows {@code firstJ} to {@code lastJ}. */
+    private static void assertOnGrid(Spot spot, int firstJ, int lastJ) {
+        assertEquals(spot, Placement.snap(spot.u(), spot.v()), "off the grid");
+        Cell cell = Placement.cellOf(spot);
+        assertTrue(cell.i() >= 0 && cell.i() <= 75, "off the board: " + cell);
+        assertTrue(cell.j() >= firstJ && cell.j() <= lastJ, "off its rows: " + cell);
     }
 
-    private static void assertOnMat(Spot s) {
-        assertTrue(s.u() >= 0 && s.u() <= 1 && s.v() >= 0 && s.v() <= 1, "off the mat: " + s);
-    }
-
-    /** Places {@code count} cards one after another, as a seat's permanents arrive. */
+    /** Places {@code count} cards of one kind one after another, as a seat's permanents arrive. */
     private static List<Spot> place(Row row, int count) {
         List<Spot> spots = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            spots.add(Placement.defaultSpot(row, spots));
+            spots.add(Placement.defaultSpot(row, i, spots));
         }
         return spots;
     }
 
-    @Test
-    void spellSlotsAreSevenColumnsFromTheSeamSide() {
-        assertSpot(0.5 / 7, 0.12, Placement.slot(Row.SPELLS, 0));
-        assertSpot(6.5 / 7, 0.12, Placement.slot(Row.SPELLS, 6));
-        assertSpot(0.5 / 7, 0.36, Placement.slot(Row.SPELLS, 7));
+    private static Spot cell(int index, Row row) {
+        return Placement.spotOf(Placement.defaultCell(index, row));
     }
 
+    /** The client asserts the same file, in packages/core/test/grid.test.ts. */
     @Test
-    void landSlotsAreNineColumnsFromTheRailSide() {
-        assertSpot(0.5 / 9, 0.90, Placement.slot(Row.LANDS, 0));
-        assertSpot(0.5 / 9, 0.71, Placement.slot(Row.LANDS, 9));
-    }
-
-    @Test
-    void anEmptyMatGivesTheFirstSlot() {
-        assertEquals(Placement.slot(Row.SPELLS, 0), Placement.defaultSpot(Row.SPELLS, List.of()));
-        assertEquals(Placement.slot(Row.LANDS, 0), Placement.defaultSpot(Row.LANDS, List.of()));
-    }
-
-    @Test
-    void anOccupiedSlotIsSkipped() {
-        List<Spot> occupied = List.of(Placement.slot(Row.SPELLS, 0), Placement.slot(Row.SPELLS, 2));
-        assertEquals(Placement.slot(Row.SPELLS, 1), Placement.defaultSpot(Row.SPELLS, occupied));
-    }
-
-    @Test
-    void aCardTakesASlotOnlyWhenCloseInBothDirections() {
-        Spot first = Placement.slot(Row.SPELLS, 0);
-        Spot second = Placement.slot(Row.SPELLS, 1);
-        Spot near = new Spot(first.u() + 0.04, first.v() + 0.07);
-        Spot farInU = new Spot(first.u() + 0.06, first.v());
-        Spot farInV = new Spot(first.u(), first.v() + 0.09);
-
-        assertEquals(second, Placement.defaultSpot(Row.SPELLS, List.of(near)));
-        assertEquals(first, Placement.defaultSpot(Row.SPELLS, List.of(farInU)));
-        assertEquals(first, Placement.defaultSpot(Row.SPELLS, List.of(farInV)));
-    }
-
-    @Test
-    void aLandDoesNotBlockTheFirstSpellSlot() {
-        List<Spot> occupied = List.of(Placement.slot(Row.LANDS, 0));
-        assertEquals(Placement.slot(Row.SPELLS, 0), Placement.defaultSpot(Row.SPELLS, occupied));
-    }
-
-    @Test
-    void aFullGridCascadesOverItself() {
-        List<Spot> spots = place(Row.SPELLS, 23);
-        // 21 cards down: n / capacity is 1, so two steps of 0.02.
-        assertSpot(0.5 / 7 + 0.04, 0.16, spots.get(21));
-        assertSpot(1.5 / 7 + 0.04, 0.16, spots.get(22));
-    }
-
-    @Test
-    void manyCardsStayOnTheMat() {
-        for (Row row : Row.values()) {
-            place(row, 200).forEach(PlacementTest::assertOnMat);
+    void theGridIsTheOneTheClientHas() throws Exception {
+        JsonNode grid = new ObjectMapper()
+                .readTree(Path.of("..", "docs", "protocol", "samples", "grid.json").toFile());
+        for (JsonNode n : grid.get("spots")) {
+            assertEquals(new Spot(n.get("u").asDouble(), n.get("v").asDouble()),
+                    Placement.spotOf(n.get("i").asInt(), n.get("j").asInt()), n.toString());
         }
-        // The last land of 200 is shifted past the rail edge and clamped to it.
-        assertEquals(1.0, place(Row.LANDS, 200).get(199).v(), EPS);
+        for (JsonNode n : grid.get("snap")) {
+            assertEquals(Placement.spotOf(n.get("i").asInt(), n.get("j").asInt()),
+                    Placement.snap(n.get("u").asDouble(), n.get("v").asDouble()), n.toString());
+        }
+        for (JsonNode n : grid.get("defaultCells")) {
+            assertEquals(new Cell(n.get("i").asInt(), n.get("j").asInt()), Placement.defaultCell(
+                    n.get("index").asInt(), n.get("lands").asBoolean() ? Row.LANDS : Row.SPELLS), n.toString());
+        }
+        assertEquals(List.of(10, 15, 18), List.of(
+                grid.get("spots").size(), grid.get("snap").size(), grid.get("defaultCells").size()));
     }
 
     @Test
-    void tidyWithinTheGridUsesTheFirstSlots() {
+    void everyGridPointSnapsToItself() {
+        for (int i = 0; i <= 75; i++) {
+            for (int j = 0; j <= 28; j++) {
+                Spot spot = Placement.spotOf(i, j);
+                assertEquals(spot, Placement.snap(spot.u(), spot.v()));
+            }
+        }
+    }
+
+    @Test
+    void permanentsFillSixRowsFromTheGap() {
         List<Spot> expected = new ArrayList<>();
-        for (int i = 0; i < 5; i++) {
-            expected.add(Placement.slot(Row.LANDS, i));
+        for (int n = 0; n < 96; n++) {
+            expected.add(Placement.spotOf(5 * (n % 16), 4 * (n / 16)));
         }
-        assertEquals(expected, Placement.tidy(Row.LANDS, 5));
+        assertEquals(expected, place(Row.SPELLS, 96));
+        assertEquals(96, new HashSet<>(expected).size());
+    }
+
+    @Test
+    void landsFillTwoRowsFromTheRail() {
+        List<Spot> expected = new ArrayList<>();
+        for (int n = 0; n < 32; n++) {
+            expected.add(Placement.spotOf(5 * (n % 16), n < 16 ? 28 : 24));
+        }
+        assertEquals(expected, place(Row.LANDS, 32));
+    }
+
+    @Test
+    void aFullBoardIsLaidOverShiftedByATilePerRound() {
+        List<Spot> spots = place(Row.SPELLS, 300);
+        assertEquals(Placement.spotOf(1, 1), spots.get(96));
+        assertEquals(Placement.spotOf(5 * (299 % 96 % 16) + 3, 4 * (299 % 96 / 16) + 3), spots.get(299));
+        spots.forEach(s -> assertOnGrid(s, 0, 28));
+        place(Row.LANDS, 300).forEach(s -> assertOnGrid(s, 24, 28));
+    }
+
+    /** Fewer cards than cells can still overlap every cell, when players have moved them. */
+    @Test
+    void aBoardFilledByFewerCardsIsLaidOverShiftedToo() {
+        List<Spot> astride = new ArrayList<>();
+        for (int i = 3; i <= 75; i += 8) {
+            astride.add(Placement.spotOf(i, 26));
+        }
+        assertEquals(10, astride.size());
+        assertEquals(Placement.spotOf(16, 28), Placement.defaultSpot(Row.LANDS, 3, astride));
+    }
+
+    @Test
+    void aCellIsTakenWhenAnotherOverlapsItsTiles() {
+        assertEquals(cell(2, Row.SPELLS), Placement.defaultSpot(Row.SPELLS, 1, List.of(Placement.spotOf(4, 3))),
+                "it lies over the first two");
+        assertEquals(cell(0, Row.SPELLS), Placement.defaultSpot(Row.SPELLS, 1, List.of(Placement.spotOf(5, 3))));
+        assertEquals(cell(0, Row.SPELLS), Placement.defaultSpot(Row.SPELLS, 1, List.of(Placement.spotOf(4, 4))));
+        assertFalse(Placement.taken(Placement.spotOf(10, 10), List.of()));
+    }
+
+    @Test
+    void tidyWithinTheRowsUsesTheFirstCells() {
+        assertEquals(place(Row.LANDS, 32), Placement.tidy(Row.LANDS, 32));
+        assertEquals(place(Row.SPELLS, 96), Placement.tidy(Row.SPELLS, 96));
         assertEquals(List.of(), Placement.tidy(Row.LANDS, 0));
     }
 
     @Test
-    void tidyPastTheGridSqueezesTheColumns() {
-        List<Spot> spots = Placement.tidy(Row.SPELLS, 30);
-        assertEquals(30, spots.size());
-        assertEquals(30, new HashSet<>(spots).size());
-        spots.forEach(PlacementTest::assertOnMat);
-        for (int r = 0; r < 3; r++) {
-            double v = Placement.slot(Row.SPELLS, r * 7).v();
-            assertEquals(10, spots.stream().filter(s -> s.v() == v).count(), "row " + r);
-        }
-        assertSpot(0.05, 0.12, spots.get(0));
-        assertSpot(0.05, 0.36, spots.get(10));
-        assertSpot(0.95, 0.60, spots.get(29));
+    void tidyOfMoreCardsNarrowsTheColumnsByWholeTiles() {
+        // 3 tiles apart is the widest step with 40 lands in 2 rows: 26 columns.
+        List<Spot> lands = Placement.tidy(Row.LANDS, 40);
+        assertEquals(40, new HashSet<>(lands).size());
+        assertEquals(List.of(Placement.spotOf(0, 28), Placement.spotOf(3, 28), Placement.spotOf(75, 28),
+                Placement.spotOf(0, 24)), List.of(lands.get(0), lands.get(1), lands.get(25), lands.get(26)));
+        lands.forEach(s -> assertOnGrid(s, 24, 28));
+
+        // 2 tiles apart for 200 permanents in 6 rows: 38 columns.
+        List<Spot> spells = Placement.tidy(Row.SPELLS, 200);
+        assertEquals(200, new HashSet<>(spells).size());
+        assertEquals(List.of(Placement.spotOf(74, 0), Placement.spotOf(0, 4)),
+                List.of(spells.get(37), spells.get(38)));
+        spells.forEach(s -> assertOnGrid(s, 0, 20));
+    }
+
+    /** One tile apart is the closest they get, so past 76 columns the rows start over. */
+    @Test
+    void tidyOfMoreThanTheRowsHoldStaysInThem() {
+        List<Spot> lands = Placement.tidy(Row.LANDS, 160);
+        assertEquals(Placement.spotOf(75, 24), lands.get(151));
+        assertEquals(Placement.spotOf(0, 28), lands.get(152));
+        lands.forEach(s -> assertOnGrid(s, 24, 28));
     }
 
     @Test

@@ -46,25 +46,24 @@ final class TableSpots {
             Set<String> before = lastSeen.getOrDefault(seat, Set.of());
             lastSeen.put(seat, cards.stream().map(Perm::id).collect(Collectors.toSet()));
 
-            Map<Row, List<Spot>> occupied = new EnumMap<>(Row.class);
-            for (Row row : Row.values()) {
-                occupied.put(row, new ArrayList<>());
-            }
+            List<Spot> occupied = new ArrayList<>();
+            Map<Row, Integer> down = new EnumMap<>(Row.class);   // how many of each kind lie there
             List<Perm> arrived = new ArrayList<>();
             for (Perm perm : cards) {
                 Optional<Spot> kept = keptSpot(seat, perm);
                 if (kept.isPresent() && before.contains(perm.id())) {
-                    occupied.get(Placement.rowOf(perm.types())).add(kept.get());
+                    occupied.add(kept.get());
+                    down.merge(Placement.rowOf(perm.types()), 1, Integer::sum);
                 } else {
                     arrived.add(perm);
                 }
             }
             List<Perm> homeless = new ArrayList<>();
             for (Perm perm : arrived) {
-                List<Spot> row = occupied.get(Placement.rowOf(perm.types()));
-                Optional<Spot> kept = keptSpot(seat, perm).filter(spot -> !Placement.taken(spot, row));
+                Optional<Spot> kept = keptSpot(seat, perm).filter(spot -> !Placement.taken(spot, occupied));
                 if (kept.isPresent()) {
-                    row.add(kept.get());
+                    occupied.add(kept.get());
+                    down.merge(Placement.rowOf(perm.types()), 1, Integer::sum);
                 } else {
                     homeless.add(perm);
                 }
@@ -72,20 +71,24 @@ final class TableSpots {
             List<CardSpot> assigned = new ArrayList<>();
             for (Perm perm : homeless) {
                 Row row = Placement.rowOf(perm.types());
-                Spot spot = Placement.defaultSpot(row, occupied.get(row));
-                occupied.get(row).add(spot);
-                assigned.add(put(perm.id(), seat, spot.u(), spot.v()));
+                Spot spot = Placement.defaultSpot(row, down.getOrDefault(row, 0), occupied);
+                occupied.add(spot);
+                down.merge(row, 1, Integer::sum);
+                assigned.add(put(perm.id(), seat, spot));
             }
             return assigned;
         }
     }
 
-    /** Moves {@code card}; empty if it has no spot on {@code seat}. */
+    /**
+     * Moves {@code card} to the grid point nearest to {@code u}, {@code v}, over whatever lies
+     * there; empty if it has no spot on {@code seat}.
+     */
     Optional<CardSpot> move(String seat, String card, double u, double v) {
         synchronized (lock) {
             CardSpot held = spots.get(card);
             return held == null || !held.seat().equals(seat)
-                    ? Optional.empty() : Optional.of(put(card, seat, u, v));
+                    ? Optional.empty() : Optional.of(put(card, seat, Placement.snap(u, v)));
         }
     }
 
@@ -98,7 +101,7 @@ final class TableSpots {
                         .filter(p -> !p.attached() && Placement.rowOf(p.types()) == row).toList();
                 List<Spot> grid = Placement.tidy(row, cards.size());
                 for (int i = 0; i < cards.size(); i++) {
-                    tidied.add(put(cards.get(i).id(), seat, grid.get(i).u(), grid.get(i).v()));
+                    tidied.add(put(cards.get(i).id(), seat, grid.get(i)));
                 }
             }
             return tidied;
@@ -124,8 +127,8 @@ final class TableSpots {
     }
 
     /** Callers hold the lock. */
-    private CardSpot put(String card, String seat, double u, double v) {
-        CardSpot spot = new CardSpot(card, seat, u, v);
+    private CardSpot put(String card, String seat, Spot at) {
+        CardSpot spot = new CardSpot(card, seat, at.u(), at.v());
         spots.put(card, spot);
         return spot;
     }

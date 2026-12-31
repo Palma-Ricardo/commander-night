@@ -5,82 +5,128 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * Where a permanent goes on its seat's board when nobody has put it anywhere: default spots and
- * Tidy. A {@link Spot} is a card's center, normalized over the board rectangle: {@code u} along
- * the rows, {@code v} from the seam side (spell rows) to the rail side (land rows).
+ * The grid that spots lie on, and where a permanent goes on its seat's board when nobody has put
+ * it anywhere: default spots and Tidy (protocol §10.2). A {@link Spot} is a card's center,
+ * normalized over the board rectangle: {@code u} along the rows, {@code v} from the table's
+ * center to the rail. The client has the same arithmetic (packages/core/src/state/grid.ts), and
+ * docs/protocol/samples/grid.json is tested against both.
  */
 final class Placement {
 
+    /** The board and a card's cell on it, in tiles. */
+    private static final int COLS = 80;
+    private static final int ROWS = 32;
+    private static final int CELL_COLS = 5;
+    private static final int CELL_ROWS = 4;
+    private static final int LAST_I = COLS - CELL_COLS;
+    private static final int LAST_J = ROWS - CELL_ROWS;
+    /** How many cells there are in a row. */
+    private static final int ROW_CELLS = COLS / CELL_COLS;
+
+    /** Which rows of cells a card goes to by default: the permanents' at the gap, or the lands' at the rail. */
     enum Row {
-        SPELLS(7, 3, 0.12, 0.24),
-        LANDS(9, 2, 0.90, -0.19);
+        SPELLS(6),
+        LANDS(2);
 
-        private final int columns;
         private final int rows;
-        private final double firstV;
-        private final double stepV;
 
-        Row(int columns, int rows, double firstV, double stepV) {
-            this.columns = columns;
+        Row(int rows) {
             this.rows = rows;
-            this.firstV = firstV;
-            this.stepV = stepV;
         }
 
         private int capacity() {
-            return columns * rows;
+            return rows * ROW_CELLS;
         }
 
-        private Spot spot(int index, int columnCount) {
-            return new Spot((index % columnCount + 0.5) / columnCount,
-                    firstV + stepV * (index / columnCount));
+        /** The {@code j} of the {@code n}th row: lands count from the rail, the others from the gap. */
+        private int j(int n) {
+            return this == LANDS ? LAST_J - CELL_ROWS * n : CELL_ROWS * n;
         }
     }
 
     record Spot(double u, double v) {}
 
-    /** A slot is taken by a card closer than this in both directions. */
-    private static final double TAKEN_U = 0.05;
-    private static final double TAKEN_V = 0.08;
-    /** How far each further pass over a full grid is shifted, in both directions. */
-    private static final double CASCADE = 0.02;
+    /** A grid point: the tile in the first corner of a card's cell. */
+    record Cell(int i, int j) {}
 
     private Placement() {}
 
-    /** The grid slot at {@code index}, below the row's capacity, counted along then across. */
-    static Spot slot(Row row, int index) {
-        return row.spot(index, row.columns);
+    /** The card's center when its cell starts at tile ({@code i}, {@code j}). */
+    static Spot spotOf(int i, int j) {
+        return new Spot((2 * i + 5) / 160.0, (j + 2) / 32.0);
     }
 
-    /** Whether a card at {@code spot} would cover, or be covered by, one of {@code occupied}. */
+    static Spot spotOf(Cell cell) {
+        return spotOf(cell.i(), cell.j());
+    }
+
+    /** The grid point nearest to a spot; halfway between two, the larger. */
+    static Cell cellOf(Spot spot) {
+        return new Cell(Math.clamp((int) Math.floor(spot.u() * 80 - 2.5 + 0.5), 0, LAST_I),
+                Math.clamp((int) Math.floor(spot.v() * 32 - 2 + 0.5), 0, LAST_J));
+    }
+
+    /** The spot on the grid nearest to ({@code u}, {@code v}). */
+    static Spot snap(double u, double v) {
+        return spotOf(cellOf(new Spot(u, v)));
+    }
+
+    /**
+     * Where the card at {@code index} of its rows goes: along each row, then on to the next. Past
+     * the last cell it starts over, each round one tile further along both ways.
+     */
+    static Cell defaultCell(int index, Row row) {
+        int round = index / row.capacity();
+        int cell = index % row.capacity();
+        return new Cell(Math.min(CELL_COLS * (cell % ROW_CELLS) + round, LAST_I),
+                Math.min(row.j(cell / ROW_CELLS) + round, LAST_J));
+    }
+
+    /** Whether the cell of a card at {@code spot} shares a tile with that of one of {@code occupied}. */
     static boolean taken(Spot spot, Collection<Spot> occupied) {
-        return occupied.stream().anyMatch(s -> Math.abs(s.u() - spot.u()) < TAKEN_U
-                && Math.abs(s.v() - spot.v()) < TAKEN_V);
+        Cell cell = cellOf(spot);
+        return occupied.stream().map(Placement::cellOf).anyMatch(other ->
+                Math.abs(other.i() - cell.i()) < CELL_COLS && Math.abs(other.j() - cell.j()) < CELL_ROWS);
     }
 
-    /** The first free slot; on a full grid, a cascade over it. */
-    static Spot defaultSpot(Row row, Collection<Spot> occupied) {
+    /**
+     * The first free cell of {@code row}. When there is none, the card goes over the others.
+     *
+     * @param down     how many cards of this kind lie on the board already
+     * @param occupied the spots of all of the seat's cards
+     */
+    static Spot defaultSpot(Row row, int down, Collection<Spot> occupied) {
         int capacity = row.capacity();
-        for (int i = 0; i < capacity; i++) {
-            Spot slot = slot(row, i);
-            if (!taken(slot, occupied)) {
-                return slot;
+        for (int n = 0; n < capacity; n++) {
+            Spot spot = spotOf(defaultCell(n, row));
+            if (!taken(spot, occupied)) {
+                return spot;
             }
         }
-        int n = occupied.size();
-        Spot under = slot(row, n % capacity);
-        double shift = CASCADE * (1 + n / capacity);
-        return new Spot(Math.clamp(under.u() + shift, 0, 1), Math.clamp(under.v() + shift, 0, 1));
+        // cards that were moved can cover every cell before there is one for each
+        return spotOf(defaultCell(down < capacity ? down + capacity : down, row));
     }
 
-    /** {@code count} spots in slot order, with narrower columns when the grid is too small. */
+    /**
+     * {@code count} spots along each row, then on to the next. When the rows are too short the
+     * cards lie closer together, by whole tiles; past one tile apart, the rows start over.
+     */
     static List<Spot> tidy(Row row, int count) {
-        int columns = Math.max(row.columns, Math.ceilDiv(count, row.rows));
+        int step = CELL_COLS;
+        while (step > 1 && count > row.rows * columns(step)) {
+            step--;
+        }
+        int columns = columns(step);
         List<Spot> spots = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            spots.add(row.spot(i, columns));
+        for (int n = 0; n < count; n++) {
+            spots.add(spotOf(n % columns * step, row.j(n / columns % row.rows)));
         }
         return spots;
+    }
+
+    /** How many cards fit in a row, {@code step} tiles apart. */
+    private static int columns(int step) {
+        return LAST_I / step + 1;
     }
 
     /** @param types a permanent's card types as the wire names them, e.g. {@code LAND} */

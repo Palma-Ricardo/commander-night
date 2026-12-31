@@ -166,8 +166,8 @@ class SeatPumpSpotsTest {
     @Test
     void aResumeSendsTheStateThenTheLayout() throws Exception {
         bothSee(board());
-        CardSpot moved = new CardSpot(paladin, A, 0.4, 0.6);
-        move(a, paladin, 0.4, 0.6, true);
+        CardSpot moved = on(paladin, A, 30, 17);
+        move(a, paladin, moved.u(), moved.v(), true);
         settle();
         toB.clear();
 
@@ -258,15 +258,30 @@ class SeatPumpSpotsTest {
     @Test
     void theControllersMoveReachesEverySeat() throws Exception {
         bothSee(board());
-        assertInstanceOf(Ack.class, move(a, paladin, 0.25, 0.5, false));
-        assertInstanceOf(Ack.class, move(a, paladin, 0.75, 1, true));
+        CardSpot dragged = on(paladin, A, 18, 14);
+        CardSpot dropped = on(paladin, A, 58, 28);
+        assertInstanceOf(Ack.class, move(a, paladin, dragged.u(), dragged.v(), false));
+        assertInstanceOf(Ack.class, move(a, paladin, dropped.u(), dropped.v(), true));
         settle();
         List<ServerMsg> relayed = List.of(
-                new TablePlaced(GAME.toString(), List.of(new CardSpot(paladin, A, 0.25, 0.5)), A, true),
-                new TablePlaced(GAME.toString(), List.of(new CardSpot(paladin, A, 0.75, 1)), A, null));
+                new TablePlaced(GAME.toString(), List.of(dragged), A, true),
+                new TablePlaced(GAME.toString(), List.of(dropped), A, null));
         assertEquals(relayed, toA);
         assertEquals(relayed, toB);
         assertEquals(List.of(), sentUpstream, "a move never reaches XMage");
+    }
+
+    @Test
+    void aMoveOffTheGridGoesToTheNearestPointOfIt() throws Exception {
+        bothSee(board());
+        assertInstanceOf(Ack.class, move(a, paladin, 0.4, 0.6, false));
+        assertInstanceOf(Ack.class, move(a, paladin, 1, 0, true));
+        settle();
+        List<ServerMsg> relayed = List.of(
+                new TablePlaced(GAME.toString(), List.of(new CardSpot(paladin, A, 0.40625, 0.59375)), A, true),
+                new TablePlaced(GAME.toString(), List.of(new CardSpot(paladin, A, 0.96875, 0.0625)), A, null));
+        assertEquals(relayed, toA);
+        assertEquals(relayed, toB);
     }
 
     /** Most drops land where the last live move already put the card; the drop must still go out. */
@@ -287,22 +302,22 @@ class SeatPumpSpotsTest {
     void aLiveMoveOverTheLimitIsAckedAndDroppedButADropIsNot() throws Exception {
         bothSee(board());
         for (int i = 0; i < 21; i++) {
-            assertInstanceOf(Ack.class, move(a, paladin, i / 100.0, 0.5, false));
+            assertInstanceOf(Ack.class, move(a, paladin, u(i), 0.5, false));
         }
         settle();
         assertEquals(20, placed(toB).size());
-        assertEquals(0.19, last(toB, TablePlaced.class).spots().getFirst().u());
+        assertEquals(u(19), last(toB, TablePlaced.class).spots().getFirst().u());
         assertInstanceOf(Ack.class, b(new GameResync("r1", GAME.toString())));
         settle();
-        assertTrue(last(toB, TableLayoutMsg.class).spots().contains(new CardSpot(paladin, A, 0.19, 0.5)),
+        assertTrue(last(toB, TableLayoutMsg.class).spots().contains(on(paladin, A, 19, 14)),
                 "a dropped move isn't applied either");
 
-        assertInstanceOf(Ack.class, move(a, paladin, 0.9, 0.5, true));
+        assertInstanceOf(Ack.class, move(a, paladin, u(70), 0.5, true));
         nanos.addAndGet(Duration.ofMillis(40).toNanos());
-        move(a, paladin, 0.8, 0.5, false);   // the one token earned: the drop took none
-        move(a, paladin, 0.7, 0.5, false);
+        move(a, paladin, u(60), 0.5, false);   // the one token earned: the drop took none
+        move(a, paladin, u(50), 0.5, false);
         settle();
-        assertEquals(List.of(0.9, 0.8), placed(toB).stream().skip(20)
+        assertEquals(List.of(u(70), u(60)), placed(toB).stream().skip(20)
                 .map(p -> p.spots().getFirst().u()).toList());
     }
 
@@ -332,9 +347,9 @@ class SeatPumpSpotsTest {
         settle();
         assertEquals(B, last(toA, TablePlaced.class).spots().getFirst().seat());
 
-        assertInstanceOf(Ack.class, move(a, paladin, 0.25, 0.5, true));
+        CardSpot moved = on(paladin, A, 18, 14);
+        assertInstanceOf(Ack.class, move(a, paladin, moved.u(), moved.v(), true));
         settle();
-        CardSpot moved = new CardSpot(paladin, A, 0.25, 0.5);
         assertEquals(List.of(moved), last(toA, TablePlaced.class).spots());
         assertEquals(List.of(moved), last(toB, TablePlaced.class).spots());
     }
@@ -347,18 +362,18 @@ class SeatPumpSpotsTest {
         holdB = gate;
         assertTrue(b.resume(Long.MAX_VALUE));   // B's pump now waits inside its sink
         show(b, board());
-        move(a, paladin, 0.1, 0.5, false);
-        move(a, paladin, 0.2, 0.5, true);
+        move(a, paladin, u(6), 0.5, false);
+        move(a, paladin, u(14), 0.5, true);
         roundTrip(a);
         gate.countDown();
         settle();
 
         List<Double> us = placed(toB).stream().flatMap(p -> p.spots().stream())
                 .filter(s -> s.card().equals(paladin)).map(CardSpot::u).toList();
-        assertFalse(us.contains(0.1), "B was sent back to an older spot: " + us);
+        assertFalse(us.contains(u(6)), "B was sent back to an older spot: " + us);
         TablePlaced drop = last(toB, TablePlaced.class);
         assertEquals(A, drop.by());
-        assertEquals(List.of(new CardSpot(paladin, A, 0.2, 0.5)), drop.spots());
+        assertEquals(List.of(on(paladin, A, 14, 14)), drop.spots());
     }
 
     // ---- table.tidy ----
@@ -431,6 +446,15 @@ class SeatPumpSpotsTest {
         CompletableFuture<ServerMsg> reply = new CompletableFuture<>();
         b.resync(cmd, reply::complete);
         return reply.get(5, TimeUnit.SECONDS);
+    }
+
+    /** Column {@code i} of the grid (protocol §10.2). */
+    private static double u(int i) {
+        return (2 * i + 5) / 160.0;
+    }
+
+    private static CardSpot on(String card, String seat, int i, int j) {
+        return new CardSpot(card, seat, u(i), (j + 2) / 32.0);
     }
 
     /** Everything enqueued on {@code pump} so far has run. The ping is refused, so it relays nothing. */
