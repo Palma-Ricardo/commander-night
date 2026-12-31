@@ -1460,6 +1460,8 @@ export class TableScene implements DirectorSink {
       ? shortOf(target, from, placard !== undefined, placard !== undefined ? [placard] : [])
       : pointerEnd(target, from, seats.map(s => s.placard));
     if (to === undefined) return;
+    // The state names no protector of a battle, whom an attack on it is really against, so a
+    // battle takes its controller's color.
     const player = placard !== undefined ? defenderId
       : state.players.flatMap(p => p.battlefield).find(p => p.id === defenderId)?.controllerId ?? '';
     const t = this.growing.get(id);
