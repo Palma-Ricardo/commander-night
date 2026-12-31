@@ -21,7 +21,11 @@ function overlap(a: OnBoard, b: OnBoard): boolean {
 /** Where a card without a spot goes, as the bridge has it (`Placement.java`): the first free
  *  cell for its kind, or over the others when there is none, but not exactly where one lies while
  *  a spot is left. `down` is how many of its kind lie on the board already, and `taken` the
- *  spots of all its seat's cards. */
+ *  spots of all its seat's cards.
+ *
+ *  The bridge lays out every real table, so this copy of its search serves only cards it gives no
+ *  spot, like a curse on a player, and tables no bridge laid out, as in tests. The two are not
+ *  tested against each other: of the search, `grid.json` pins `defaultCell` alone. */
 export function defaultSpot(lands: boolean, down: number, taken: readonly OnBoard[]): OnBoard {
   const capacity = defaultCells(lands);
   for (let n = 0; n < capacity; n++) {
