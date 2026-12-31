@@ -3645,7 +3645,10 @@ function carouselCard(e: CarouselEntry): Card {
  *  faces the seat it belongs to, one of the stack its controller; one off the table faces me. */
 function facingOf({ space, objectId, placement }: PlacedActor, state: GameState, seats: readonly SeatLayout[]): number {
   if (space === 'screen') return 0;
-  if (inPile(placement)) return stackFacing(state, seats, state.stack.find(item => stackObjectId(item) === objectId)!);
+  if (inPile(placement)) {
+    const item = state.stack.find(i => stackObjectId(i) === objectId);
+    return item === undefined ? 0 : stackFacing(state, seats, item);
+  }
   if (placement.zone === 'battlefield' && objectId !== undefined) return cardFacing(state, seats, objectId);
   const seat = seats.find(s => s.player.id === placement.ownerId);
   return seat === undefined ? 0 : seatFacing(seat);
