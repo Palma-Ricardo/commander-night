@@ -554,13 +554,18 @@ describe('Director — the free camera looks through the middle of the window', 
     expect(dir.lookFrom().viewOffset).toEqual(NONE);
   });
 
-  it('keeps the eye in the room', () => {
+  it.each([
+    ['the felt', { x: 1200, y: 100, z: 2000 }, { x: 0, y: -0.4 }, { y: EYE_BOUNDS.minY }],
+    ['a wall', { x: EYE_BOUNDS.minX + 5, y: 900, z: 2000 }, { x: 0.3, y: 0 }, { x: EYE_BOUNDS.minX }],
+  ])('keeps the eye in the room, where the slide would take it past %s', (_, eye, viewOffset, end) => {
     const dir = start(0);
-    dir.setFreePose({ ...FREE, eye: { x: 1200, y: 100, z: EYE_BOUNDS.maxZ - 5 }, yaw: 0, pitch: 0, viewOffset: { x: 0.3, y: 0.4 } });
-    run(dir, FREE_CENTER_MS);
-    const { eye, viewOffset } = dir.lookFrom();
-    expect(clampEye(eye, EYE_BOUNDS)).toEqual(eye);
-    expect(viewOffset).toEqual(NONE);
+    dir.setFreePose({ ...FREE, eye, yaw: 0, pitch: 0, viewOffset });
+    for (let t = 0; t < FREE_CENTER_MS; t += 10) {
+      dir.tick(10);
+      const now = dir.lookFrom().eye;
+      expect(clampEye(now, EYE_BOUNDS)).toEqual(now);
+    }
+    expect(dir.lookFrom()).toMatchObject({ eye: end, viewOffset: NONE });
   });
 
   it('at once under reduced motion', () => {

@@ -2024,8 +2024,12 @@ export class TableScene implements DirectorSink {
   private handleWheel(e: WheelEvent): void {
     this.dwellMs = Math.min(this.dwellMs, 0);   // a spent rest stays spent
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-    /** By `deltaY` alone: a sideways swipe scrolls a row, and is nothing to the camera. */
-    const dolly = (): void => { if (e.deltaY !== 0) this.look.wheel(e.deltaY, e.deltaMode); };
+    /** Whether it moves the camera. A sideways swipe scrolls a row, and is nothing to that. */
+    const dolly = (): boolean => {
+      if (e.deltaY === 0) return false;
+      this.look.wheel(e.deltaY, e.deltaMode);
+      return true;
+    };
     if (this.look.held) { dolly(); e.preventDefault(); return; }
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
@@ -2050,9 +2054,8 @@ export class TableScene implements DirectorSink {
     }
     if (this.isOverRow() && this.scrollHandBy(delta)) { e.preventDefault(); return; }
     // With Ctrl or Meta it is the browser's zoom.
-    if (this.latestState === undefined || e.ctrlKey || e.metaKey || e.deltaY === 0) return;
-    dolly();
-    e.preventDefault();
+    if (this.latestState === undefined || e.ctrlKey || e.metaKey) return;
+    if (dolly()) e.preventDefault();
   }
 
   /** The pointer is on a card of the hand's row. One scrolled out of the fan's window is not
