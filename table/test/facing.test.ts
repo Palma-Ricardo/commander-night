@@ -1,8 +1,8 @@
 // Which way each card faces on the 3D table, and what turns with it.
 
-import type { GameState, Permanent, Spot } from '@night/core';
+import type { GameState, Permanent, Spot, StackItem } from '@night/core';
 import { describe, expect, it } from 'vitest';
-import { cardFacing, seatFacing } from '../src/layout/facing';
+import { cardFacing, seatFacing, stackFacing } from '../src/layout/facing';
 import { layoutWorld, seatLayouts, TAP_ANGLE } from '../src/layout/world';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, standInCanvas } from './scene-harness';
@@ -27,6 +27,23 @@ describe('seatFacing', () => {
   it('turns the two far seats around', () => {
     expect(seatLayouts(table({})).map(s => [s.corner.bottom, seatFacing(s)]))
       .toEqual([[true, NEAR], [false, FAR], [false, FAR], [true, NEAR]]);
+  });
+});
+
+describe('stackFacing', () => {
+  const near = mkPerm('p2', mkCreature()), far = mkPerm('p3', mkCreature());
+  const s = table({ p2: [near], p3: [far] });
+  const facing = (item: Partial<StackItem>): number =>
+    stackFacing(s, seatLayouts(s), { id: 'item', kind: 'ability', text: [], ...item });
+
+  it('goes by the controller, whoever has the source', () => {
+    expect(['p1', 'p2', 'p3', 'p4'].map(controllerId => facing({ controllerId, card: far }))).toEqual([NEAR, NEAR, FAR, FAR]);
+  });
+
+  it('goes by the source’s controller when there is none, and is to me without either', () => {
+    expect([facing({ card: near }), facing({ card: far })]).toEqual([NEAR, FAR]);
+    expect(facing({ controllerId: 'left the game', card: far })).toBe(FAR);
+    expect([facing({ card: mkCreature() }), facing({})]).toEqual([NEAR, NEAR]);
   });
 });
 

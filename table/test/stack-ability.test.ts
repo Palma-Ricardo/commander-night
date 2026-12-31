@@ -187,3 +187,62 @@ describe('reading an ability on the stack', () => {
     expect(tether.mock.lastCall![2]).toEqual(t.centre(t.mirror('howl-1')));
   });
 });
+
+describe('the pointer on an ability on the stack', () => {
+  const bear = mkPerm('p2', { ...mkCreature('Bear'), id: 'bear' }, true);
+  /** Two howls with the same text, of the wolf and of another like it, with a spell on them. */
+  const twin = mkPerm('p1', { ...mkCreature('Wolf'), id: 'twin' }, true);
+  const state = table([ability('howl-1'), ability('howl-2', twin), spell('shock')], [wolf, twin, bear]);
+  type Table = ReturnType<typeof setup>;
+  /** The arrows with the pointer on the middle of a drawing, or on none. No event told of a source. */
+  const lines = (t: Table, key?: string, drawing: 'table' | 'screen' = 'screen'): unknown[][] => {
+    const tether = vi.spyOn(t.view, 'tether');
+    t.view.pointer = key === undefined ? { x: 2, y: 2 } : middle(t, key, drawing);
+    if (key !== undefined) t.view.handleActorOver(t.actor(key), { pointerType: 'mouse', buttons: 0 });
+    t.inner.director.tick(16);
+    t.inner.director.tick(16);
+    const calls = tether.mock.calls.map(([, from, to]) => [from, to]);
+    tether.mockRestore();
+    return calls;
+  };
+  /** A point of an item that no other covers: near the left edge, where only older ones reach. */
+  const middle = (t: Table, key: string, drawing: 'table' | 'screen') => {
+    const { left, top, width, height } = t.boundsOf(drawing === 'screen' ? t.mirror(key) : t.actor(key));
+    return { x: left + width * (drawing === 'screen' ? 0.05 : 0.15), y: top + height / 2 };
+  };
+
+  it.each(['table', 'screen'] as const)('draws an arrow from that drawing of it to its own source: %s', drawing => {
+    const t = setup(state);
+    expect(lines(t)).toEqual([]);
+    for (const [key, source] of [['howl-1', 'wolf'], ['howl-2', 'twin']] as const) {
+      const from = t.centre(drawing === 'screen' ? t.mirror(key) : t.actor(key));
+      expect(lines(t, key, drawing).at(-1), key).toEqual([from, t.centre(t.actor(source))]);
+    }
+    expect(lines(t).at(-1)).toBeUndefined();
+  });
+
+  it('draws one for the item on top too, once', () => {
+    const t = setup(table([ability('howl-1'), ability('howl-2', twin, [])], [wolf, twin]));
+    expect(lines(t, 'howl-2')).toEqual([[t.centre(t.mirror('howl-2')), t.centre(t.actor('twin'))]]);
+    // With its link known the standing arrow is there already.
+    const linked = setup(table([ability('howl-1')], [wolf, twin]));
+    linked.scene.present(table([ability('howl-1'), ability('howl-2', twin, [])], [wolf, twin]),
+      [{ k: 'stackLink', stackId: 'howl-2', objectId: 'twin' }]);
+    linked.settle();
+    expect(lines(linked, 'howl-2')).toEqual([[linked.centre(linked.actor('twin')), linked.centre(linked.mirror('howl-2'))]]);
+  });
+
+  it('draws none for a spell, nor when the source is gone', () => {
+    const t = setup(state);
+    expect(lines(t, 'stk-shock')).toEqual([]);
+    const orphan = setup(table([ability('howl-1'), ability('howl-2'), spell('shock')], []));
+    expect(lines(orphan, 'howl-1')).toEqual([]);
+  });
+
+  it('draws none to a source in my hand', () => {
+    const held = mkCard('cycler', ['INSTANT'], { id: 'cycler' });
+    const mine = table([ability('howl-1', held), spell('shock')]);
+    mine.me.hand = [held];
+    expect(lines(setup(mine), 'howl-1')).toEqual([]);
+  });
+});

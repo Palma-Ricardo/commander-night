@@ -5,7 +5,7 @@ import { createPingsStore, seatColor, type Ping, type PingTarget } from '@night/
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { followPings } from '../src/chrome/pings';
 import { seatPointToWorld } from '../src/layout/seat-point';
-import { PLACARD_SLIDE } from '../src/layout/stack-pile';
+import { stackSpan } from '../src/layout/stack-pile';
 import { seatLayouts, WORLD } from '../src/layout/world';
 import { WORLD_HAND } from '../src/layout/world-hand';
 import type { Point } from '../src/layout/types';
@@ -134,7 +134,7 @@ describe('showPing', () => {
     const { placard, corner } = seatLayouts(state).find(s => s.player.id === 'p3')!;
     expect(corner.left).toBe(false);   // so the pile at the center has pushed it to the right
     expect(calls).toEqual([[
-      { x: placard.x + PLACARD_SLIDE + placard.w / 2, y: placard.y + placard.h / 2 }, seatColor(state, 'p3'),
+      { x: placard.x + stackSpan(state.stack.length) / 2 + placard.w / 2, y: placard.y + placard.h / 2 }, seatColor(state, 'p3'),
     ]]);
   });
 

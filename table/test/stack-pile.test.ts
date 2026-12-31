@@ -1,78 +1,70 @@
 import { describe, expect, it } from 'vitest';
-import type { PlacedActor, Point } from '../src/layout/types';
-import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, pilePlace, slideSeats, STACK_CARD_SCALE } from '../src/layout/stack-pile';
-import { MIDDLE, PLACARD, PLACARD_GAP, seatLayouts } from '../src/layout/world';
+import type { PlacedActor } from '../src/layout/types';
+import {
+  pilePlace, slideSeats, STACK_CARD_SCALE, STACK_SPAN_MAX, STACK_STEP, stackSpan,
+} from '../src/layout/stack-pile';
+import { CARD_W, combatStrip, MIDDLE, PLACARD, PLACARD_GAP, seatLayouts } from '../src/layout/world';
 import { splitStack } from '../src/scene/mirrors';
 import { fourSeats } from './helpers';
 
-const pile = (n: number, yaw: number) => Array.from({ length: n }, (_, i) => pilePlace(n, i, yaw));
+const row = (n: number) => Array.from({ length: n }, (_, i) => pilePlace(n, i));
 
-describe('the stack’s pile on the 3D table', () => {
-  it('has every card peek out from under the next, for a viewer on the near side', () => {
-    const cards = pile(3, 0);
-    expect(cards.map(c => c.y)).toEqual([-24, -12, 0].map(up => MIDDLE.y + up));
-    expect(cards.map(c => c.stance.height)).toEqual([0, 3, 6]);
-    for (const c of cards) {
-      expect(c).toMatchObject({ x: MIDDLE.x, rotation: 0, scale: 0.62, stance: { yaw: 0, pitch: -Math.PI / 2 } });
-    }
+describe('the stack’s row on the 3D table', () => {
+  it.each([
+    [1, [0]],
+    [3, [-44, 0, 44]],
+    [9, [-176, -132, -88, -44, 0, 44, 88, 132, 176]],
+  ])('lays %i in a line around the middle, the oldest on the left', (n, xs) => {
+    expect(row(n).map(c => c.x - MIDDLE.x)).toEqual(xs);
+    expect(stackSpan(n)).toBe(xs.at(-1)! - xs[0]! + CARD_W);
   });
 
-  it('is no longer or higher than eight cards', () => {
-    const cards = pile(9, 0);
-    expect(cards.slice(0, 2).map(c => [c.y - MIDDLE.y, c.stance.height])).toEqual([[-84, 0], [-84, 0]]);
-    expect([cards[8]!.y - MIDDLE.y, cards[8]!.stance.height]).toEqual([0, 21]);
-    expect(MIDDLE.y - (cards[0]!.y - 280 * STACK_CARD_SCALE / 2)).toBeCloseTo(170.8, 9);
+  it('closes up to four cards’ width when it would be wider, and no two share a place', () => {
+    const cards = row(30);
+    expect(STACK_SPAN_MAX).toBe(4 * CARD_W);
+    expect(cards[0]!.x - CARD_W / 2).toBeCloseTo(MIDDLE.x - STACK_SPAN_MAX / 2, 9);
+    expect(cards[29]!.x + CARD_W / 2).toBeCloseTo(MIDDLE.x + STACK_SPAN_MAX / 2, 9);
+    const steps = cards.slice(1).map((c, i) => c.x - cards[i]!.x);
+    for (const step of steps) expect(step).toBeCloseTo((STACK_SPAN_MAX - CARD_W) / 29, 9);
+    expect([9, 10, 30].map(stackSpan)).toEqual([8 * STACK_STEP + CARD_W, STACK_SPAN_MAX, STACK_SPAN_MAX]);
   });
 
-  it('is turned with the viewer', () => {
-    pile(3, Math.PI).forEach((c, i) => {
-      expect(c.y - MIDDLE.y).toBeCloseTo([24, 12, 0][i]!, 9);
-      expect(c.stance.yaw).toBe(Math.PI);
+  it('has each card on the one before it, flat and with no turn of its own', () => {
+    const cards = row(30);
+    cards.forEach((c, i) => {
+      expect(c).toMatchObject({ y: MIDDLE.y, rotation: 0, scale: STACK_CARD_SCALE, stance: { yaw: 0, pitch: -Math.PI / 2 } });
+      expect(c.stance.height).toBe(3 * i);
     });
-    for (const c of pile(9, Math.PI / 2)) expect(Math.abs(c.y - MIDDLE.y)).toBeLessThan(1e-9);
+  });
+
+  it('takes no room when there is no stack', () => {
+    expect(stackSpan(0)).toBe(0);
   });
 });
 
-describe('the placards beside the pile', () => {
+describe('the placards beside the row', () => {
   const seats = seatLayouts(fourSeats());
-  /** The placards' ends, from the table's center line. */
-  const ends = (by: number) => slideSeats(seats, by).map(({ placard: r }) => [r.x - MIDDLE.x, r.x + r.w - MIDDLE.x]);
 
-  it.each([0, PLACARD_SLIDE, PLACARD_SLIDE_FREE])('are apart by %i on each side', by => {
-    const inner = PLACARD_GAP / 2 + by, outer = inner + PLACARD.w;
-    expect(ends(by)).toEqual(seats.map(s => (s.corner.left ? [-outer, -inner] : [inner, outer])));
-    // Nothing but the placards moves, and those only sideways.
-    slideSeats(seats, by).forEach((s, i) => {
+  it.each([0, stackSpan(1) / 2, STACK_SPAN_MAX / 2])('are apart by %d on each side', by => {
+    for (const [i, s] of slideSeats(seats, by).entries()) {
+      const { x, w } = s.placard;
+      expect(s.corner.left ? MIDDLE.x - x - w : x - MIDDLE.x).toBe(PLACARD_GAP / 2 + by);
       expect({ ...s, placard: { ...s.placard, x: seats[i]!.placard.x } }).toEqual(seats[i]);
-    });
+    }
   });
 
-  it('are clear of a pile that lies straight', () => {
-    const half = 200 * STACK_CARD_SCALE / 2;
-    for (const [from, to] of ends(PLACARD_SLIDE)) expect(to! <= -half || from! >= half).toBe(true);
-  });
-
-  it.each([1, 9])('are clear of a pile of %i turned any way, at a free pose', n => {
-    const top = Math.min(...seats.map(s => s.placard.y));
-    const bottom = Math.max(...seats.map(s => s.placard.y + s.placard.h));
-    let reach = 0;
-    for (let deg = 0; deg <= 180; deg++) {
-      for (const { x, y, scale, stance } of pile(n, deg * Math.PI / 180)) {
-        const cos = Math.cos(stance.yaw), sin = Math.sin(stance.yaw);
-        const corners = [[-100, -140], [100, -140], [100, 140], [-100, 140]].map(([u, v]): Point =>
-          ({ x: x + scale * (u! * cos + v! * sin), y: y + scale * (v! * cos - u! * sin) }));
-        corners.forEach((a, i) => {   // the part of each edge that is in the placards' rows
-          const b = corners[(i + 1) % 4]!;
-          const at = (row: number): number => a.x + (b.x - a.x) * (row - a.y) / (b.y - a.y);
-          const xs = [a, b].filter(c => c.y >= top && c.y <= bottom).map(c => c.x);
-          for (const row of [top, bottom]) if ((a.y - row) * (b.y - row) < 0) xs.push(at(row));
-          for (const px of xs) reach = Math.max(reach, Math.abs(px - MIDDLE.x));
-        });
+  it('are clear of it by half their gap, and of the fighters, however many items it has', () => {
+    for (let n = 1; n <= 40; n++) {
+      const cards = row(n);
+      const left = cards[0]!.x - CARD_W / 2, right = cards.at(-1)!.x + CARD_W / 2;
+      for (const seat of slideSeats(seats, stackSpan(n) / 2)) {
+        const { placard: { x, w }, corner } = seat;
+        expect(w).toBe(PLACARD.w);
+        expect(corner.left ? left - x - w : x - right).toBeCloseTo(PLACARD_GAP / 2, 9);
+        const strip = combatStrip(seat);
+        expect(corner.left ? x - strip.x - strip.w : strip.x - x - w).toBeGreaterThanOrEqual(0);
       }
     }
-    expect(reach).toBeGreaterThan(100);
-    expect(reach).toBeLessThan(106.7);
-    for (const [from, to] of ends(PLACARD_SLIDE_FREE)) expect(Math.min(Math.abs(from!), Math.abs(to!))).toBe(107);
   });
 });
 
@@ -84,7 +76,7 @@ describe('splitStack', () => {
   const placed = new Map([card('h', 'hand', 1), card('a', 'stack', 2), card('b', 'stack', 3)]);
 
   it('moves the stack onto the table and keeps its screen places for the mirrors', () => {
-    const { primary, mirrors } = splitStack(placed, 0.5);
+    const { primary, mirrors } = splitStack(placed);
     expect([...mirrors]).toEqual([...placed].slice(1));
     expect([...primary.keys()]).toEqual(['h', 'a', 'b']);
     expect(primary.get('h')).toBe(placed.get('h'));
@@ -92,7 +84,7 @@ describe('splitStack', () => {
       expect(primary.get(key)).toEqual({
         key, objectId: key, space: 'world',
         placement: {
-          ...pilePlace(2, i, 0.5), layer: 1,
+          ...pilePlace(2, i), layer: 1,
           zone: 'stack', ownerId: 'p2', faceUp: true, stackEffect: { label: 'MODE', lines: [key] },
         },
       });

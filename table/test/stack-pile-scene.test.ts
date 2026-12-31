@@ -1,14 +1,14 @@
-// The stack on the 3D table, on a scene in node: the cards lie in a pile at the table's
-// center, and the pile on the screen mirrors them.
+// The stack on the 3D table, on a scene in node: the cards lie in a row at the table's
+// center, each facing its player, and the pile on the screen mirrors them.
 
 import type { Mesh3D } from '@pixi/3d';
 import type { GameEvent, GameState, Id, PromptStoreState, StackItem } from '@night/core';
 import type { ScenePose } from '@night/core/harness';
 import { describe, expect, it, vi } from 'vitest';
 import { seatView } from '../src/camera/camera';
-import { CAMERA_SWING_MS, turnBetween } from '../src/camera/pose';
+import { CAMERA_SWING_MS } from '../src/camera/pose';
 import { layoutScreen } from '../src/layout/screen';
-import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, PLACARD_SLIDE_MS, pilePlace, STACK_CARD_SCALE } from '../src/layout/stack-pile';
+import { PLACARD_SLIDE_MS, pilePlace, STACK_CARD_SCALE, stackSpan } from '../src/layout/stack-pile';
 import type { Point } from '../src/layout/types';
 import { MIDDLE, PLACARD, PLACARD_GAP } from '../src/layout/world';
 import type { CardActor } from '../src/render/CardActor';
@@ -26,7 +26,7 @@ const CENTER = MIDDLE;
 const spell = (id: string, o: Partial<StackItem> = {}): StackItem =>
   ({ id: `s-${id}`, kind: 'spell', controllerId: 'p1', text: [], card: mkCard(id, ['INSTANT'], { id }), ...o });
 const spells = (n: number): StackItem[] => Array.from({ length: n }, (_, i) => spell(`c${i}`));
-/** p1 is me; p1 and p4 sit on the near side, p2 and p3 on the far one. */
+/** p1 is me; p1 and p2 sit on the near side, p3 and p4 on the far one. */
 const table = (stack: StackItem[] = [], edit: (s: GameState) => void = () => {}): GameState => {
   const s = mkState(['p1', 'p2', 'p3', 'p4'].map(id => mkPlayer(id, id, {
     human: id === 'p1', handSize: 0, commandZone: [],
@@ -135,7 +135,7 @@ describe('where the pile is', () => {
       expect(places).toHaveLength(4);
       for (const [i, { placement }] of places.entries()) {
         near(rect(t.seen(`c${i}`).screen), rect(boxOnScreen(placement)), 1e-6);
-        expect(t.seen(`c${i}`)).toMatchObject({ x: CENTER.x, y: pilePlace(4, i, 0).y });
+        expect(t.seen(`c${i}`)).toMatchObject({ x: pilePlace(4, i).x, y: CENTER.y });
       }
       expect(t.scene.scene().animating).toBe(false);
     }
@@ -151,9 +151,10 @@ describe('where the pile is', () => {
     expect(t.scene.scene().animating).toBe(true);
     t.run(1000);
     expect(t.mirror('c1')!.pos.x).toBeCloseTo(home - 200, 6);
-    expect(t.card('c1').pos).toEqual(CENTER);
+    const place = { x: pilePlace(2, 1).x, y: CENTER.y };
+    expect(t.card('c1').pos).toEqual(place);
     t.scene.resize();
-    expect(t.card('c1').pos).toEqual(CENTER);
+    expect(t.card('c1').pos).toEqual(place);
     expect(t.seen('c1').screen).toBeDefined();
   });
 
@@ -177,10 +178,10 @@ describe('where the pile is', () => {
 describe('the pile under the pointer', () => {
   it('has a strip of every buried card', () => {
     const t = setup(table(spells(9)));
-    const { pickAt } = t.scene.scene();
-    for (let i = 1; i <= 8; i++) {
-      const [left, top, right] = rect(t.seen(`c${i}`).world) as [number, number, number];
-      expect(pickAt!({ x: (left + right) / 2, y: top + 1 }), `c${i}`).toBe(t.card(`c${i}`).key);
+    const { pickAt, toScreen } = t.scene.scene();
+    for (let i = 0; i < 9; i++) {
+      const left = pilePlace(9, i).x - 200 * STACK_CARD_SCALE / 2;
+      expect(pickAt!(toScreen!({ x: left + 20, y: CENTER.y })!), `c${i}`).toBe(t.card(`c${i}`).key);
     }
   });
 
@@ -259,7 +260,7 @@ const free = (yawDeg: number): ScenePose => {
 describe('the placards make room for the pile', () => {
   /** The left ends of the left placards and of the right ones, moved apart by twice `by`. */
   const ends = (by: number): number[] => [CENTER.x - PLACARD_GAP / 2 - PLACARD.w - by, CENTER.x + PLACARD_GAP / 2 + by];
-  const HOME = ends(0), APART = ends(PLACARD_SLIDE), WIDE = ends(PLACARD_SLIDE_FREE);
+  const HOME = ends(0), APART = ends(stackSpan(1) / 2), WIDE = ends(stackSpan(9) / 2);
   type Table = ReturnType<typeof setup>;
   const xs = (t: Table): number[] => [...new Set(t.scene.scene().placards.map(p => p.rect.x))].sort((a, b) => a - b);
   const gone = (id: Id): GameEvent[] => [move(id, 'stack', 'graveyard', 'resolve')];
@@ -288,13 +289,6 @@ describe('the placards make room for the pile', () => {
     t.scene.present(table(spells(1)), cast('c0'));
     slides(t, APART);
     t.run(1000);
-    t.scene.present(table(spells(2)), cast('c1'));
-    t.run(1000);
-    expect(xs(t)).toEqual(APART);
-    t.scene.present(table(spells(1)), gone('c1'));
-    t.run(100);
-    expect(xs(t)).toEqual(APART);
-    t.run(1000);
     t.scene.present(table(), gone('c0'));
     slides(t, HOME);
     t.run(1000);
@@ -318,19 +312,24 @@ describe('the placards make room for the pile', () => {
     slides(t, APART);
   });
 
-  it('farther under the free camera, which can turn the pile any way', () => {
+  it('as wide as it is, and closer again as it empties', () => {
+    const t = setup(table(spells(1)));
+    t.scene.present(table(spells(9)));
+    slides(t, WIDE);
+    t.run(1000);
+    t.scene.present(table(spells(1)));
+    slides(t, APART);
+    t.run(1000);
+    t.scene.present(table(spells(9)));
+    t.run(1000);
+    t.scene.present(table());
+    slides(t, HOME);
+  });
+
+  it('as far as ever under the free camera', () => {
     const t = setup(table(spells(1)));
     t.scene.scene().setPose!(free(55));
-    slides(t, WIDE);
-    t.scene.releaseCamera();
-    t.run(1000);
-    expect(xs(t)).toEqual(APART);
-    t.scene.focusSeat(2);                        // a swing is no free camera
-    t.run(CAMERA_SWING_MS + 100, () => expect(xs(t)).toEqual(APART));
-    const bare = setup(table());
-    bare.scene.scene().setPose!(free(55));
-    bare.run(500);
-    expect(xs(bare)).toEqual(HOME);
+    t.run(500, () => expect(xs(t)).toEqual(APART));
   });
 
   it('at once with reduced motion', () => {
@@ -462,7 +461,7 @@ describe('an ask for a spell or a player, over the pile', () => {
     t.scene.present(table(spells(3)));             // no events: the pile is there at once
     t.scene.setPrompt(asking(candidates));
     t.glue.tick(16);
-    const world = { x: CENTER.x - 30, y: CENTER.y - 21 };
+    const world = { x: CENTER.x + 30, y: CENTER.y - 21 };
     const under = t.scene.scene().placards.find(({ rect: r }) =>
       world.x > r.x && world.x < r.x + r.w && world.y > r.y && world.y < r.y + r.h)!;
     expect(under).toBeDefined();
@@ -499,7 +498,7 @@ describe('an ask for a spell or a player, over the pile', () => {
       const t = overlapped(['c2', ...PLAYERS], pose);
       t.run(1000);
       const { rect: r } = t.scene.scene().placards.find(p => p.playerId === t.player)!;
-      const beside = (): Point => t.scene.scene().toScreen!({ x: r.x + r.w - 6, y: r.y + r.h / 2 })!;
+      const beside = (): Point => t.scene.scene().toScreen!({ x: r.x + 6, y: r.y + r.h / 2 })!;
       t.click('table', beside());
       expect(t.onObjectClick.mock.calls).toEqual([[t.player]]);
       expect(dropped(t, beside)).toEqual([t.player]);
@@ -537,8 +536,8 @@ describe('an ask for a spell or a player, over the pile', () => {
     const t = setup(table(spells(3)), { hidden: true });
     t.scene.setPrompt(asking(['c0', 'c1', 'c2']));
     const strip = (): Point => {
-      const [left, top, right] = rect(t.seen('c1').world) as [number, number, number];
-      return { x: (left + right) / 2, y: top + 2 };
+      const left = pilePlace(3, 1).x - 200 * STACK_CARD_SCALE / 2;
+      return t.scene.scene().toScreen!({ x: left + 20, y: CENTER.y })!;
     };
     t.click('table', strip());
     expect(t.onObjectClick.mock.calls).toEqual([['c1']]);
@@ -546,30 +545,51 @@ describe('an ask for a spell or a player, over the pile', () => {
   });
 });
 
+/** How a card lies on the table: its turn, whichever way it came by it. */
+const lies = (a: CardActor): number => a.yawNow - a.stanceNow.yaw;
+
 describe('the pile and the camera', () => {
-  it('turns with a swing to a far seat, frame by frame, and rests when it does', () => {
-    const t = setup(table(spells(3)));
-    t.scene.focusSeat(2);
-    let turned = 0;
-    t.run(CAMERA_SWING_MS, () => {
-      const yaw = t.yaw();
-      if (yaw !== 0 && yaw !== Math.PI) turned += 1;
-      ['c0', 'c1', 'c2'].forEach((id, i) => {
-        expect(t.card(id).stanceNow.yaw).toBe(yaw);
-        expect(t.card(id).pos.y).toBe(pilePlace(3, i, yaw).y);
-      });
-    });
-    expect(turned).toBeGreaterThan(30);
-    t.run(1000);
-    expect(t.yaw()).toBe(Math.PI);
-    expect(t.scene.scene().animating).toBe(false);
+  const EACH = ['p1', 'p2', 'p3', 'p4'].map(id => spell(`by-${id}`, { controllerId: id }));
+  const TURNS = [0, 0, Math.PI, Math.PI];
+  const lying = (t: ReturnType<typeof setup>): void => EACH.forEach(({ card }, i) => {
+    const actor = t.card(card!.id);
+    expect(actor.yawNow, card!.id).toBe(TURNS[i]);
+    expect(actor.stanceNow.yaw).toBe(0);
+    expect(actor.pos).toEqual({ x: pilePlace(4, i).x, y: CENTER.y });
+  });
+
+  it('has each item face its player, at every preset, on the swings between them and at a free pose', () => {
+    const t = setup(table(EACH));
+    lying(t);
+    for (const seat of [0, 1, 2, 3]) {
+      t.scene.focusSeat(seat);
+      t.run(CAMERA_SWING_MS + 200, () => lying(t));
+      expect(t.yaw()).toBeCloseTo(seat === 1 || seat === 2 ? Math.PI : 0, 9);
+    }
+    t.scene.scene().setPose!(free(55));
+    t.run(500, () => lying(t));
     const paint = vi.spyOn(t.glue, 'paint');
     t.run(200);
     expect(paint).not.toHaveBeenCalled();
-    // Upright to the viewer, the buried cards peeking out above.
-    const tops = ['c0', 'c1', 'c2'].map(id => t.seen(id).world!.top);
-    expect(tops[0]).toBeLessThan(tops[1]!);
-    expect(tops[1]).toBeLessThan(tops[2]!);
+  });
+
+  it('has the upper edge of a far player’s item toward me', () => {
+    const t = setup(table(EACH), { hidden: true });
+    const quads = (t.inner.world as unknown as { cardQuad(key: string): [Point, Point, Point, Point] });
+    const upright = EACH.map(({ card }) => {
+      const [topLeft, , , bottomLeft] = quads.cardQuad(t.card(card!.id).key);
+      return topLeft.y < bottomLeft.y;
+    });
+    expect(upright).toEqual([true, true, false, false]);
+  });
+
+  it('has an item with no controller face the player its source belongs to, else my side', () => {
+    const howl = (id: Id, card?: StackItem['card']): StackItem => ({ id, kind: 'ability', text: [], card });
+    const t = setup(table([
+      howl('theirs', { ...mkCreature(), id: 'p3-bear' }), howl('mine', { ...mkCreature(), id: 'p2-bear' }),
+      howl('gone', { ...mkCreature(), id: 'gone' }), howl('bare'),
+    ]));
+    expect(['theirs', 'mine', 'gone', 'bare'].map(id => t.card(id).yawNow)).toEqual([Math.PI, 0, 0, 0]);
   });
 
   it('is no reason to widen the view: with a spell there, one asked for or one aimed at', () => {
@@ -591,7 +611,7 @@ describe('the pile and the camera', () => {
     expect(viewOf([spell('c0'), spell('no', { targets: ['c0'] })])).toEqual(bare);
   });
 
-  it('gets a card that was still held, which then turns with it like the others', () => {
+  it('gets a card that was still held, which then lies there like the others', () => {
     const hand = (s: GameState): void => { s.me.hand = [mkCard('h', ['INSTANT'], { id: 'h' })]; };
     const t = setup(table([], hand));
     t.scene.setPrompt({
@@ -605,51 +625,41 @@ describe('the pile and the camera', () => {
     t.run(500);
     expect(t.card('h')).toBe(held);
     near(Object.values(held.pos), [CENTER.x, CENTER.y], 1e-9);      // no longer the pointer's
+    expect(lies(held)).toBeCloseTo(0, 9);
     t.scene.focusSeat(2);
     t.run(CAMERA_SWING_MS);
     t.glue.endDrag({ clientX: 700, clientY: 300 });
     t.run(1000);
-    expect(held.stanceNow.yaw).toBe(Math.PI);
+    expect(lies(held)).toBeCloseTo(0, 9);
     near(Object.values(held.pos), [CENTER.x, CENTER.y], 1e-9);
   });
 });
 
 describe('a card on its way', () => {
   const landed = table([], s => { s.players[2]!.battlefield.push(mkPerm('p3', mkCard('far', ['CREATURE'], { id: 'far' }))); });
-  const total = (a: CardActor): number => a.stanceNow.yaw - a.yawNow;
+  /** How far a card turns in the next half second. */
+  const turned = (t: ReturnType<typeof setup>, actor: CardActor): number => {
+    let path = 0, last = lies(actor);
+    t.run(500, () => { path += Math.abs(lies(actor) - last); last = lies(actor); });
+    return path;
+  };
 
-  it.each([0, 2])('resolves to a far seat’s board, turning the short way, seen from seat %i', seat => {
-    const t = setup(table([spell('far', { controllerId: 'p3' })]));
+  it.each([0, 2])('goes from a far seat’s hand to the pile and on to its board without a turn, seen from seat %i', seat => {
+    const t = setup(table());
     t.scene.focusSeat(seat);
     t.run(1000);
-    t.scene.present(table([spell('far', { controllerId: 'p3' })]), cast('far'));   // links its key
-    t.run(500);
+    t.scene.present(table([spell('far', { controllerId: 'p3' })]), cast('far'));
     const actor = t.card('far');
-    const from = total(actor);
+    expect(turned(t, actor)).toBe(0);
+    expect(actor.facing).toBe(Math.PI);
     t.scene.present(landed, [move('far', 'stack', 'battlefield', 'resolve')]);
     expect(t.glue.stackMirrors.size).toBe(0);
     expect(t.card('far')).toBe(actor);
-    expect(Math.cos(total(actor))).toBeCloseTo(Math.cos(from), 9);   // no jump
-    let path = 0, last = total(actor);
-    t.run(500, () => { path += Math.abs(total(actor) - last); last = total(actor); });
-    expect(path).toBeCloseTo(Math.abs(turnBetween(from, -Math.PI)) % (2 * Math.PI), 6);
+    expect(turned(t, actor)).toBe(0);
     expect(actor.stanceNow).toEqual({ height: 0, yaw: 0, pitch: -Math.PI / 2 });
     expect(actor.facing).toBe(Math.PI);
     expect(actor.placement.layer ?? 0).toBe(0);
     expect(actor.back).toBeUndefined();
-  });
-
-  it('comes to the pile from a far seat’s hand the short way, upright to the viewer', () => {
-    const t = setup(table());
-    t.scene.focusSeat(2);
-    t.run(1000);
-    t.scene.present(table([spell('far', { controllerId: 'p3' })]), cast('far'));
-    const actor = t.card('far');
-    let path = 0, last = total(actor);
-    t.run(500, () => { path += Math.abs(total(actor) - last); last = total(actor); });
-    expect(path).toBeCloseTo(0, 6);                        // it was upright to that seat already
-    expect(actor.stanceNow.yaw).toBe(Math.PI);
-    expect(actor.facing).toBe(0);
   });
 
   it('leaves over the pile and the placards, and lands under them', () => {

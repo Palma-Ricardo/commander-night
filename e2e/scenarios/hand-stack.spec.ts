@@ -3,7 +3,7 @@
 // and a Counterspell, with four Islands to pay for all three.
 //
 // The presses, drags and clicks are the real mouse. A card of the stack is drawn twice, in the
-// pile at the table's center (`world`) and on the screen (`screen`); so is one of my hand, in
+// row at the table's center (`world`) and on the screen (`screen`); so is one of my hand, in
 // the fan at my edge and in the row. `pickAt` gives the one key of
 // either, so every point on the table is taken where no card is drawn on the screen. Cards are
 // found by name and zone, and nothing waits for a time.
@@ -19,7 +19,7 @@ const STEP_MS = 20_000;
 const VIEW = { width: 1600, height: 900 };
 const HAND = { zone: 'hand' } as const;
 const STACK = { zone: 'stack' } as const;
-/** A card of the pile, table units (layout/stack-pile.ts). */
+/** A card of the row, table units (layout/stack-pile.ts). */
 const PILE_CARD = { w: 124, h: 173.6 };
 /** Above the swap line, where a dragged card is the 3D one, and below the cast line. */
 const HELD_Y = 640;
@@ -206,18 +206,25 @@ test('the row stays, and takes the pointer, while the right button looks around'
   expect(await cardUnder(page, at), 'and after').toBe(opt);
 });
 
-test('the pile turns to whoever looks at it: from a far seat the buried card still peeks out above', async ({ page }) => {
+test('the row lies the same for everyone: from a far seat it is seen from its other side', async ({ page }) => {
   const [lower, upper] = await castBothOpts(page);
-  const tops = async (): Promise<[number, number]> => {
+  /** Where both are: across the screen, and on the table. */
+  const seen = async (): Promise<{ screen: number[]; table: Point[] }> => {
     await boardAtRest(page);
-    return [(await actorOf(page, lower)).world!.top, (await actorOf(page, upper)).world!.top];
+    const both = [await actorOf(page, lower), await actorOf(page, upper)];
+    return {
+      screen: both.map(a => a.world!.left + a.world!.width / 2),
+      table: both.map(({ x, y }) => ({ x, y })),
+    };
   };
-  const [lowerHome, upperHome] = await tops();
-  expect(lowerHome, 'from my own seat').toBeLessThan(upperHome);
+  const home = await seen();
+  expect(home.screen[0], 'from my own seat the older is on the left').toBeLessThan(home.screen[1]!);
+  expect(home.table[0]!.y, 'side by side').toBe(home.table[1]!.y);
 
   await page.keyboard.press('2');
   await expect.poll(() => page.evaluate(() => window.__night!.scene().camera!.view), { timeout: STEP_MS }).toBe('seat:1');
-  const [lowerFar, upperFar] = await tops();
+  const far = await seen();
   expect((await page.evaluate(() => window.__night!.scene().camera!.pose))!.yaw).toBeCloseTo(Math.PI, 9);
-  expect(lowerFar, 'and from across the table').toBeLessThan(upperFar);
+  expect(far.table, 'nothing on the table has moved').toEqual(home.table);
+  expect(far.screen[0], 'and from across it is on the right').toBeGreaterThan(far.screen[1]!);
 });

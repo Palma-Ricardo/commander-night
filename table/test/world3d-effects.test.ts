@@ -218,23 +218,17 @@ describe('a card of a far seat', () => {
     s.players[2]!.battlefield.push(mkPerm('p3', mkCard('far', ['CREATURE'], { id: 'far' })));
   });
 
-  it('leaves its hand turned and is upright on the stack', () => {
+  it('is turned all the way from its hand over the stack to its seat', () => {
     const t = setup();
-    t.present(theirs, cast('far'));
-    expect(t.seen('far').yaw).toBeCloseTo(Math.PI, 6);
-    t.run();
-    expect(t.seen('far').yaw).toBeCloseTo(0, 6);
-  });
-
-  it('turns on its way from the stack to its seat', () => {
-    const t = setup(theirs);
-    t.present(landed, [move('far', 'stack', 'battlefield', 'resolve')]);
-    expect(t.seen('far').yaw).toBeCloseTo(0, 6);
-    t.inner.director.tick(BASE_STEP_MS / 4);
-    expect(t.seen('far').yaw).toBeGreaterThan(0.5);
-    expect(t.seen('far').yaw).toBeLessThan(Math.PI - 0.5);
-    t.run();
-    expect(t.seen('far').yaw).toBeCloseTo(Math.PI, 6);
+    const go = (state: GameState, events: GameEvent[]): void => {
+      t.present(state, events);
+      for (let ms = 0; ms < BASE_STEP_MS * 3; ms += 16) {
+        expect(t.seen('far').yaw).toBeCloseTo(Math.PI, 6);
+        t.inner.director.tick(16);
+      }
+    };
+    go(theirs, cast('far'));
+    go(landed, [move('far', 'stack', 'battlefield', 'resolve')]);
   });
 
   it('flies in from its library already turned', () => {
