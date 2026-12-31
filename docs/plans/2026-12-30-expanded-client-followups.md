@@ -79,8 +79,12 @@ Built on 2026-12-30; the plan is `2026-12-30-expanded-client-followups-round1-pl
 
 Calls made, each cheap to change:
 
-- **Orbit (A2).** The pivot is chosen at the first turn of the mouse and kept until the button is up, also
-  while flying on. The eye stays above the table, so one can hardly tilt above the horizon.
+- **Orbit (A2).** *(Redone after Ricardo tried it: a pivot that stayed behind when the keys or the wheel moved
+  the eye, or that was pulled in to the table, swung the picture, and a wall or the ceiling pulled the eye in.)*
+  The model is Tabletop Simulator's camera. The pivot is always on the line through the middle of the window:
+  where it meets the table's plane, or 4000 units ahead (`ORBIT_REACH`) when it looks at a wall. The wheel goes
+  along the same line. At a wall, the ceiling or the felt the turn and the wheel stop. The eye stays above the
+  table, so one can hardly tilt above the horizon.
 - **Settle (A1).** The overshoot is 4% of the way from letting go of the key to the stop, about 4 units.
   That may be too little to see (`PAN_OVERSHOOT`). Letting go of the right button with a key still down stops
   the camera dead.

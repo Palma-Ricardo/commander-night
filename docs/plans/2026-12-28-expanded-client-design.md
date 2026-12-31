@@ -429,13 +429,14 @@ the text above and below, or was settled while building:
   on a far seat's side for its whole turn: when it shows the whole table (combat, my blocks, a
   pull-back), it does so from that side. A pull-back from a pinned far seat does the same. The whole
   table asked for by hand is from my side.
-- *The free camera* (as changed in the follow-ups; before, it looked around in place) turns about the
-  point of the table in the middle of the window while the right mouse button is held on the table.
-  That point is never more than a little off the table's edge, and is kept until the button is up. W,
-  A, S and D move the eye level with the floor; it gets
+- *The free camera* (as changed in the follow-ups; before, it looked around in place) turns about what
+  the middle of the window shows while the right mouse button is held on the table: the point where that
+  line meets the table's plane, or 4000 units along it if the plane is farther or not there. Whatever
+  moves the eye gives it a new point. Turning never changes the distance to it: where the eye would leave
+  the room, the turn stops. W, A, S and D move the eye level with the floor; it gets
   going in 90 ms and comes to rest a little past its stop and back (260 ms), or stops dead under
-  reduced motion. The wheel is a dolly along the view, by its delta (120 units per classic notch),
-  and not a zoom. Letting go leaves the camera where it is; Esc glides to the seat that is followed
+  reduced motion. The wheel is a dolly toward the middle of the window and away from it, by its delta (120
+  units per classic notch), and not a zoom. Letting go leaves the camera where it is; Esc glides to the seat that is followed
   by then. The eye stays inside the room and above the felt.
   - While the button is held, WASD and the wheel belong to the camera: `A` does not attack with
     everything, and the wheel does not scroll the hand.

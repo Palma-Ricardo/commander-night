@@ -17,7 +17,7 @@
 
 import type { Point, Size } from '../layout/types';
 import { WORLD } from '../layout/world';
-import { ORBIT_FALLBACK, ORBIT_MARGIN } from '../tuning';
+import { ORBIT_REACH } from '../tuning';
 import type { CameraPreset } from './camera';
 
 export interface Vec3 { x: number; y: number; z: number }
@@ -180,19 +180,24 @@ export function unproject(pose: CameraPose, viewport: Size, screen: Point, heigh
   return { x: pose.eye.x + depth * ray.x, y: pose.eye.z + depth * ray.z };
 }
 
-/** The point a look turns the camera about: what the middle of the window shows of the
- *  table's plane, pulled in to a little beyond the table's edge. A view at or above the
- *  horizon gives the point some way ahead over the ground, pulled in alike. */
+/** Which way the middle of the window looks, as a unit vector. With a `viewOffset` that is not
+ *  the camera's own `forward`. */
+export function middleRay(pose: CameraPose, viewport: Size): Vec3 {
+  const { x, y, z } = rayThrough(pose, viewport, { x: viewport.w / 2, y: viewport.h / 2 });
+  const length = Math.hypot(x, y, z);
+  return { x: x / length, y: y / length, z: z / length };
+}
+
+/** The point a look turns the camera about: where the line through the middle of the window
+ *  meets the table's plane. If that is out of reach or behind the eye, the point of the line
+ *  that is `ORBIT_REACH` ahead. */
 export function orbitPivot(pose: CameraPose, viewport: Size): Vec3 {
-  const middle = { x: viewport.w / 2, y: viewport.h / 2 };
-  let at = unproject(pose, viewport, middle);
-  if (at === undefined) {
-    const ray = rayThrough(pose, viewport, middle);
-    const far = ORBIT_FALLBACK / Math.hypot(ray.x, ray.z);
-    at = { x: pose.eye.x + far * ray.x, y: pose.eye.z + far * ray.z };
-  }
-  const pullIn = (n: number, size: number): number => Math.min(size + ORBIT_MARGIN, Math.max(-ORBIT_MARGIN, n));
-  return { x: pullIn(at.x, WORLD.w), y: 0, z: pullIn(at.y, WORLD.h) };
+  const { eye } = pose;
+  const ray = middleRay(pose, viewport);
+  const far = -eye.y / ray.y;
+  const onPlane = far > 0 && far <= ORBIT_REACH;
+  const by = onPlane ? far : ORBIT_REACH;
+  return { x: eye.x + by * ray.x, y: onPlane ? 0 : eye.y + by * ray.y, z: eye.z + by * ray.z };
 }
 
 /** How long a camera glide takes (ms) when it turns by more than a quarter turn. The others

@@ -120,14 +120,17 @@ const middleOfView = (page: Page): Promise<{ x: number; y: number }> => page.eva
   return { x, y };
 });
 
+/** How far from the middle of the window a table point is drawn, in px. */
+const fromMiddle = (page: Page, point: { x: number; y: number }): Promise<number> => page.evaluate(p => {
+  const { width, height } = document.querySelector('canvas')!.getBoundingClientRect();
+  const at = window.__night!.scene().toScreen!(p)!;
+  return Math.hypot(at.x - width / 2, at.y - height / 2);
+}, point);
+
 test('a look turns about the table point in the middle of the window, which stays there', async ({ page }) => {
   await home(page);
   const pivot = await middleOfView(page);
-  const offMiddle = (): Promise<number> => page.evaluate(p => {
-    const { width, height } = document.querySelector('canvas')!.getBoundingClientRect();
-    const at = window.__night!.scene().toScreen!(p)!;
-    return Math.hypot(at.x - width / 2, at.y - height / 2);
-  }, pivot);
+  const offMiddle = (): Promise<number> => fromMiddle(page, pivot);
   expect(await offMiddle(), 'the point is the one in the middle').toBeLessThan(0.01);
   let from = await lookAcross(page, 100);
   expect(await offMiddle(), 'after the first turn').toBeLessThan(2);
@@ -177,17 +180,20 @@ test('Esc with the button still down ends the free camera, whatever the pointer 
   await expect(sheet(page), 'its release is no right-click').toHaveCount(0);
 });
 
-test('a notch of the wheel while looking moves the eye a step along the view', async ({ page }) => {
+test('a notch of the wheel while looking moves the eye a step toward the middle of the window', async ({ page }) => {
   await home(page);
   const from = await lookAcross(page, 100);
+  const middle = await middleOfView(page);
   await page.mouse.wheel(0, -100);
   await expect.poll(async () => (await cameraOf(page)).pose!.eye.y, { timeout: STEP_MS }).not.toBe(from.eye.y);
   const { pose: to } = await cameraOf(page);
   const { yaw, pitch } = from;
-  const ahead = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) };
+  const way = { x: middle.x - from.eye.x, y: -from.eye.y, z: middle.y - from.eye.z };
+  const far = Math.hypot(way.x, way.y, way.z);
   for (const axis of ['x', 'y', 'z'] as const) {
-    expect(to!.eye[axis] - from.eye[axis], `eye ${axis}`).toBeCloseTo(WHEEL_STEP * ahead[axis], 6);
+    expect(to!.eye[axis] - from.eye[axis], `eye ${axis}`).toBeCloseTo(WHEEL_STEP * way[axis] / far, 3);
   }
+  expect(await fromMiddle(page, middle), 'what was in the middle still is').toBeLessThan(0.1);
   expect([to!.yaw, to!.pitch], 'it does not turn').toEqual([yaw, pitch]);
   await page.mouse.up({ button: 'right' });
 });

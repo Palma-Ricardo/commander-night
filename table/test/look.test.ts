@@ -3,18 +3,21 @@
 
 import { describe, expect, it } from 'vitest';
 import { camera, seatView, TABLE_VIEW } from '../src/camera/camera';
-import { basis, poseOf, project, unproject, type CameraPose, type Vec3 } from '../src/camera/pose';
-import { WORLD } from '../src/layout/world';
+import {
+  basis, orbitPivot, poseOf, project, seatPose, unproject, type CameraPose, type Vec3,
+} from '../src/camera/pose';
 import { clampEye, EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
 import {
   LOOK_PAN_PER_S, LOOK_PITCH_MAX, LOOK_PITCH_MIN, LOOK_RAD_PER_PX, LOOK_SLOP_PX, LOOK_WHEEL_STEP, LookGesture,
 } from '../src/scene/look';
-import { ORBIT_FALLBACK, ORBIT_MARGIN, PAN_OVERSHOOT, PAN_RISE_MS, PAN_SETTLE_MS } from '../src/tuning';
+import { ORBIT_REACH, PAN_OVERSHOOT, PAN_RISE_MS, PAN_SETTLE_MS } from '../src/tuning';
 
 const RIGHT = 2;
 const POSE: CameraPose = {
   eye: { x: 1258, y: 900, z: 1500 }, yaw: 0.4, pitch: -0.6, fovY: 0.8, viewOffset: { x: 0.05, y: -0.1 },
 };
+/** Straight at the far wall, the picture not slid. */
+const LEVEL: CameraPose = { ...POSE, yaw: 0, pitch: 0, viewOffset: { x: 0, y: 0 } };
 const AT = { x: 500, y: 400 };
 const VP = { w: 1600, h: 900 };
 const CENTER = { x: VP.w / 2, y: VP.h / 2 };
@@ -31,17 +34,23 @@ const panned = (ms: number): number => LOOK_PAN_PER_S * (ms - PAN_RISE_MS / 2) /
 const near = (a: Vec3, b: Vec3): void => {
   for (const k of ['x', 'y', 'z'] as const) expect(a[k], k).toBeCloseTo(b[k], 9);
 };
-/** `by` units ahead of the eye. */
-const along = ({ eye, ...pose }: CameraPose, by: number): Vec3 => {
-  const { forward } = basis(pose);
-  return { x: eye.x + by * forward.x, y: eye.y + by * forward.y, z: eye.z + by * forward.z };
-};
 /** The felt's plane at the middle of the window. */
 const feltAt = (pose: CameraPose): Vec3 => {
   const at = unproject(pose, VP, CENTER)!;
   return { x: at.x, y: 0, z: at.y };
 };
 const distance = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+/** `by` units from the eye toward what the middle of the window shows of the felt's plane. */
+const along = (pose: CameraPose, by: number): Vec3 => {
+  const { eye } = pose, to = feltAt(pose), part = by / distance(eye, to);
+  return { x: eye.x + part * (to.x - eye.x), y: eye.y + part * (to.y - eye.y), z: eye.z + part * (to.z - eye.z) };
+};
+/** The middle of the window shows `p`. */
+const inTheMiddle = (pose: CameraPose, p: Vec3): void => {
+  const { x, y } = project(pose, VP, p)!;
+  expect(Math.hypot(x - CENTER.x, y - CENTER.y)).toBeLessThan(1e-6);
+};
+const inBounds = (pose: CameraPose): void => { expect(clampEye(pose.eye, EYE_BOUNDS)).toEqual(pose.eye); };
 
 describe('looking around', () => {
   it('starts past the slop, not before', () => {
@@ -73,9 +82,9 @@ describe('looking around', () => {
   it('looks up no further than its limit, where the felt is not in the way', () => {
     const look = held();
     look.move({ x: AT.x, y: AT.y - 5000 }, RIGHT);
-    // The table is behind this eye, so looking up lifts it.
-    const out = { ...POSE, eye: { x: 1258, y: 900, z: -2000 }, yaw: 0, pitch: 0 };
-    expect(step(look, out)!.pitch).toBe(LOOK_PITCH_MAX);
+    // Under the ceiling and looking up already, so there is room to go down around that point.
+    const high = { ...POSE, eye: { ...POSE.eye, y: EYE_BOUNDS.maxY }, yaw: 0, pitch: 0.35, viewOffset: { x: 0, y: 0 } };
+    expect(step(look, high)!.pitch).toBe(LOOK_PITCH_MAX);
   });
 
   it('ends when the right button is found up, and forgets what was held', () => {
@@ -137,11 +146,6 @@ describe('the point it turns about', () => {
       return pose = step(look, pose) ?? pose;
     });
   };
-  const inTheMiddle = (pose: CameraPose, p: Vec3): void => {
-    const { x, y } = project(pose, VP, p)!;
-    expect(x).toBeCloseTo(CENTER.x, 5);
-    expect(y).toBeCloseTo(CENTER.y, 5);
-  };
   /** Both cameras have `p` at one distance and in one direction of their own. */
   const keeps = (from: CameraPose, to: CameraPose, p: Vec3): void => {
     const seen = (pose: CameraPose): Vec3 => {
@@ -166,39 +170,69 @@ describe('the point it turns about', () => {
     }
   });
 
-  it('is what was there when the mouse first turned the view, until the button is up', () => {
-    const look = held();
-    look.move({ x: AT.x + 40, y: AT.y }, RIGHT);
-    const turned = step(look)!;
-    look.wheel(-100);
-    const moved = step(look, turned)!;
-    look.move({ x: AT.x + 90, y: AT.y }, RIGHT);
-    const again = step(look, moved)!;
-    keeps(moved, again, feltAt(POSE));
-    look.wheel(-100);
-    look.key('KeyD', true);
-    const going = step(look, again)!;
-    look.key('KeyD', false);
-    const aside = step(look, going, PAN_SETTLE_MS)!;
-    look.end();
-    look.press(AT);
-    look.move({ x: AT.x + 40, y: AT.y }, RIGHT);
-    keeps(aside, step(look, aside)!, feltAt(aside));
+  it.each([
+    ['near', { ...POSE, viewOffset: { x: 0, y: 0 } }, true],
+    ['near, in a slid picture', POSE, true],
+    ['beyond the table, but in reach', { ...POSE, pitch: -0.28 }, true],
+    ['too far', { ...POSE, pitch: -0.15, viewOffset: { x: 0, y: 0 } }, false],
+    ['too far, in a slid picture', { ...POSE, pitch: -0.12 }, false],
+    ['level', { ...POSE, pitch: 0, viewOffset: { x: 0, y: 0 } }, false],
+    ['above the horizon', { ...POSE, pitch: 0.3 }, false],
+  ] as const)('is on the line through the middle of the window, on the felt’s plane or in reach of it: %s', (_, pose, onPlane) => {
+    const pivot = orbitPivot(pose, VP);
+    inTheMiddle(pose, pivot);
+    if (onPlane) near(pivot, feltAt(pose));
+    else expect(distance(pose.eye, pivot)).toBeCloseTo(ORBIT_REACH, 6);
+    for (const to of drag(pose, [20, 0], [-50, 6])) keeps(pose, to, pivot);
   });
 
   it.each([
-    ['past the far edge', { x: 1258, y: 300, z: 200 }, 0, -0.1, { x: 1258, y: 0, z: -ORBIT_MARGIN }],
-    ['past the right edge', { x: 2300, y: 300, z: 700 }, -Math.PI / 2, -0.1, { x: WORLD.w + ORBIT_MARGIN, y: 0, z: 700 }],
-    ['to the horizon', { x: 1258, y: 300, z: 1600 }, 0, 0, { x: 1258, y: 0, z: 1600 - ORBIT_FALLBACK }],
-    ['above it', { x: 1258, y: 300, z: 1600 }, 0, 0.3, { x: 1258, y: 0, z: 1600 - ORBIT_FALLBACK }],
-    ['above it with the table behind', { x: 1258, y: 300, z: -500 }, 0, 0.3, { x: 1258, y: 0, z: -ORBIT_MARGIN }],
-  ])('is by the table when the view goes %s, and the view does not jump', (_, eye, yaw, pitch, pivot) => {
-    const from = { ...POSE, eye, yaw, pitch, viewOffset: { x: 0, y: 0 } };
-    const [first, then] = drag(from, [10, 0], [-60, 0]);
-    keeps(from, first!, pivot);
-    keeps(from, then!, pivot);
-    expect([first!.yaw, first!.pitch]).toEqual([yaw - 10 * LOOK_RAD_PER_PX, pitch]);
-    expect(distance(first!.eye, eye)).toBeLessThan(10 * LOOK_RAD_PER_PX * distance(eye, pivot));
+    ['the wheel', (look: LookGesture, pose: CameraPose) => { look.wheel(-300); return step(look, pose)!; }],
+    ['a key', (look: LookGesture, pose: CameraPose) => {
+      look.key('KeyD', true);
+      const going = step(look, pose, 200)!;
+      look.key('KeyD', false);
+      return step(look, going, PAN_SETTLE_MS)!;
+    }],
+  ])('is what the middle of the window shows after %s moved the eye', (_, act) => {
+    const look = held();
+    look.move({ x: AT.x + 40, y: AT.y }, RIGHT);
+    const moved = act(look, step(look)!);
+    const shown = feltAt(moved);
+    let pose = moved;
+    for (const [x, y] of [[90, 0], [140, 20], [60, -10]] as const) {
+      look.move({ x: AT.x + x, y: AT.y + y }, RIGHT);
+      pose = step(look, pose)!;
+      inTheMiddle(pose, shown);
+      keeps(moved, pose, shown);
+    }
+  });
+
+  it.each([
+    ['the wheel', (look: LookGesture) => { look.wheel(-200); }],
+    ['a key', (look: LookGesture) => { look.key('KeyA', true); }],
+  ])('is that of the eye as moved when %s and the mouse come in one step', (_, act) => {
+    const [both, alone] = [held(), held()];
+    for (const look of [both, alone]) {
+      look.move({ x: AT.x + 40, y: AT.y }, RIGHT);
+      step(look);
+      act(look);
+    }
+    const moved = step(alone)!;
+    both.move({ x: AT.x + 100, y: AT.y + 20 }, RIGHT);
+    const to = step(both)!;
+    expect(to.yaw).toBeCloseTo(POSE.yaw - 60 * LOOK_RAD_PER_PX, 12);
+    keeps(moved, to, feltAt(moved));
+    inTheMiddle(to, feltAt(moved));
+  });
+
+  it('is a new one for a camera that was put elsewhere meanwhile', () => {
+    const look = held();
+    look.move({ x: AT.x + 40, y: AT.y }, RIGHT);
+    step(look);
+    const other = { ...POSE, eye: { x: 600, y: 1200, z: 1900 }, yaw: 0 };
+    look.move({ x: AT.x + 80, y: AT.y }, RIGHT);
+    keeps(other, step(look, other)!, feltAt(other));
   });
 
   it('has the eye go right around it as the view turns left, and up as it looks down', () => {
@@ -229,32 +263,109 @@ describe('the point it turns about', () => {
     expect(back!.eye.y).toBeGreaterThan(EYE_BOUNDS.minY + 50);
   });
 
-  /** In a corner of the room, further from the table than the walls between the corners. */
-  const CORNER: CameraPose = { ...POSE, eye: { x: 4800, y: 1500, z: 4300 }, yaw: 0.78, pitch: -0.22 };
-
-  it('slides the eye along the walls and the ceiling, never stuck, still looking at it', () => {
-    const middle = feltAt(CORNER);
-    const around = Array.from({ length: 160 }, (): [number, number] => [10, 0]);
-    const down = Array.from({ length: 60 }, (): [number, number] => [0, 5]);
-    const met = new Set<string>();
-    drag(CORNER, ...around, ...down).forEach((pose, i) => {
-      near(clampEye(pose.eye, EYE_BOUNDS), pose.eye);
-      inTheMiddle(pose, middle);
-      expect(pose.yaw).toBeCloseTo(CORNER.yaw - Math.min(i + 1, 160) * 10 * LOOK_RAD_PER_PX, 9);
-      const { x, y, z } = pose.eye;
-      for (const [wall, by] of Object.entries({
-        left: x - EYE_BOUNDS.minX, right: x - EYE_BOUNDS.maxX, far: z - EYE_BOUNDS.minZ, near: z - EYE_BOUNDS.maxZ,
-        ceiling: y - EYE_BOUNDS.maxY,
-      })) if (Math.abs(by) < 1e-6) met.add(wall);
-    });
-    expect([...met].sort()).toEqual(['ceiling', 'far', 'left', 'near', 'right']);
+  it('has a tilt from a seat’s view end under the ceiling, as far from the point as ever', () => {
+    const from = poseOf(camera(seatView(0), VP), VP);
+    const pivot = feltAt(from);
+    // Seen from lower and from farther off, or it would pass under the ceiling all the way.
+    const [low] = drag(from, [0, -200]);
+    const look = held();
+    look.wheel(500);
+    const far = step(look, low)!;
+    const tilted = drag(far, ...Array.from({ length: 60 }, (): [number, number] => [0, 5]));
+    for (const pose of tilted) {
+      inBounds(pose);
+      inTheMiddle(pose, pivot);
+      expect(distance(pose.eye, pivot)).toBeCloseTo(distance(far.eye, pivot), 6);
+    }
+    const end = tilted.at(-1)!;
+    expect(end.eye.y).toBeCloseTo(EYE_BOUNDS.maxY, 6);
+    expect(end.pitch).toBeGreaterThan(LOOK_PITCH_MIN + 0.1);
+    expect(tilted.at(-2)!.pitch).toBeCloseTo(end.pitch, 9);
   });
 
-  it('gives the eye its distance back where the room does', () => {
-    const middle = feltAt(CORNER);
-    const [aside, back] = drag(CORNER, [196, 0], [-196, 0]);
-    expect(distance(aside!.eye, middle)).toBeLessThan(distance(CORNER.eye, middle) - 100);
-    near(back!.eye, CORNER.eye);
+  it('has the turn end at a wall, and go back from it', () => {
+    const from = { ...POSE, eye: { x: 5100, y: 1500, z: 1000 }, yaw: Math.PI / 2 - 0.5, pitch: -0.4 };
+    const pivot = feltAt(from);
+    // The big one would come back inside further around.
+    const [some, end, more, back] = drag(from, [-20, 0], [-250, 0], [-50, 0], [60, 0]);
+    expect(some!.yaw).toBeCloseTo(from.yaw + 20 * LOOK_RAD_PER_PX, 12);
+    for (const pose of [some!, end!, more!, back!]) {
+      inBounds(pose);
+      keeps(from, pose, pivot);
+    }
+    expect(end!.eye.x).toBeCloseTo(EYE_BOUNDS.maxX, 6);
+    expect(end!.yaw).toBeLessThan(from.yaw + 270 * LOOK_RAD_PER_PX);
+    expect(more!.yaw).toBeCloseTo(end!.yaw, 9);
+    expect(back!.yaw).toBeCloseTo(end!.yaw - 60 * LOOK_RAD_PER_PX, 9);
+  });
+
+  it('still tilts the view where a wall ends its turn', () => {
+    const from = { ...POSE, eye: { x: EYE_BOUNDS.maxX, y: 1200, z: 1000 }, yaw: 1.2, pitch: -0.4 };
+    const [to] = drag(from, [-30, 20]);
+    expect(to!.pitch).toBeCloseTo(from.pitch - 20 * LOOK_RAD_PER_PX, 12);
+    inBounds(to!);
+    keeps(from, to!, feltAt(from));
+  });
+
+  it('turns freely along the floor of its room', () => {
+    const low = { ...POSE, eye: { ...POSE.eye, y: EYE_BOUNDS.minY }, pitch: -0.1 };
+    const [left, right] = drag(low, [-37, 0], [91, 0]);
+    expect(left!.yaw).toBeCloseTo(low.yaw + 37 * LOOK_RAD_PER_PX, 12);
+    expect(right!.yaw).toBeCloseTo(left!.yaw - 91 * LOOK_RAD_PER_PX, 12);
+  });
+});
+
+describe('any mix of them', () => {
+  /** A generator with a fixed seed (mulberry32): the same numbers on every run. */
+  const seeded = (seed: number) => (): number => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  it('keeps the eye in the room, and a turn alone its distance and what the middle shows', () => {
+    const next = seeded(20261230);
+    const between = (a: number, b: number): number => a + (b - a) * next();
+    const { minX, maxX, minY, maxY, minZ, maxZ } = EYE_BOUNDS;
+    const CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
+    let turnsAlone = 0, stopped = 0;
+    for (let run = 0; run < 200; run++) {
+      let pose: CameraPose = {
+        eye: { x: between(minX, maxX), y: between(minY, maxY), z: between(minZ, maxZ) },
+        yaw: between(-Math.PI, Math.PI), pitch: between(LOOK_PITCH_MIN, LOOK_PITCH_MAX), fovY: between(0.4, 1.1),
+        viewOffset: run % 3 === 0 ? { x: 0, y: 0 } : { x: between(-0.3, 0.3), y: between(-0.3, 0.3) },
+      };
+      const look = held();
+      const keys = new Set<string>();
+      let at = AT;
+      for (let i = 0; i < 25; i++) {
+        const turns = next() < 0.7, wheels = next() < 0.3;
+        if (turns) look.move(at = { x: at.x + between(-120, 120), y: at.y + between(-80, 80) }, RIGHT);
+        if (wheels) look.wheel(between(-400, 400));
+        if (next() < 0.3) {
+          const code = CODES[Math.floor(next() * 4)]!, down = next() < 0.4;
+          look.key(code, down);
+          if (down) keys.add(code); else keys.delete(code);
+        }
+        const moves = wheels || look.settling || keys.size > 0;
+        const to = step(look, pose, between(1, 60)) ?? pose;
+        const { eye, yaw, pitch } = to;
+        expect([eye.x, eye.y, eye.z, yaw, pitch].every(Number.isFinite)).toBe(true);
+        inBounds(to);
+        if (turns && !moves) {
+          turnsAlone++;
+          const pivot = orbitPivot(pose, VP);
+          expect(Math.abs(distance(eye, pivot) - distance(pose.eye, pivot))).toBeLessThan(1e-6);
+          inTheMiddle(to, pivot);
+          if (Math.abs(yaw - pose.yaw) < 1e-9 && Math.abs(pitch - pose.pitch) < 1e-9) stopped++;
+        }
+        pose = to;
+      }
+    }
+    expect(turnsAlone).toBeGreaterThan(500);
+    expect(stopped).toBeGreaterThan(0);
+    expect(stopped).toBeLessThan(turnsAlone / 2);   // it is not stuck
   });
 });
 
@@ -267,7 +378,7 @@ describe('its numbers', () => {
     look.key('KeyD', false);
     step(look, POSE, PAN_SETTLE_MS);
     look.wheel(-100);
-    expect(step(look, { ...POSE, yaw: 0, pitch: 0 })!.eye.z).toBeCloseTo(POSE.eye.z - 120, 9);
+    expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - 120, 9);
     expect(LOOK_PITCH_MAX).toBeCloseTo(Math.PI / 4, 12);
   });
 });
@@ -305,7 +416,31 @@ describe('moving', () => {
     expect(step(look)).toBeUndefined();
   });
 
-  it('goes one step along the view for each notch of the wheel', () => {
+  it.each([
+    ['', POSE], ['of a seat', poseOf(camera(seatView(0), VP), VP)],
+    ['of a far seat', seatPose(camera(seatView(1), VP, 300), VP, Math.PI)],
+  ])('goes with the wheel toward what the middle of the window shows, and back from it, in a slid picture %s', (_, from) => {
+    const look = held(), shown = feltAt(from);
+    let pose = from;
+    for (const [delta, by] of [[-100, 1], [-250, 3.5], [300, 0.5]] as const) {
+      look.wheel(delta);
+      pose = step(look, pose)!;
+      inTheMiddle(pose, shown);
+      expect(distance(pose.eye, shown)).toBeCloseTo(distance(from.eye, shown) - by * LOOK_WHEEL_STEP, 6);
+    }
+  });
+
+  it('has the wheel stop above the felt and under the ceiling, not slide along them', () => {
+    const look = held(), shown = feltAt(POSE);
+    let pose = POSE;
+    for (const [delta, y] of [[-100, EYE_BOUNDS.minY], [100, EYE_BOUNDS.maxY]] as const) {
+      for (let i = 0; i < 60; i++) { look.wheel(delta); pose = step(look, pose) ?? pose; }
+      expect(pose.eye.y).toBeCloseTo(y, 6);
+      inTheMiddle(pose, shown);
+    }
+  });
+
+  it('goes one step along that line for each notch of the wheel', () => {
     const look = held();
     expect(look.wheel(-100)).toBe(true);
     expect(look.moved).toBe(true);
@@ -321,7 +456,7 @@ describe('moving', () => {
     'goes as far as the wheel did: %i in mode %i', (delta, mode, want) => {
       const look = held();
       look.wheel(delta, mode);
-      expect(step(look, { ...POSE, yaw: 0, pitch: 0 })!.eye.z).toBeCloseTo(POSE.eye.z - want, 9);
+      expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - want, 9);
     });
 
   it('takes only its own keys, and nothing while the button is up', () => {

@@ -1,10 +1,10 @@
 // Flying the 3D table's camera: while the right mouse button is held, the pointer turns the
-// view about the point of the table it looks at, W A S D move the eye over the ground and the
-// wheel moves it along the view. This is the gesture alone, free of Pixi and of the DOM: the
+// view about the point in the middle of the window, W A S D move the eye over the ground and the
+// wheel moves it toward that point and away. This is the gesture alone, free of Pixi and of the DOM: the
 // scene tells it what the player does, and asks it once a frame where that takes the camera.
 
 import {
-  basis, eyeSeeing, orbitPivot, sameCamera, see, turnBetween, type CameraPose, type Seen, type Vec3,
+  eyeSeeing, middleRay, orbitPivot, sameCamera, see, type CameraPose, type Seen, type Vec3,
 } from '../camera/pose';
 import type { Point, Size } from '../layout/types';
 import { clampEye, type RoomBounds } from '../render/world3d/room-bounds';
@@ -15,7 +15,7 @@ export const LOOK_SLOP_PX = DRAG_SLOP_PX;
 export const LOOK_RAD_PER_PX = 0.004;
 /** How fast the keys move the eye once it has got going, in table units per second. */
 export const LOOK_PAN_PER_S = 2000;
-/** How far a notch of the wheel moves it along the view, in table units. */
+/** How far a notch of the wheel moves it toward the middle of the view, in table units. */
 export const LOOK_WHEEL_STEP = 120;
 /** The px a classic wheel scrolls by in one notch. A finer wheel or a trackpad sends less. */
 const NOTCH_PX = 100;
@@ -64,29 +64,51 @@ interface Ground { x: number; z: number }
 const STILL: Ground = { x: 0, z: 0 };
 const isStill = (g: Ground): boolean => g.x === 0 && g.z === 0;
 
-/** Halvings that find where the felt stops the eye, to well under a pixel. */
-const FLOOR_STEPS = 40;
+/** How far (table units) past a bound still counts as on it: an eye resting on one is there
+ *  only up to a rounding. */
+const EDGE = 1e-9;
+const isInside = ({ x, y, z }: Vec3, b: RoomBounds): boolean =>
+  x >= b.minX - EDGE && x <= b.maxX + EDGE && y >= b.minY - EDGE && y <= b.maxY + EDGE
+  && z >= b.minZ - EDGE && z <= b.maxZ + EDGE;
+
+/** A turn is followed in strides of at most this (radians), so that a flick of the mouse
+ *  cannot carry the eye through a wall to where it is inside again. */
+const TURN_STRIDE = 0.05;
+/** Halvings that then find where a bound stops the turn, to well under a pixel. */
+const STOP_STEPS = 40;
+
+/** As far from `from` toward `to` as `fits`, which `from` does. */
+function asFar(from: number, to: number, fits: (at: number) => boolean): number {
+  const strides = Math.ceil(Math.abs(to - from) / TURN_STRIDE);
+  let good = from, bad: number | undefined;
+  for (let i = 1; i <= strides && bad === undefined; i++) {
+    const at = i === strides ? to : from + (to - from) * i / strides;
+    if (fits(at)) good = at; else bad = at;
+  }
+  if (bad === undefined) return to;
+  for (let i = 0; i < STOP_STEPS; i++) {
+    const mid: number = (good + bad) / 2;
+    if (fits(mid)) good = mid; else bad = mid;
+  }
+  return good;
+}
+
+/** The part of the way `by` from `eye` that ends at the first bound, up to all of it. */
+function partInside(eye: Vec3, by: Vec3, b: RoomBounds): number {
+  const part = (at: number, way: number, min: number, max: number): number =>
+    way > 0 ? (max + EDGE - at) / way : way < 0 ? (min - EDGE - at) / way : 1;
+  return Math.max(0, Math.min(1,
+    part(eye.x, by.x, b.minX, b.maxX), part(eye.y, by.y, b.minY, b.maxY), part(eye.z, by.z, b.minZ, b.maxZ)));
+}
 
 /** What `step` has to know besides the pose. Under reduced motion the keys move the eye at
  *  one speed, and it stops dead. */
 export interface LookRoom { bounds: RoomBounds; viewport: Size; reducedMotion: boolean }
 
 /** The point the view turns about, and where the camera has it: turning keeps both, so the
- *  point stays in its place on the screen. */
-interface Orbit { pivot: Vec3; seen: Seen }
-
-/** The eye that has the pivot where `orbit` says. If that is past a wall or the ceiling, it
- *  is as far toward the pivot as brings it back: it slides along them as the view turns. */
-function eyeAround({ pivot, seen }: Orbit, turn: { yaw: number; pitch: number }, bounds: RoomBounds): Vec3 {
-  const eye = eyeSeeing(turn, pivot, seen);
-  const x = eye.x - pivot.x, y = eye.y - pivot.y, z = eye.z - pivot.z;
-  const part = (by: number, min: number, max: number): number => by > max ? max / by : by < min ? min / by : 1;
-  const t = Math.min(
-    part(x, bounds.minX - pivot.x, bounds.maxX - pivot.x),
-    part(z, bounds.minZ - pivot.z, bounds.maxZ - pivot.z),
-    part(y, -Infinity, bounds.maxY - pivot.y));
-  return { x: pivot.x + t * x, y: pivot.y + t * y, z: pivot.z + t * z };
-}
+ *  point stays in the middle of the window and as far away. That holds for the pose the last
+ *  turn ended in, `at`; the eye of any other has moved, and it gets a point of its own. */
+interface Orbit { pivot: Vec3; seen: Seen; at: CameraPose }
 
 export class LookGesture {
   private isHeld = false;
@@ -103,7 +125,6 @@ export class LookGesture {
   private velocity = STILL;
   /** It is coming to rest: from which velocity, and for how long already. */
   private rest?: { from: Ground; ms: number };
-  /** From the first turn of the view until the button is up. */
   private orbit?: Orbit;
 
   /** The right button went down on the canvas. */
@@ -205,48 +226,41 @@ export class LookGesture {
     const { travel, notches } = this;
     this.travel = { x: 0, y: 0 };
     this.notches = 0;
-    const next = travel.x === 0 && travel.y === 0 ? { ...pose } : this.turn(pose, travel, room);
-    const { eye } = next;
-    const to = this.moveEye(next, notches * LOOK_WHEEL_STEP, this.pan(next.yaw, dtMs, room.reducedMotion));
-    next.eye = clampEye(to, room.bounds);
-    // The keys and the wheel move the eye and not the pivot.
-    if (this.orbit !== undefined && (to.x !== eye.x || to.y !== eye.y || to.z !== eye.z)) {
-      this.orbit.seen = see(next, this.orbit.pivot);
-    }
+    // The eye first, so that the view turns about what the moved camera shows in the middle.
+    // The other way round, the point it had turned about would be off the middle at once.
+    const moved = this.moveEye(pose, notches * LOOK_WHEEL_STEP, this.pan(pose.yaw, dtMs, room.reducedMotion), room);
+    const next = travel.x === 0 && travel.y === 0 ? moved : this.turn(moved, travel, room);
     return sameCamera(next, pose) ? undefined : next;
   }
 
-  /** `pose` turned by the pointer's travel, about the pivot. The eye goes no lower than its
-   *  bounds: the pitch ends where it would. */
+  /** `pose` turned by the pointer's travel, about the pivot. Where that would take the eye out
+   *  of its bounds the turn ends: first the pitch goes as far as it can, then the yaw. */
   private turn(pose: CameraPose, travel: Point, { bounds, viewport }: LookRoom): CameraPose {
-    if (this.orbit === undefined) {
+    if (this.orbit === undefined || !sameCamera(this.orbit.at, pose)) {
       const pivot = orbitPivot(pose, viewport);
-      this.orbit = { pivot, seen: see(pose, pivot) };
+      this.orbit = { pivot, seen: see(pose, pivot), at: pose };
     }
     const { orbit } = this;
-    const yaw = pose.yaw - travel.x * LOOK_RAD_PER_PX;
-    let pitch = clampPitch(pose.pitch - travel.y * LOOK_RAD_PER_PX);
-    if (yaw === pose.yaw && pitch === pose.pitch) return { ...pose };
-    const eyeAt = (at: number): Vec3 => eyeAround(orbit, { yaw, pitch: at }, bounds);
-    if (eyeAt(pitch).y < bounds.minY) {
-      // The eye is highest where the pivot is straight below it, and falls all the way from there.
-      let low = pitch;
-      let high = pitch + turnBetween(pitch + Math.atan2(orbit.seen.above, orbit.seen.depth), -Math.PI / 2);
-      for (let i = 0; i < FLOOR_STEPS; i++) {
-        const mid = (low + high) / 2;
-        if (eyeAt(mid).y < bounds.minY) low = mid; else high = mid;
-      }
-      pitch = clampPitch(high);
-    }
-    return { ...pose, yaw, pitch, eye: eyeAt(pitch) };
+    const eyeAt = (yaw: number, pitch: number): Vec3 => eyeSeeing({ yaw, pitch }, orbit.pivot, orbit.seen);
+    const pitch = asFar(pose.pitch, clampPitch(pose.pitch - travel.y * LOOK_RAD_PER_PX),
+      at => isInside(eyeAt(pose.yaw, at), bounds));
+    const yaw = asFar(pose.yaw, pose.yaw - travel.x * LOOK_RAD_PER_PX, at => isInside(eyeAt(at, pitch), bounds));
+    if (yaw === pose.yaw && pitch === pose.pitch) return pose;
+    orbit.at = { ...pose, yaw, pitch, eye: clampEye(eyeAt(yaw, pitch), bounds) };
+    return orbit.at;
   }
 
-  private moveEye({ eye, ...turn }: CameraPose, dolly: number, pan: Ground): Vec3 {
-    const { forward } = basis(turn);
+  /** `pose` with its eye moved. The wheel takes it along the line through the middle of the
+   *  window and stops at the bounds, so that what is there stays there; the keys take it
+   *  over the ground, and along a wall. */
+  private moveEye(pose: CameraPose, dolly: number, pan: Ground, { bounds, viewport }: LookRoom): CameraPose {
+    const ray = middleRay(pose, viewport);
+    const by = { x: dolly * ray.x, y: dolly * ray.y, z: dolly * ray.z };
+    const part = partInside(pose.eye, by, bounds);
+    const { x, y, z } = pose.eye;
     return {
-      x: eye.x + dolly * forward.x + pan.x,
-      y: eye.y + dolly * forward.y,
-      z: eye.z + dolly * forward.z + pan.z,
+      ...pose,
+      eye: clampEye({ x: x + part * by.x + pan.x, y: y + part * by.y, z: z + part * by.z + pan.z }, bounds),
     };
   }
 

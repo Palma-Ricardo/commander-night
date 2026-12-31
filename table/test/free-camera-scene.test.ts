@@ -5,7 +5,7 @@ import type { GameState, StackItem } from '@night/core';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW, type CameraView } from '../src/camera/camera';
-import { basis, CAMERA_SWING_MS, poseOf, project, unproject, type CameraPose } from '../src/camera/pose';
+import { CAMERA_SWING_MS, poseOf, project, unproject, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import { seatLayouts } from '../src/layout/world';
 import type { CardActor } from '../src/render/CardActor';
@@ -196,10 +196,10 @@ describe('the right button', () => {
     t.press({ x: 5, y: 500 });
     t.glue.handleWheel({ deltaY, deltaX: 0, deltaMode, altKey: false, preventDefault() {} });
     t.glue.tick(16);
-    const { eye } = t.pose()!, { forward } = basis(TABLE);
-    for (const k of ['x', 'y', 'z'] as const) {
-      expect(eye[k]).toBeCloseTo(TABLE.eye[k] + forward[k] * notches * LOOK_WHEEL_STEP, 6);
-    }
+    const { eye } = t.pose()!, from = TABLE.eye;
+    const felt = unproject(TABLE, VP, { x: VP.w / 2, y: VP.h / 2 })!, to = { x: felt.x, y: 0, z: felt.y };
+    const part = notches * LOOK_WHEEL_STEP / Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    for (const k of ['x', 'y', 'z'] as const) expect(eye[k]).toBeCloseTo(from[k] + part * (to[k] - from[k]), 6);
   });
 
   it('keeps the wheel from the hand while it is held', () => {
