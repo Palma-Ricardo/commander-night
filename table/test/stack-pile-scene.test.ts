@@ -459,7 +459,7 @@ describe('the placards and the viewport panel', () => {
         t.scene.focusSeat(seat);
         t.run(1000);
         const { preset, pose } = t.inner.director.cameraShot();
-        for (const n of [1, 4, 9]) {
+        for (const n of [1, 3, 4, 9]) {
           t.scene.present(table(spells(n)));
           t.run(1000);
           whole(t, w, h, log, `seat ${seat}, ${n} items`);
@@ -494,6 +494,22 @@ describe('the placards and the viewport panel', () => {
     t.run(1000);
     whole(t, VP.w, VP.h, LOG, 'after the ask');
   });
+
+  it.each([['the free camera', (t: Table) => t.scene.scene().setPose!(free(55))], ['a pin', (t: Table) => t.scene.focusSeat(2)]] as const)(
+    'stay so when Esc returns from %s over a deep stack', (_, leave) => {
+      const t = setup(table(), { hidden: true });
+      t.scene.setLogInset(LOG);
+      t.scene.present(table(spells(9)), [{ k: 'step', activePlayerId: 'p1' } as GameEvent]);
+      leave(t);
+      t.run(1000);
+      t.scene.releaseCamera();
+      t.run(1000);
+      expect(t.inner.director.isFree()).toBe(false);
+      whole(t, VP.w, VP.h, LOG, 'after Esc');
+      t.scene.present(table());
+      t.run(1000);
+      expect(t.inner.director.cameraView()).toEqual(seatView(0));   // the turn's own view, once there is room
+    });
 
   it('move the camera for no spell while its mirror is hidden', () => {
     const shotOf = (stack: StackItem[], { log = LOG, seat = 0, hidden = true } = {}) => {

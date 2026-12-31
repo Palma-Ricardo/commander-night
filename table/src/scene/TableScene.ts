@@ -3329,7 +3329,12 @@ export class TableScene implements DirectorSink {
   // Each ends a look, or the button still held would take the camera straight back.
   focusSeat(display: number): void { this.look.spend(); this.director.focusSeat(display); }
   showTable(): void { this.look.spend(); this.director.showTable(); }
-  releaseCamera(): void { this.look.spend(); this.director.releaseCamera(); }
+  /** Back to following the turn, and at once as far back as the stack and the prompt need. */
+  releaseCamera(): void {
+    this.look.spend();
+    this.director.releaseCamera();
+    this.syncCameraFocus();
+  }
 
   /** Release the camera if it is free, or a look or a key of its is held. False when none is so. */
   leaveFreeCamera(): boolean {

@@ -254,8 +254,9 @@ Calls made, each cheap to change unless it says otherwise:
 - **Lethal rings.** Not asked for: a red ring marks 21 damage from one commander, and 10 poison.
 - **Making room for the stack (T6).** Each side slides by half the row's width. A deep stack, from about four
   items, would push a placard off a seat's view or under the viewport panel. The camera then pulls back
-  to the whole table until the stack is shorter, as it does for a target off screen. A seat you ask for while the
-  stack is deep is shown at once, and the pull-back comes with the next change on the table.
+  to the whole table until the stack is shorter, as it does for a target off screen. Esc goes straight to a view
+  with the placards whole. A seat asked for by its key or on the compass wins: it is shown as it is while the stack
+  is deep, and the pull-back comes with the next change on the table.
 - **Attackers (T7).** They stand upright in one row in their own half of the gap, outward from the placards, and
   close up when there are many. *The arrow is not what was asked for word for word:* a full line to a player
   beside or diagonal ran across other life totals for the whole combat. So a short pointer stands at the
