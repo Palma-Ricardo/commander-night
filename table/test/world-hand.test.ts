@@ -89,7 +89,7 @@ describe('the fan’s tilt', () => {
 
 describe('what a camera sees of it', () => {
   it.each<[string, CameraView, number]>([
-    ['the whole table', TABLE_VIEW, 713.9], ['my seat', seatView(0), 733.8], ['my neighbor’s', seatView(3), 733.8],
+    ['the whole table', TABLE_VIEW, 713.9], ['my seat', seatView(0), 731.7], ['my neighbor’s', seatView(3), 731.7],
   ])('is inside the hand band from %s', (_, view, top) => {
     const pose = poseFor(view);
     const topOf = (n: number): number =>

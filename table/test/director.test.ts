@@ -6,9 +6,9 @@ import {
   blendPose, CAMERA_SWING_MS, middleRay, orbitPivot, poseOf, project, seatPose, type CameraPose, type CameraShot,
 } from '../src/camera/pose';
 import { mkCard, mkPlayer, mkState } from './helpers';
-import { WORLD } from '../src/layout/world';
+import { seatLayouts, WORLD } from '../src/layout/world';
 import type { Point, Size } from '../src/layout/types';
-import { stackGutterWidth } from '../src/layout/screen';
+import { handBandHeight, stackGutterWidth } from '../src/layout/screen';
 import { clampEye, EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
 import { FREE_CENTER_MS } from '../src/tuning';
 
@@ -292,6 +292,29 @@ describe('Director — camera is the director\'s (§7.3)', () => {
       for (let t = 0; t < 1000; t += 16) dir.tick(16);
       expect(up(dir.cameraShot(), point)).toBeGreaterThanOrEqual(0);
       expect(dir.keepVisible([point])).toBe(false);
+    });
+
+  it.each([{ w: 1600, h: 900 }, { w: 1920, h: 1080 }].flatMap(vp => [0, 352].map(log => ({ vp, log }))))(
+    'shows all four placards whole in every seat’s view, at $vp.w × $vp.h with a log of $log', ({ vp, log }) => {
+      const { dir } = spy({ facing: s => (s === 1 || s === 2 ? Math.PI : 0) });
+      dir.setViewport(vp);
+      dir.setRightInset(log);
+      dir.present(game('a'), []);
+      for (const seat of [0, 1, 2, 3]) {
+        dir.focusSeat(seat);
+        for (let t = 0; t < 2000; t += 16) dir.tick(16);
+        const { preset, pose = poseOf(preset, vp) } = dir.cameraShot();
+        for (const { placard: r } of seatLayouts(game('a'))) {
+          for (const [x, z] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) {
+            const at = project(pose, vp, { x: x!, y: 0, z: z! })!;
+            const corner = `seat ${seat}: ${x},${z} at ${at.x},${at.y}`;
+            expect(at.y, corner).toBeGreaterThanOrEqual(0);
+            expect(at.y, corner).toBeLessThanOrEqual(vp.h - handBandHeight(vp));
+            expect(at.x, corner).toBeGreaterThanOrEqual(0);
+            expect(at.x, corner).toBeLessThanOrEqual(vp.w - log);
+          }
+        }
+      }
     });
 
   it('a turn change eases the camera even when the state step is a cut (eventless)', () => {

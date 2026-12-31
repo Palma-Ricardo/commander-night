@@ -19,7 +19,7 @@
 
 import type { Point, Rect, Size } from '../layout/types';
 import { handBandHeight, isCompactViewport } from '../layout/screen';
-import { CORNER_BY_DISPLAY, MIDDLE, WORLD, type Corner } from '../layout/world';
+import { CORNER_BY_DISPLAY, MIDDLE, PLACARD, PLACARD_GAP, WORLD, type Corner } from '../layout/world';
 import { poseOf, project, sameCamera, tableToWorld3d, type CameraShot } from './pose';
 
 export type CameraView = { kind: 'table' } | { kind: 'seat'; seat: number };
@@ -65,14 +65,15 @@ const SAFE_MARGIN_COMPACT = 6;
 const TABLE_FILL = 0.98;         // whole-table zoom leaves a thin rail
 const SEAT_FILL = 0.98;
 // How far a seat view reaches past the felt centre (world px). The framing is
-// height-limited, so BLEED_Y sets the zoom: it must be small enough that a seat
-// fills the frame — otherwise a re-frame barely changes the picture and follow
+// height-limited, so BLEED_Y sets the zoom. It reaches to the far edge of the placards
+// across the gap, which are read whole from every seat, and no further: a seat must
+// fill the frame — otherwise a re-frame barely changes the picture and follow
 // reads as "nothing moved", with neighbouring seats indistinguishable (reviewed
 // 2026-07-23). BLEED_X stays generous (it never limits the fit) so the contested
-// centre and the horizontal neighbour still bleed in. Net seat zoom ≈ 1.7× the
+// centre and the horizontal neighbour still bleed in. Net seat zoom ≈ 1.6–1.8× the
 // whole-table view, under the ~2× ceiling where the whole quadrant stops fitting.
 const BLEED_X = 380;
-const BLEED_Y = 120;
+const BLEED_Y = PLACARD.h + PLACARD_GAP / 2;
 const TILT_TABLE = 15 * Math.PI / 180;
 const TILT_SEAT_FAR = 10 * Math.PI / 180;   // the two far seats (top row)
 const TILT_SEAT_NEAR = 6 * Math.PI / 180;   // your seat + its neighbour (bottom row)
