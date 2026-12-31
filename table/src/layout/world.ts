@@ -526,6 +526,8 @@ function layoutBoard(
 // attack/block motion (the damage-step lunge is scene juice on top).
 
 const BLOCK_FAN = CARD_W * 0.72;  // between the blockers of one attacker
+/** How long the arrow is that always stands at an attacker, from the edge of its card. */
+export const ATTACK_POINTER = CELL_W;
 
 /** Where a seat's attackers and blockers stand: its half of the gap, from the outer edge of
  *  the placards to the outer end of its board. It begins past where the placards are when

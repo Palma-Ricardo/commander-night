@@ -140,8 +140,9 @@ export interface ScenePlacard {
   commander: string[];
 }
 
-/** A line of the combat on the table (table client only): from an attacker to what it attacks,
- *  a player or a permanent, or from a blocker to its attacker. */
+/** A line of the combat on the table (table client only): from an attacker toward what it
+ *  attacks, a player or a permanent, or from a blocker to its attacker. A blocker not straight
+ *  across from its attacker has one only while the pointer is on either. */
 export interface SceneArrow { kind: 'attack' | 'block'; from: Id; to: Id }
 
 /** Where the 3D table's camera is: table units, y up from the felt, and radians. Yaw 0

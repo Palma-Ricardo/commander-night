@@ -26,7 +26,7 @@ import { snap } from '@night/core/state/grid';
 import { moveInOrder, orderHand } from '@night/core/state/hand-order';
 import { quickTapSources } from '@night/core/state/quicktap';
 import { affordanceFor, me as myPlayer, stackObjectId } from '@night/core/state/selectors';
-import { seatColor } from '@night/core/state/seat-colors';
+import { seatColor, seatColorNumber } from '@night/core/state/seat-colors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { CardActor, LUNGE_IMPACT_AT } from '../render/CardActor';
 import { CardTextures, identityColor, type Tier } from '../render/textures';
@@ -36,7 +36,8 @@ import { quadBounds } from '../render/world/geometry';
 import type { WorldHit, WorldRenderer } from '../render/world/WorldRenderer';
 import { startApp, StartError, startWorld3D, type StartFailure } from '../render/world3d/load';
 import {
-  layoutWorld, MIDDLE, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, type PileZone, type SeatLayout,
+  ATTACK_POINTER, CARD_H, CARD_W, layoutWorld, MIDDLE, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts,
+  type PileZone, type SeatLayout,
 } from '../layout/world';
 import { spotToWorld, wholeOnBoard, worldToSpot } from '../layout/board-rect';
 import { cardFacing, seatFacing } from '../layout/facing';
@@ -110,7 +111,6 @@ const CAROUSEL_LIVE_ALPHA = 0.5;
 const HIDDEN_FLYERS_MAX = 3;
 const HIDDEN_FLYER_MIN_MS = 260;
 const TETHER_TARGET = 0xff5647;  // a stack item points at its target (aggressive red)
-const ATTACK_ARROW = 0xf0ead6;   // chalk: an attacker points at what it attacks
 const TETHER_SOURCE = 0xbfd0ff;  // fallback source-arrow tint when identity is unknown
 
 // Zones a newly-created actor can fly *in from* — the owner's pile/fan anchor, in
@@ -1434,34 +1434,65 @@ export class TableScene implements DirectorSink {
 
   /** Redraw who attacks what and who blocks whom, for as long as the state has them
    *  fighting. They come from the state the cards are laid out for, not from events, so a
-   *  reload or a snap shows them too; an `attack` event only has its arrow grow. */
+   *  reload or a snap shows them too; an `attack` event only has its arrow grow.
+   *  What stands there all the time keeps off the placards: an attacker's short pointer, and
+   *  the line of a blocker straight across. The pointer on a fighter shows its whole lines. */
   private drawCombatArrows(): void {
     this.combatArrows.clear();
     this.arrows = [];
     const state = this.shownState;
-    for (const { attackerIds, defenderId, blockerIds } of state?.combat ?? []) {
-      for (const attacker of attackerIds) {
-        this.combatArrow({ kind: 'attack', from: attacker, to: defenderId }, state!);
-        for (const blocker of blockerIds) this.combatArrow({ kind: 'block', from: blocker, to: attacker }, state!);
+    if (state?.combat === undefined) return;
+    const seats = this.seatsNow(state);
+    const over = this.pointerOverKey !== undefined ? this.actors.get(this.pointerOverKey) : undefined;
+    const hovered = over?.placement.zone === 'battlefield' ? over.objectId : undefined;
+    for (const { attackerIds, defenderId, blockerIds } of state.combat) {
+      for (const id of attackerIds) {
+        const attacker = this.actorByObject(id, 'battlefield');
+        if (attacker === undefined) continue;
+        this.drawAttack(attacker, id, defenderId, state, seats, id === hovered);
+        for (const bid of blockerIds) {
+          const blocker = this.actorByObject(bid, 'battlefield');
+          if (blocker === undefined) continue;
+          // On one side of the table's middle no placard is between them.
+          const across = (blocker.placement.x < MIDDLE.x) === (attacker.placement.x < MIDDLE.x);
+          if (!across && hovered !== id && hovered !== bid) continue;
+          const end = shortOf(attacker.pos, blocker.pos, false);
+          if (end !== undefined) this.combatLine({ kind: 'block', from: bid, to: id }, blocker.pos, end, HL_COMBAT, !across);
+        }
       }
     }
   }
 
-  /** One line of the combat: from the middle of a card to just short of what it is aimed at.
-   *  None when either is not on the table, or is behind the eye. */
-  private combatArrow(arrow: NightScene['arrows'][number], state: GameState): void {
-    const from = this.actorByObject(arrow.from, 'battlefield')?.pos;
-    const player = this.seatPoint(arrow.to, state);
-    const target = player ?? this.actorByObject(arrow.to, 'battlefield')?.pos;
-    if (from === undefined || target === undefined) return;
-    const end = shortOf(target, from, player !== undefined);
-    if (end === undefined) return;
-    const t = arrow.kind === 'attack' ? this.growing.get(arrow.from) : undefined;
+  /** An attacker's arrow, in the color of the player it attacks: all the way when `whole`,
+   *  else a pointer from the edge of the card. */
+  private drawAttack(
+    attacker: CardActor, id: Id, defenderId: Id, state: GameState, seats: readonly SeatLayout[], whole: boolean,
+  ): void {
+    const placard = seats.find(s => s.player.id === defenderId)?.placard;
+    const target = placard !== undefined
+      ? { x: placard.x + placard.w / 2, y: placard.y + placard.h / 2 }
+      : this.actorByObject(defenderId, 'battlefield')?.pos;
+    if (target === undefined) return;
+    const from = attacker.pos;
+    const line = whole
+      ? { from, to: shortOf(target, from, placard !== undefined) }
+      : pointerTo(target, from, seats.map(s => s.placard));
+    if (line?.to === undefined) return;
+    const player = placard !== undefined ? defenderId
+      : state.players.flatMap(p => p.battlefield).find(p => p.id === defenderId)?.controllerId ?? '';
+    const t = this.growing.get(id);
     const grown = t === undefined ? 1 : 1 - (1 - t / ATTACK_ARROW_GROW_MS) ** 3;
-    const a = this.onScreen(from);
-    const b = this.onScreen({ x: from.x + (end.x - from.x) * grown, y: from.y + (end.y - from.y) * grown });
+    this.combatLine(
+      { kind: 'attack', from: id, to: defenderId }, line.from, between(line.from, line.to, grown),
+      seatColorNumber(state, player), whole);
+  }
+
+  /** One line of the combat, in table coordinates; not drawn if an end is behind the eye. The
+   *  ones that always stand there are straight, so that they pass over nothing beside them. */
+  private combatLine(arrow: NightScene['arrows'][number], from: Point, to: Point, color: number, bowed: boolean): void {
+    const a = this.onScreen(from), b = this.onScreen(to);
     if (a === undefined || b === undefined) return;
-    this.tether(this.combatArrows, a, b, arrow.kind === 'attack' ? ATTACK_ARROW : HL_COMBAT, true);
+    this.tether(this.combatArrows, a, b, color, true, bowed);
     this.arrows.push(arrow);
   }
 
@@ -1518,14 +1549,14 @@ export class TableScene implements DirectorSink {
     return seat !== undefined ? this.onScreen(seat) : undefined;
   }
 
-  /** One tether: a gently bowed line with an arrowhead at the pointed-at end. Drawn
-   *  in screen space (both endpoints are already projected). */
-  private tether(g: Graphics, from: Point, to: Point, color: number, arrowAtTo: boolean): void {
+  /** One tether: a gently bowed line, or a straight one, with an arrowhead at the pointed-at
+   *  end. Drawn in screen space (both endpoints are already projected). */
+  private tether(g: Graphics, from: Point, to: Point, color: number, arrowAtTo: boolean, bowed = true): void {
     const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
     const dx = to.x - from.x, dy = to.y - from.y;
     const len = Math.hypot(dx, dy) || 1;
     // bow the curve perpendicular to the run, a fixed fraction of its length
-    const bow = Math.min(60, len * 0.16);
+    const bow = bowed ? Math.min(60, len * 0.16) : 0;
     const cx = mx - (dy / len) * bow, cy = my + (dx / len) * bow;
     g.moveTo(from.x, from.y).quadraticCurveTo(cx, cy, to.x, to.y)
       .stroke({ width: 3, color, alpha: 0.9, cap: 'round' });
@@ -2838,6 +2869,7 @@ export class TableScene implements DirectorSink {
     if (key === this.pointerOverKey) return;
     this.pointerOverKey = key;
     this.dwellMs = 0;
+    this.repaint = true;   // the combat's arrows
   }
 
   /** Any button, anywhere on the canvas. A press says the pointer came to act, not to
@@ -3539,6 +3571,33 @@ function refoldTurn(actor: CardActor, to: ActorPlacement, facing: number): void 
   } else {
     actor.seedCurrent(at, facing + turnBetween(facing, turn), { ...actor.stanceNow, yaw: 0 });
   }
+}
+
+const between = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+/** How far along the way from `from` to `to` a rectangle begins, 0 to 1; 1 when it is not met. */
+function meets(from: Point, to: Point, r: Rect): number {
+  let enter = 0, leave = 1;
+  for (const [a, b, lo, hi] of [[from.x, to.x, r.x, r.x + r.w], [from.y, to.y, r.y, r.y + r.h]] as const) {
+    if (a === b) {
+      if (a <= lo || a >= hi) return 1;
+      continue;
+    }
+    const [t0, t1] = [(lo - a) / (b - a), (hi - a) / (b - a)];
+    enter = Math.max(enter, Math.min(t0, t1));
+    leave = Math.min(leave, Math.max(t0, t1));
+  }
+  return enter < leave ? enter : 1;
+}
+
+/** An attacker's short pointer: from the edge of its card, whose middle is `from`, toward
+ *  `target`, and no farther than the first placard. Undefined when it has no room. */
+function pointerTo(target: Point, from: Point, placards: readonly Rect[]): { from: Point; to: Point } | undefined {
+  const dx = target.x - from.x, dy = target.y - from.y;
+  const len = Math.hypot(dx, dy);
+  const edge = Math.min(CARD_W / 2 / Math.abs(dx), CARD_H / 2 / Math.abs(dy));
+  const end = Math.min(edge + ATTACK_POINTER / len, ...placards.map(r => meets(from, target, r)));
+  return end > edge ? { from: between(from, target, edge), to: between(from, target, end) } : undefined;
 }
 
 /** Where an attack that starts at `from` ends: just short of a player's placard, whose middle
