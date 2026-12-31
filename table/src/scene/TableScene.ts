@@ -38,13 +38,13 @@ import { startApp, StartError, startWorld3D, type StartFailure } from '../render
 import {
   layoutWorld, MIDDLE, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts, type PileZone, type SeatLayout,
 } from '../layout/world';
-import { worldToSpot } from '../layout/board-rect';
+import { spotToWorld, wholeOnBoard, worldToSpot } from '../layout/board-rect';
 import { cardFacing, seatFacing } from '../layout/facing';
 import { PLACARD_SLIDE, PLACARD_SLIDE_FREE, PLACARD_SLIDE_MS, pilePlace, slideSeats } from '../layout/stack-pile';
 import { seatPointToWorld, worldToSeatPoint } from '../layout/seat-point';
 import { handTilt, rowXOf, WORLD_HAND, worldHandPlace } from '../layout/world-hand';
 import type {
-  ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, Transform,
+  ActorPlacement, ActorSpace, PlacedActor, Point, Rect, Size, TableSpot, Transform,
 } from '../layout/types';
 import { camera, sameShot, type CameraView } from '../camera/camera';
 import { poseOf, turnBetween, type CameraPose, type CameraShot } from '../camera/pose';
@@ -57,9 +57,10 @@ import { layoutKeyed, type StackLinks } from './keys';
 import { LookGesture } from './look';
 import { listenForLook } from './look-input';
 import { splitStack } from './mirrors';
-import { canMoveCards, createMoveThrottle, isFighting, isMovable } from './move-drag';
+import { canMoveCards, createMoveThrottle, isFighting, isMovable, type SpotMove } from './move-drag';
 import {
-  CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, FAN_FADE_MS, HOVER_DWELL_MS, PAGE_TURN_MS,
+  CAST_THRESHOLD, DRAG_HOME_MS, DRAG_SLOP_PX, DROP_CONFIRM_MS, FAN_FADE_MS, FLOAT_LINGER_MS, HOVER_DWELL_MS, MOVE_FALL_MS,
+  MOVE_LIFT, PAGE_TURN_MS,
 } from '../tuning';
 import {
   handBandHeight, handFanAlphaAt, handSlotAt, handSlotX, layoutHandFan, layoutScreen, overSwapLine, stackAnchor, type HandFan,
@@ -82,6 +83,10 @@ const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(['battlefield', 'stack', 'gravey
 
 const ROOM = 0x060907;         // --void: the dark beyond the table
 const DIM_ALPHA = 0.72;
+
+/** How a permanent is held while a player moves it. */
+const LIFTED: Stance = { ...LYING, height: MOVE_LIFT };
+const MOVE_SQUASH = 0.6;   // how hard it lands, like a land that is played
 
 const HAND_RECENTRE_MS = 200;   // the fan slides (not snaps) when the log opens/closes
 const HOVER_GRACE_MS = 140;     // let the pointer cross the gap from a card to its preview
@@ -131,7 +136,7 @@ function imgTier(zone: Zone): Tier {
 /** A battlefield card in hand (the 'move' drag). */
 interface CardLift {
   home: Spot;          // where it lay before the drag
-  grab: Point;         // from the pointer to its center, table units
+  grab: Point;         // from the pointer to its center, table units at the card's height
   relayed: boolean;    // the other seats have seen it move
   relay: ReturnType<typeof createMoveThrottle>;
 }
@@ -304,7 +309,7 @@ export class TableScene implements DirectorSink {
    *     `color`) follows the pointer, and the release resolves a drop target
    *     for pointTarget / the §4.3 intent buffer.
    *   • 'move' — one of my battlefield cards goes to a new spot, relayed as it
-   *     goes. `lift` is set once it moves.
+   *     goes. `lift` is set once it moves, and it is off the felt from then on.
    *  A hand card held over another slot of the hand ('cast' or 'sort') has the
    *  order it would make in `handOrder`, and the hand shows it. `fanOffset` is how
    *  far the hand was scrolled at the press. On the 3D table a 'cast' or 'sort' card is
@@ -344,9 +349,15 @@ export class TableScene implements DirectorSink {
   private stackShown = true;
   /** Where the battlefield cards lie (protocol §10.2); every layout reads it. */
   private spots: Readonly<Record<Id, Spot>> = {};
-  /** Where cards I moved lie, ahead of `spots`: the one being dragged, and any
-   *  dropped one until the bridge confirms it. */
-  private readonly held = new Map<Id, Spot>();
+  /** Where cards I moved are, ahead of `spots`: the one being dragged, in the air wherever
+   *  the pointer has it, and any dropped one until the bridge confirms it. */
+  private readonly held = new Map<Id, TableSpot>();
+  /** The spots cards I move will lie at, outlined on the felt until each has landed. */
+  private readonly ghosts = new Map<Id, Spot>();
+  /** Cards other players are moving, and how long each stays up with no more word of it (ms). */
+  private readonly floats = new Map<Id, number>();
+  /** The keys of the permanents that are lifted, or have not landed yet. */
+  private readonly airborne = new Set<string>();
   /** The order I keep my hand in, by id (core state/hand-order.ts). */
   private handOrder: readonly Id[] = [];
   /** px the open log sidebar steals from the right (§8): the world is framed clear
@@ -562,34 +573,81 @@ export class TableScene implements DirectorSink {
 
   /** Where the battlefield cards lie now. Each card this gives a new resting place
    *  goes there over `durationMs` (0 = at once), redirected if it was in flight;
-   *  every other card is left alone, and so is one I am dragging. `own` marks a move
-   *  of mine coming back. Only the drop I am waiting on settles a dropped card, not a
-   *  live move or an earlier drop; anyone else's word on it does. */
-  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, own?: 'live' | 'final'): void {
+   *  every other card is left alone, and so is one I am dragging. 'live' and 'final' mark a
+   *  move of mine coming back. Only the drop I am waiting on settles a dropped card, not a
+   *  live move or an earlier drop; anyone else's word on it does. 'theirs' is a card another
+   *  player is moving: it floats, until it has a new spot in any other way. */
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, move?: SpotMove): void {
     const dragged = this.drag?.lift !== undefined ? this.drag.objectId : undefined;
     for (const [id, { u, v }] of this.held) {
       const now = spots[id];
-      if (id === dragged || own === 'live' || now === this.spots[id]) continue;
-      if (own === 'final' && (now?.u !== u || now.v !== v)) continue;
+      if (id === dragged || move === 'live' || now === this.spots[id]) continue;
+      if (move === 'final' && (now?.u !== u || now.v !== v)) continue;
       this.held.delete(id);
+    }
+    if (move === 'theirs') {
+      for (const id of Object.keys(spots)) if (spots[id] !== this.spots[id]) this.floats.set(id, FLOAT_LINGER_MS);
+    } else {
+      for (const id of this.floats.keys()) if (spots[id] !== this.spots[id]) this.floats.delete(id);
     }
     this.spots = spots;
     this.relayBoard(durationMs);
   }
 
   /** The spots to lay the table out by. */
-  private tableSpots(): Readonly<Record<Id, Spot>> {
-    return this.held.size === 0 ? this.spots : { ...this.spots, ...Object.fromEntries(this.held) };
+  private tableSpots(): Readonly<Record<Id, TableSpot>> {
+    if (this.held.size === 0 && this.floats.size === 0) return this.spots;
+    const spots: Record<Id, TableSpot> = { ...this.spots };
+    for (const id of this.floats.keys()) if (spots[id] !== undefined) spots[id] = { ...spots[id], stance: LIFTED };
+    return Object.assign(spots, Object.fromEntries(this.held));
   }
 
+  /** Send each permanent to where it is now. One that comes down falls, however long the
+   *  others take. */
   private relayBoard(durationMs: number): void {
     if (this.shownState === undefined) return;
     for (const { key, placement: p } of layoutWorld(this.shownState, this.tableSpots())) {
       const actor = this.actors.get(key);
       if (actor === undefined || p.zone !== 'battlefield') continue;
-      if (actor.placement.x === p.x && actor.placement.y === p.y) continue;
-      actor.animateTo(p, this.reducedMotion ? 0 : durationMs);
+      const from = heightOf(actor.placement), to = heightOf(p);
+      if (actor.placement.x === p.x && actor.placement.y === p.y && from === to) continue;
+      if (from > 0 || to > 0) this.airborne.add(key);
+      const falls = this.airborne.has(key) && to < actor.stanceNow.height;
+      actor.animateTo(p, this.reducedMotion ? 0 : falls ? MOVE_FALL_MS : durationMs);
     }
+  }
+
+  /** Bring down the cards of other players that nothing more is heard of. */
+  private lowerFloats(dtMs: number): void {
+    const { size } = this.floats;
+    for (const [id, left] of this.floats) {
+      if (left > dtMs) this.floats.set(id, left - dtMs);
+      else this.floats.delete(id);
+    }
+    if (this.floats.size < size) this.relayBoard(MOVE_FALL_MS);
+  }
+
+  /** Note which permanents have come down since the last frame. */
+  private landCards(): void {
+    for (const key of this.airborne) {
+      const actor = this.actors.get(key);
+      const onBoard = actor?.placement.zone === 'battlefield';
+      if (onBoard && (heightOf(actor.placement) > 0 || actor.stanceNow.height > 0)) continue;
+      this.airborne.delete(key);
+      if (onBoard && !this.reducedMotion) actor.land(MOVE_SQUASH);
+    }
+    const { size } = this.ghosts;
+    for (const id of this.ghosts.keys()) if (!this.airborne.has(id)) this.ghosts.delete(id);
+    if (this.ghosts.size < size) this.drawFurniture(this.shownState!);
+  }
+
+  /** Outline the spot a card I move will lie at; without one, no longer. */
+  private setGhost(id: Id, spot: Spot | undefined): void {
+    const was = this.ghosts.get(id);
+    if (was?.seat === spot?.seat && was?.u === spot?.u && was?.v === spot?.v) return;
+    if (spot === undefined) this.ghosts.delete(id);
+    else this.ghosts.set(id, spot);
+    this.drawFurniture(this.shownState!);
   }
 
   // ── DirectorSink: one timed transition into `to` (§6.3) ──────────────────────
@@ -937,7 +995,9 @@ export class TableScene implements DirectorSink {
       this.drawFurniture(this.shownState!);
       this.repaint = true;   // the arrows
     }
+    this.lowerFloats(dtMs);
     this.updateDrag(shot);   // the drag pin wins over any tween this frame (§9 drag-to-cast)
+    this.landCards();
     if (this.castingNow() !== this.castingKey) this.refreshAffordances();
     this.openHeldWindow(shot);
     this.advanceTimers(dtMs);
@@ -2127,7 +2187,7 @@ export class TableScene implements DirectorSink {
    *     cards keep their click-select meaning. In the fan on the 3D table (`inFan`)
    *     a cast is the only drag of a hand card, and it never reorders. */
   private maybeBeginDrag(actor: CardActor, inFan: boolean): void {
-    if (actor.placement.zone === 'battlefield' && !actor.travelling && this.canMove(actor.objectId!)) {
+    if (actor.placement.zone === 'battlefield' && !this.inFlight(actor) && this.canMove(actor.objectId!)) {
       this.armDrag('move', 0, actor);
       return;
     }
@@ -2197,7 +2257,7 @@ export class TableScene implements DirectorSink {
     }
     if (!d.moved) {
       if (Math.hypot(p.x - d.startX, p.y - d.startY) < DRAG_SLOP_PX) return;
-      if (d.mode === 'move' && actor.travelling) { this.drag = undefined; return; }   // sent off since the press
+      if (d.mode === 'move' && this.inFlight(actor)) { this.drag = undefined; return; }   // sent off since the press
       d.moved = true;
       this.hidePreview();
       // Pixi's tap comes before our own pointerup.
@@ -2233,12 +2293,14 @@ export class TableScene implements DirectorSink {
       if (isHeld(actor)) this.putInRow(actor, shot);
       actor.seedCurrent({ x: p.x, y: p.y, rotation: 0, scale: actor.placement.scale });
     } else if (d.lift !== undefined) {
-      const spot = this.spotAt(p, d.lift);
+      const at = this.heldAt(p, d.lift);
       const was = this.held.get(d.objectId);
-      if (was?.u !== spot.u || was.v !== spot.v) {
-        this.held.set(d.objectId, spot);
+      if (was?.stance === undefined || was.u !== at.u || was.v !== at.v) {
+        this.held.set(d.objectId, { ...at, stance: LIFTED });
         this.relayBoard(0);
       }
+      const spot = onGrid(at);
+      this.setGhost(d.objectId, spot);
       d.lift.relay.update(spot.u, spot.v);
     }
   }
@@ -2443,10 +2505,16 @@ export class TableScene implements DirectorSink {
       && [latestState, shownState].every(s => isMovable(s, s.me.playerId, id) && !isFighting(s, id));
   }
 
+  /** On its way somewhere, so not to be picked up. One that is only falling to where a
+   *  player put it can be caught again. */
+  private inFlight(actor: CardActor): boolean {
+    return actor.travelling && !this.airborne.has(actor.key);
+  }
+
   private liftCard(id: Id, actor: CardActor, press: Point): CardLift {
-    const from = this.tableAt(press) ?? actor.pos;
+    const from = this.tableAt(press, actor.stanceNow.height) ?? actor.pos;
     const lift: CardLift = {
-      home: this.tableSpots()[id] ?? this.spotNear(actor.pos),
+      home: this.held.get(id) ?? this.spots[id] ?? onGrid(this.onMyBoard(actor.pos)),
       grab: { x: actor.pos.x - from.x, y: actor.pos.y - from.y },
       relayed: false,
       relay: createMoveThrottle((u, v) => {
@@ -2459,26 +2527,26 @@ export class TableScene implements DirectorSink {
     return lift;
   }
 
-  /** My spot for a lifted card with the pointer at `p`. */
-  private spotAt(p: Point, { grab, home }: CardLift): Spot {
-    const at = this.tableAt(p);
-    return at === undefined ? home : this.spotNear({ x: at.x + grab.x, y: at.y + grab.y });
+  /** Where a lifted card is with the pointer at `p`: the point it was grabbed by stays under
+   *  the pointer at its height, as far as my board goes. */
+  private heldAt(p: Point, { grab, home }: CardLift): Spot {
+    const at = this.tableAt(p, MOVE_LIFT);
+    return at === undefined ? home : this.onMyBoard({ x: at.x + grab.x, y: at.y + grab.y });
   }
 
-  /** The spot on my board's grid nearest to a table point. The bridge would put the card there
-   *  too, so its word on a drop is the very spot that was sent. */
-  private spotNear(world: Point): Spot {
+  /** The place on my board nearest to a table point, not on the grid. */
+  private onMyBoard(world: Point): Spot {
     const state = this.shownState!;
     const seat = state.me.playerId;
-    const { u, v } = worldToSpot(seatLayouts(state), seat, world);
-    return { seat, ...snap(u, v) };
+    return { seat, ...wholeOnBoard(worldToSpot(seatLayouts(state), seat, world)) };
   }
 
-  /** Put a card down and tell the table. It waits there for the bridge's word, or
+  /** Let a card fall to a spot and tell the table. It waits there for the bridge's word, or
    *  goes back to where the table has it. False if it could not be sent. */
-  private putDown(id: Id, spot: Spot, durationMs: number): boolean {
+  private putDown(id: Id, spot: Spot): boolean {
     this.held.set(id, spot);
-    this.relayBoard(durationMs);
+    if (this.ghosts.has(id)) this.setGhost(id, spot);
+    this.relayBoard(MOVE_FALL_MS);
     const sent = this.onMoveCard?.(id, spot.u, spot.v, true);
     if (sent === undefined) return false;
     const giveUp = (): void => { if (this.held.get(id) === spot) this.letGo(id); };
@@ -2489,7 +2557,9 @@ export class TableScene implements DirectorSink {
 
   /** Back to where the table has the card. */
   private letGo(id: Id): void {
-    if (this.held.delete(id)) this.relayBoard(DRAG_HOME_MS);
+    if (!this.held.delete(id)) return;
+    if (this.ghosts.has(id)) this.setGhost(id, this.spots[id]);
+    this.relayBoard(DRAG_HOME_MS);
   }
 
   /** A cancelled move goes back to where it started, for every seat: the others
@@ -2498,7 +2568,7 @@ export class TableScene implements DirectorSink {
   private undoMove(id: Id, lift: CardLift): void {
     const state = this.latestState;
     if (lift.relayed && state !== undefined && isMovable(state, state.me.playerId, id)) {
-      this.putDown(id, lift.home, DRAG_HOME_MS);
+      this.putDown(id, lift.home);
     } else {
       this.letGo(id);
     }
@@ -2515,11 +2585,11 @@ export class TableScene implements DirectorSink {
     if (this.feltOrder.includes(key)) this.orderFelt([...this.feltOrder.filter(k => k !== key), key]);
   }
 
-  /** The table point under a screen point. Aimed first: between frames the director's
-   *  camera may be ahead of the one last drawn with. */
-  private tableAt(p: Point): Point | undefined {
+  /** The table point under a screen point, at some height above the felt. Aimed first:
+   *  between frames the director's camera may be ahead of the one last drawn with. */
+  private tableAt(p: Point, height = 0): Point | undefined {
     this.world.setCamera(this.director.cameraShot(), this.size);
-    return this.world.toWorld(p);
+    return this.world.toWorld(p, height);
   }
 
   /** The screen point of a table point; aimed first, as `tableAt` is. */
@@ -2550,7 +2620,7 @@ export class TableScene implements DirectorSink {
    *  onPointTarget; landing on nothing means the line just evaporates (§4.2).
    *  The felt never sees this release (the press began on a card, so no felt
    *  tap can fire).
-   *  Move mode: the card stays where it was dropped (putDown). */
+   *  Move mode: the card falls to the grid point nearest to it (putDown). */
   private endDrag(e: PointerEvent): void {
     const d = this.drag;
     if (d === undefined) return;
@@ -2568,7 +2638,7 @@ export class TableScene implements DirectorSink {
       return;
     }
     if (d.lift !== undefined) {
-      if (!this.putDown(d.objectId, this.spotAt(p, d.lift), 0)) this.letGo(d.objectId);
+      if (!this.putDown(d.objectId, onGrid(this.heldAt(p, d.lift)))) this.letGo(d.objectId);
       return;
     }
     const actor = this.actors.get(d.key);
@@ -3270,8 +3340,13 @@ export class TableScene implements DirectorSink {
   /** Rebuild the furniture for a new state or prompt. */
   private drawFurniture(state: GameState): void {
     this.commanders.remember(state);
+    const seats = this.seatsNow(state);
+    const ghosts = [...this.ghosts].flatMap(([id, spot]) => {
+      const at = spotToWorld(seats, spot);
+      return at === undefined ? [] : [{ at, lean: this.actors.get(id)?.placement.rotation ?? 0 }];
+    });
     const model = buildFurniture(
-      { state, seats: this.seatsNow(state), commanders: this.commanders, prompt: this.currentPrompt }, measureLabel);
+      { state, seats, commanders: this.commanders, prompt: this.currentPrompt, ghosts }, measureLabel);
     this.placards = model.placards;
     this.world.setFurniture(model);
   }
@@ -3291,7 +3366,8 @@ export class TableScene implements DirectorSink {
       const world = mirror !== undefined ? this.screenBounds(a) : inFan && this.screenBounds(inFan);
       actors.push({
         key: a.key, objectId: a.objectId, zone: a.placement.zone, ownerId: a.placement.ownerId,
-        x: a.pos.x, y: a.pos.y, faceUp: a.placement.faceUp, animating: a.animating || mirror?.animating === true || inFan?.animating === true,
+        x: a.pos.x, y: a.pos.y, height: a.stanceNow.height, faceUp: a.placement.faceUp,
+        animating: a.animating || mirror?.animating === true || inFan?.animating === true,
         ...(screen !== undefined && { screen }),
         ...(world !== undefined && { world }),
       });
@@ -3383,6 +3459,13 @@ export class TableScene implements DirectorSink {
 function isHandCard(a: CardActor): boolean {
   return (a.space === 'screen' || isHeld(a)) && a.placement.zone === 'hand';
 }
+
+/** How high above the felt a placement has a card. */
+const heightOf = ({ stance }: ActorPlacement): number => stance?.height ?? 0;
+
+/** The spot on the grid nearest to a place on a board. The bridge would put the card there
+ *  too, so its word on a drop is the very spot that was sent. */
+const onGrid = ({ seat, u, v }: Spot): Spot => ({ seat, ...snap(u, v) });
 
 /** The radius of a printed card's corners, of its width: 3 of 63 mm. */
 const CARD_CORNER = 3 / 63;

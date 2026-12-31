@@ -245,6 +245,9 @@ player changes:
 - Its controller can drag it anywhere on the placemat. Every client sees the drag live. Positions
   follow a grid (2026-12-30, Round 2 of the follow-ups; protocol §10.2): the board is 16 by 8 cards,
   and a card moves in steps of a fifth of its cell across and a quarter of it up and down.
+  A card being moved is lifted off the felt, with whatever is attached to it, and follows the
+  pointer smoothly. Its mover sees an outline on the felt where it will lie; the others see it
+  float from spot to spot. It falls when it is let go, or when nothing more is heard of it.
 - **Tidy** re-lays out all of that player's cards with today's layout rules: permanents in 6 rows of
   16 from the center, lands in 2 rows of 16 from the rail, closer together when there are more.
   Today's layout function survives as exactly two things: the default spot for a new card, and Tidy.

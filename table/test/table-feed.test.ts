@@ -87,15 +87,15 @@ describe('a change of spots alone', () => {
   };
 
   it.each([
-    ['an opponent\'s drag', 'p2', true, undefined],
+    ['an opponent\'s drag', 'p2', true, 'theirs'],
     ['an opponent\'s finished move', 'p2', false, undefined],
     ['a default spot', undefined, false, undefined],
     ['my own finished move', 'p1', false, 'final'],
     ['my own drag', 'p1', true, 'live'],
-  ])('slides the cards of %s, saying which are mine', (_, by, live, own) => {
+  ])('slides the cards of %s, saying which are mine and which are held', (_, by, live, move) => {
     const t = open();
     const moved = t.placed(by, live);
-    expect(t.view.setSpots.mock.calls).toEqual([[moved, SPOT_MOVE_MS, own]]);
+    expect(t.view.setSpots.mock.calls).toEqual([[moved, SPOT_MOVE_MS, move]]);
     expect(t.view.present).not.toHaveBeenCalled();
   });
 

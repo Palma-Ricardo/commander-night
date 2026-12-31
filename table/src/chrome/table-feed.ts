@@ -7,14 +7,13 @@
 
 import type { GameEvent, GameState, GameStoreState, Id, LastPlaced, Spot, Stores } from '@night/core';
 import { demoKeyframe } from '../fixtures/keyframe';
+import type { SpotMove } from '../scene/move-drag';
 import { SPOT_MOVE_MS } from '../tuning';
 
 /** The scene, as far as the feed drives it. */
 export interface TableView {
   present(state: GameState, events: readonly GameEvent[]): void;
-  /** `own`: the change is this player's own move coming back, still being dragged
-   *  ('live') or done ('final': a drop, or Tidy). */
-  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, own?: 'live' | 'final'): void;
+  setSpots(spots: Readonly<Record<Id, Spot>>, durationMs: number, move?: SpotMove): void;
 }
 
 /** `painted` runs after each state handed over, `first` for the first of all.
@@ -27,9 +26,10 @@ export function followTable(
     const gameId = game.getState().state?.gameId;
     return gameId !== undefined && (gameId === demoKeyframe.gameId || gameId === spots.getState().gameId);
   };
-  const ownMove = (placed: LastPlaced): 'live' | 'final' | undefined => {
-    if (placed.by === undefined || placed.by !== game.getState().state?.me.playerId) return undefined;
-    return placed.live ? 'live' : 'final';
+  const moveOf = ({ by, live }: LastPlaced): SpotMove | undefined => {
+    if (by === undefined) return undefined;
+    if (by !== game.getState().state?.me.playerId) return live ? 'theirs' : undefined;
+    return live ? 'live' : 'final';
   };
 
   // The director (§6.3) diffs consecutive states itself, so hand it the
@@ -55,7 +55,7 @@ export function followTable(
     const placed = now.lastPlaced === lastPlaced ? undefined : now.lastPlaced;   // else a whole new layout
     lastPlaced = now.lastPlaced;
     if (!laidOut()) return;
-    view.setSpots(now.spots, placed === undefined ? 0 : SPOT_MOVE_MS, placed && ownMove(placed));
+    view.setSpots(now.spots, placed === undefined ? 0 : SPOT_MOVE_MS, placed && moveOf(placed));
     paint();
   };
 

@@ -52,6 +52,16 @@ export const PAGE_TURN_MS = 160;
  *  player's drag arrives as a stream of these. */
 export const SPOT_MOVE_MS = 120;
 
+/** How high above the felt a permanent is while a player moves it (table units). */
+export const MOVE_LIFT = 60;
+
+/** How long it takes to fall to the felt from there (ms). */
+export const MOVE_FALL_MS = 140;
+
+/** How long a card another player is moving stays up with no word of it (ms). Then it comes
+ *  down where it is: its mover holds it still, or is gone. */
+export const FLOAT_LINGER_MS = 1500;
+
 /** The least time between two relayed positions of a card being dragged (ms). The
  *  protocol's limit (§10.2). */
 export const LIVE_MOVE_GAP_MS = 50;

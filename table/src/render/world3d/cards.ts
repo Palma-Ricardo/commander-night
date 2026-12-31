@@ -39,8 +39,13 @@ export function placed(pose: CardPose): Placed {
   return { x, y: z, height: pose.height, yaw: pose.yaw, pitch: pose.pitch, rotation, w, h };
 }
 
+/** Whether it is one of the table's that a player has lifted off it to move, or that is
+ *  falling back. One that comes from another layer is high too, on its way. */
+export const lifted = ({ layer, leaving, height }: CardPose): boolean =>
+  layer === 0 && leaving === undefined && height > 0;
+
 /** Whether a card is in the air rather than on the table. */
-export const floating = ({ layer, leaving }: CardPose): boolean => layer !== 0 || leaving === 3;
+export const floating = (pose: CardPose): boolean => pose.layer !== 0 || pose.leaving === 3 || lifted(pose);
 
 /** A card's turn in space: as a camera with its yaw and pitch, then in its own plane.
  *  With `cardTransform3d` that is where its tiles go. */

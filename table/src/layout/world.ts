@@ -21,7 +21,7 @@ import type {
 import { GRID } from '@night/core/state/grid';
 import { defaultSpot, spotToWorld } from './board-rect';
 import { cardFacing } from './facing';
-import type { ActorPlacement, PlacedActor, Point, Rect, Transform } from './types';
+import type { ActorPlacement, PlacedActor, Point, Rect, TableSpot, Transform } from './types';
 
 // ── sizes ────────────────────────────────────────────────────────────────────
 
@@ -409,6 +409,9 @@ function attachIndex(state: GameState, facingOf: (id: Id) => number): AttachInde
   return { byHost, nested, onPlayer, facingOf };
 }
 
+/** Where a cluster is, and how it is held if it is not lying on the felt. */
+type Held = Transform & Pick<ActorPlacement, 'stance'>;
+
 /** Emit everything attached to `host` (recursively — an aura can enchant an aura),
  *  tucked under the transform the host itself will take. Each attachment steps one
  *  peek further past the host's top edge, in the host's own rotated frame, so a
@@ -417,7 +420,7 @@ function attachIndex(state: GameState, facingOf: (id: Id) => number): AttachInde
  *  every attachment shows exactly its name bar. `facing` is the turn the cluster is
  *  drawn with on top of `t`: its top edge is where that puts it. */
 function placeAttachments(
-  seat: SeatLayout, host: Permanent, t: Transform, facing: number, att: AttachIndex, out: PlacedActor[],
+  seat: SeatLayout, host: Permanent, t: Held, facing: number, att: AttachIndex, out: PlacedActor[],
 ): void {
   const kids = att.byHost.get(host.id);
   if (kids === undefined) return;
@@ -427,11 +430,11 @@ function placeAttachments(
     const kid = kids[i]!;
     const dx = ATTACH_SIDE * (i + 1);
     const dy = -ATTACH_PEEK * (i + 1);
-    const kt: Transform = {
+    const kt: Held = {
+      ...t,
       x: t.x + dx * cos - dy * sin,
       y: t.y + dx * sin + dy * cos,
-      rotation: t.rotation,      // the cluster turns as one — the host's tap owns the angle
-      scale: t.scale,
+      // the cluster turns as one — the host's tap owns the angle — and rises as one
     };
     placeAttachments(seat, kid, kt, facing, att, out);
     place(out, kid.id, kid, kid.id, {
@@ -451,7 +454,7 @@ function placeAttachments(
 
 /** One permanent at `t`, over whatever is attached to it. */
 function placePermanent(
-  seat: SeatLayout, perm: Permanent, t: Transform, att: AttachIndex, out: PlacedActor[],
+  seat: SeatLayout, perm: Permanent, t: Held, att: AttachIndex, out: PlacedActor[],
 ): void {
   placeAttachments(seat, perm, t, att.facingOf(perm.id), att, out);
   place(out, perm.id, perm, perm.id, {
@@ -480,12 +483,12 @@ function inLandRow(p: Permanent): boolean {
  *  Permanents fighting in the seam (layoutCombat) keep their place but are not drawn
  *  at it; attachments ride under their host, wherever the host is placed. */
 function layoutBoard(
-  seats: readonly SeatLayout[], seat: SeatLayout, spots: Readonly<Record<Id, Spot>>,
+  seats: readonly SeatLayout[], seat: SeatLayout, spots: Readonly<Record<Id, TableSpot>>,
   inCombat: ReadonlySet<Id>, att: AttachIndex, out: PlacedActor[],
 ): void {
   const bf = seat.player.battlefield.filter(p => !att.nested.has(p.id));
   const cursed = att.onPlayer.get(seat.player.id) ?? [];
-  const spotOf = (p: Permanent): Spot | undefined => {
+  const spotOf = (p: Permanent): TableSpot | undefined => {
     const spot = att.nested.has(p.id) ? undefined : spots[p.id];
     return spot !== undefined && seats.some(s => s.player.id === spot.seat) ? spot : undefined;
   };
@@ -503,7 +506,10 @@ function layoutBoard(
       }
       if (inCombat.has(perm.id)) continue;
       const at = spotToWorld(seats, spot)!;
-      placePermanent(seat, perm, { ...at, rotation: perm.tapped ? TAP_ANGLE : 0, scale: BOARD_SCALE }, att, out);
+      const { stance } = spot;
+      placePermanent(seat, perm, {
+        ...at, rotation: perm.tapped ? TAP_ANGLE : 0, scale: BOARD_SCALE, ...(stance !== undefined && { stance }),
+      }, att, out);
     }
   }
 }
@@ -748,13 +754,13 @@ function layoutOpponentHand(seat: SeatLayout, out: PlacedActor[]): void {
 }
 
 /** The whole felt as placed actors — pure, viewport-independent (design §6.2).
- *  `spots` is where the battlefield cards lie (protocol §10.2).
+ *  `spots` is where the battlefield cards lie (protocol §10.2), or are held.
  *  The stack is *not* here: it moved to the screen-space layer (`layoutScreen`, a
  *  right-edge pile) so it never hides behind the felt's perspective and shares a
  *  layer with the hand for the cast animation (T4).
  *  The cards are drawn facing their controllers (layout/facing.ts). Placements carry no
  *  facing; it only moves the attachments. */
-export function layoutWorld(state: GameState, spots: Readonly<Record<Id, Spot>>): PlacedActor[] {
+export function layoutWorld(state: GameState, spots: Readonly<Record<Id, TableSpot>>): PlacedActor[] {
   const out: PlacedActor[] = [];
   const me = state.me.playerId;
   const seats = seatLayouts(state);

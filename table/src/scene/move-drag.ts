@@ -5,6 +5,11 @@ import type { GameState, Id, PromptStoreState } from '@night/core';
 import { isPlainPriority } from '@night/core/state/autopass';
 import { LIVE_MOVE_GAP_MS } from '../tuning';
 
+/** Whose move a change of card spots is: this player's own coming back, still being dragged
+ *  ('live') or done ('final': a drop, or Tidy), or one another player is still dragging
+ *  ('theirs'). */
+export type SpotMove = 'live' | 'final' | 'theirs';
+
 /** Prompts always win: cards move only while nothing is asked, or at a plain
  *  priority ask with nothing on the stack. */
 export function canMoveCards({ pending }: PromptStoreState, state: GameState): boolean {

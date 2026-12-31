@@ -110,6 +110,9 @@ export interface SceneActor {
   ownerId?: Id;
   x: number;
   y: number;
+  /** above the felt, in the same units: more than 0 while a player moves the card, and for
+   *  a card of the pile or one held over the 3D table (table client only). */
+  height?: number;
   faceUp: boolean;
   /** The card face's on-screen rect, CSS px (table client only); absent when it has none,
    *  as behind the free camera's eye — `x`/`y` are

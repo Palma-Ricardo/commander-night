@@ -7,7 +7,7 @@ import { commanderDamageRows, commanderNames } from '@night/core/state/selectors
 import { seatColorNumber } from '@night/core/state/seat-colors';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import {
-  NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth, PILE_FOOTPRINT, PILE_LABEL, PLACARD, type PileZone, type SeatLayout,
+  CARD_H, CARD_W, NAMEPLATE, OPP_HAND_MAX, opponentHandHalfWidth, PILE_FOOTPRINT, PILE_LABEL, PLACARD, type PileZone, type SeatLayout,
 } from '../layout/world';
 import { seatFacing } from '../layout/facing';
 import type { Point, Rect } from '../layout/types';
@@ -36,6 +36,8 @@ const PALE_CHIP_INK = 0x1a1a1a;   // on a yellow or white seat's commander-damag
 const PLATE_CMDR_INK = 0xa98f5e;  // the mockup's `.cm` — brass gone quiet, under the name
 const PLATE_PAD = 13;             // plate edge → its first mark
 const PLATE_MARK_GUTTER = 17;     // …and the slot the active-player bead sits in, lit or not
+
+const GHOST_STROKE = { width: 4, color: BRASS_HI, alpha: 0.9 };   // where a card I move will lie
 
 const PLACARD_PAD = 12;           // placard edge → its parts
 const PLACARD_PART_GAP = 10;      // life → the counters → commander damage
@@ -74,6 +76,8 @@ export interface FurnitureShape {
   fill?: { color: number; alpha: number };
   stroke?: { width: number; color: number; alpha: number };
   turned?: HalfTurn;
+  /** Turned this far clockwise about its middle, radians. */
+  lean?: number;
 }
 
 export interface FurnitureModel {
@@ -94,6 +98,8 @@ export interface FurnitureInput {
   commanders: CommanderMemo;
   /** Rings the players it can target. */
   prompt: PromptStoreState | undefined;
+  /** Where the cards I am moving will lie: their centers and turns. */
+  ghosts?: readonly { at: Point; lean: number }[];
 }
 
 /** Where the parts of a placard lie on the table. */
@@ -154,6 +160,11 @@ export function buildFurniture(input: FurnitureInput, measure: MeasureText): Bui
     addNameplate(out, seat, input);
     addPlacard(out, seat, input, measure);
     addHandCount(out, seat, state.me.playerId);
+  }
+  for (const { at, lean } of input.ghosts ?? []) {
+    out.shapes.push({
+      rect: { x: at.x - CARD_W / 2, y: at.y - CARD_H / 2, w: CARD_W, h: CARD_H }, stroke: GHOST_STROKE, lean,
+    });
   }
   return out;
 }

@@ -6,7 +6,7 @@
 // rows, 0) to the rail side (land rows, 1).
 
 import type { Id, Spot } from '@night/core';
-import { cellOf, defaultCell, defaultCells, GRID, spotOf } from '@night/core/state/grid';
+import { cellOf, defaultCell, defaultCells, GRID, snap, spotOf } from '@night/core/state/grid';
 import type { Point, Rect } from './types';
 import type { SeatLayout } from './world';
 
@@ -57,6 +57,13 @@ export function worldToSpot(seats: readonly SeatLayout[], seat: Id, world: Point
     v: clamp((layout.corner.bottom ? world.y - r.y : r.y + r.h - world.y) / r.h, 0, 1),
   };
 }
+
+const FIRST = snap(0, 0), LAST = snap(1, 1);
+
+/** The nearest place to a spot where a card is whole on the board: within the grid's corners,
+ *  on the grid or between. */
+export const wholeOnBoard = ({ u, v }: OnBoard): OnBoard =>
+  ({ u: clamp(u, FIRST.u, LAST.u), v: clamp(v, FIRST.v, LAST.v) });
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi);

@@ -718,10 +718,11 @@ export class CardActor {
     return this.duration > 0;
   }
 
-  /** On its way to another place. `animating` is also true of a card a transition
-   *  leaves where it is. */
+  /** On its way to another place, if only up or down. `animating` is also true of a card a
+   *  transition leaves where it is. */
   get travelling(): boolean {
-    return this.animating && Math.hypot(this.current.x - this.target.x, this.current.y - this.target.y) > 0.01;
+    const { current: at, target: to } = this;
+    return this.animating && Math.hypot(at.x - to.x, at.y - to.y, at.height - to.height) > 0.01;
   }
 
   destroy(): void {

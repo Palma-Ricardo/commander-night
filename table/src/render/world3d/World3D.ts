@@ -23,7 +23,7 @@ import { FREE_TREE } from '../free';
 import { CardOrder } from '../world/card-order';
 import { cardQuad, quadBounds, type Quad } from '../world/geometry';
 import type { WorldHit, WorldRenderer } from '../world/WorldRenderer';
-import { CARD_STRIDE, CardView3D, floating, meetsPip, placed, SharedBakes, type Bake } from './cards';
+import { CARD_STRIDE, CardView3D, floating, lifted, meetsPip, placed, SharedBakes, type Bake } from './cards';
 import { Room, type RoomImages } from './room';
 import type { ModelFiles } from './room-models';
 import { cameraTurn, layTile, ORDER, SurfaceLayer, type SoftImage, type TableView } from './surfaces';
@@ -133,7 +133,7 @@ export class World3D implements WorldRenderer, TableView {
       card = new CardView3D(this.view3d.root, this.tile, this.bakes, pose);
       this.cards.set(key, card);
       card.order(this.drawnAt(key, pose));
-    } else if (card.pose.layer !== pose.layer || card.pose.leaving !== pose.leaving) {
+    } else if (card.pose.layer !== pose.layer || card.pose.leaving !== pose.leaving || lifted(card.pose) !== lifted(pose)) {
       card.order(this.drawnAt(key, pose));
     }
     card.apply(pose, this);
@@ -165,7 +165,9 @@ export class World3D implements WorldRenderer, TableView {
     for (const [key, card] of this.cards) card.order(this.drawnAt(key, card.pose));
   }
 
-  private drawnAt(key: string, { layer, leaving }: CardPose): number {
+  private drawnAt(key: string, pose: CardPose): number {
+    const { layer, leaving } = pose;
+    if (lifted(pose)) return ORDER.lifted + CARD_STRIDE * this.order.indexOf(key);
     return leaving === undefined ? this.placeOf(key, layer) : this.placeOf(key, leaving) + LEAVING;
   }
 
@@ -262,7 +264,9 @@ export class World3D implements WorldRenderer, TableView {
     return this.projected(poseOf(this.shot.preset, this.viewport), p)?.scale ?? 0;
   }
 
-  toWorld(screen: Point): Point | undefined { return unproject(this.standing, this.viewport, screen); }
+  toWorld(screen: Point, height = 0): Point | undefined {
+    return unproject(this.standing, this.viewport, screen, height);
+  }
 
   private projected(pose: CameraPose, p: Point): Projected | undefined {
     return project(pose, this.viewport, tableToWorld3d(p));

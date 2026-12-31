@@ -40,8 +40,9 @@ export interface WorldRenderer extends Projector {
   pick(screen: Point): WorldHit | undefined;
   /** Every card at a screen point, the top one first. */
   cardsAt(screen: Point): string[];
-  /** The table point under a screen point. Undefined when it is off the table's plane. */
-  toWorld(screen: Point): Point | undefined;
+  /** The table point under a screen point, or the one below where it meets the plane `height`
+   *  above the felt. Undefined when it is off that plane. */
+  toWorld(screen: Point, height?: number): Point | undefined;
 
   /** The card textures being drawn, which the caches must not evict. */
   texturesInUse(): Iterable<TextureSource>;

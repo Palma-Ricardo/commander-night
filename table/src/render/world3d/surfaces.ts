@@ -16,7 +16,7 @@ import { FREE_TREE } from '../free';
 
 /** Where each layer starts in the painter's order. */
 export const ORDER = {
-  felt: 0, furniture: 100, cards: 1000, placards: 100000, pile: 200000, hand: 300000, held: 400000,
+  felt: 0, furniture: 100, cards: 1000, placards: 100000, lifted: 150000, pile: 200000, hand: 300000, held: 400000,
 } as const;
 
 export const FLAT = { x: -Math.PI / 2, y: 0, z: 0 };   // a PlaneGeometry stands up: lay it down
@@ -164,6 +164,15 @@ function turnedRect(rect: Rect, turned: HalfTurn | undefined): Rect {
   return { ...rect, x, y };
 }
 
+/** Where a tile is once the shape it is part of leans `by` about `about`. */
+function leanTile(tile: Mesh3D, about: Point, by: number): void {
+  const { x, z } = tile.position;
+  const dx = x - about.x, dy = z - about.y;
+  const cos = Math.cos(by), sin = Math.sin(by);
+  tile.position.set(about.x + dx * cos - dy * sin, 0, about.y + dx * sin + dy * cos);
+  tile.rotation.set(FLAT.x, 0, -by);
+}
+
 function placeTile(tile: Mesh3D, rect: Rect, renderOrder: number): void {
   const t = shapeTransform({ rect });
   tile.position.set(t.x, 0, t.z);
@@ -281,19 +290,17 @@ export class SurfaceLayer {
    *  below one pixel. */
   private drawShapes(view: Projector): void {
     let used = 0;
-    const lay = (rect: Rect, { color, alpha }: { color: number; alpha: number }, order: number): void => {
-      const paint = this.paint(color, alpha);
-      const tile = this.tiles[used++];
-      if (tile === undefined) {
-        this.tiles.push(layTile(this.parent, this.geometry, paint, rect, order));
-        return;
-      }
-      tile.visible = true;
-      if (tile.material !== paint) tile.material = paint;
-      placeTile(tile, rect, order);
-    };
-    this.shapes.forEach(({ rect: own, fill, stroke, turned }, i) => {
+    this.shapes.forEach(({ rect: own, fill, stroke, turned, lean = 0 }, i) => {
       const rect = turnedRect(own, turned);
+      const lay = (part: Rect, { color, alpha }: { color: number; alpha: number }, order: number): void => {
+        const paint = this.paint(color, alpha);
+        const tile = this.tiles[used] ??= layTile(this.parent, this.geometry, paint, part, order);
+        used += 1;
+        tile.visible = true;
+        if (tile.material !== paint) tile.material = paint;
+        placeTile(tile, part, order);
+        leanTile(tile, middleOf(rect), lean);
+      };
       if (fill !== undefined) lay(rect, fill, this.base + 2 * i);
       if (stroke === undefined) return;
       // A shape can reach in front of the eye though its middle does not.

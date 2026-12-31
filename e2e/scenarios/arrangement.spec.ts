@@ -10,10 +10,11 @@ import { expect, test, type Page } from '@playwright/test';
 import type { SceneActor } from '@night/core/harness';
 import { defaultCell, snap, spotOf, type Cell } from '@night/core/state/grid';
 import { TILE_H, TILE_W } from '../../table/src/layout/world';
+import { MOVE_LIFT } from '../../table/src/tuning';
 import {
   answer, card, cards, castFromHand, click, openScenario, passUntil, seat, waitForPrompt,
 } from '../scenario';
-import { boardAtRest, dragActor, promptView, recordMoves, snapshot, spots, waitForBoard } from '../driver';
+import { boardAtRest, dragActor, nextFrames, promptView, recordMoves, snapshot, spots, waitForBoard } from '../driver';
 
 const STEP_MS = 20_000;
 const MINE = { zone: 'battlefield', seat: 'Hero' } as const;
@@ -35,8 +36,6 @@ const actorOf = async (page: Page, id: string): Promise<SceneActor> => {
   expect(found, `one actor for ${id}`).toHaveLength(1);
   return found[0]!;
 };
-
-const center = ({ screen: r }: SceneActor) => ({ x: r!.left + r!.width / 2, y: r!.top + r!.height / 2 });
 
 const ids = async (page: Page, name: string): Promise<string[]> =>
   (await cards(page, name, MINE)).map(c => c.id);
@@ -79,8 +78,13 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
   const start = await spots(page);
   const bearFrom = await actorOf(page, bear!);
   const rancorFrom = await actorOf(page, rancor);
-  const by = { x: 260, y: 40 };
-  await dragActor(page, bear!, by);
+  expect([bearFrom.height, rancorFrom.height]).toEqual([0, 0]);
+  await dragActor(page, bear!, { x: 260, y: 40 }, { drop: false });
+  await nextFrames(page);
+  const bearHeld = await actorOf(page, bear!);
+  expect(bearHeld.height, 'held above the felt').toBe(MOVE_LIFT);
+  expect((await actorOf(page, rancor)).height, 'its Aura with it').toBe(MOVE_LIFT);
+  await page.mouse.up();
 
   await expect.poll(() => moves.filter(m => m.final).length, { timeout: STEP_MS }).toBe(1);
   const drop = moves.at(-1)!;
@@ -92,16 +96,11 @@ test('a card goes where it is dragged, its Aura with it; a reload keeps the tabl
   await boardAtRest(page);
   const bearTo = await actorOf(page, bear!);
   const rancorTo = await actorOf(page, rancor);
-  // It lies on the grid point nearest to where it was let go: within half a tile, and 2 px,
-  // as the felt is in perspective, so a card's box is not quite centered on it.
+  expect([bearTo.height, rancorTo.height], 'back on the felt').toEqual([0, 0]);
+  // It lies on the grid point nearest to where it was held: within half a tile.
   expect(snap(drop.u, drop.v)).toEqual({ u: drop.u, v: drop.v });
-  const tile = await page.evaluate(([x, y, w, h]) => {
-    const { toScreen } = window.__night!.scene();
-    const a = toScreen!({ x: x!, y: y! })!, b = toScreen!({ x: x! + w!, y: y! + h! })!;
-    return { x: b.x - a.x, y: b.y - a.y };
-  }, [bearTo.x, bearTo.y, TILE_W, TILE_H]);
-  expect(Math.abs(center(bearTo).x - center(bearFrom).x - by.x)).toBeLessThan(tile.x / 2 + 2);
-  expect(Math.abs(center(bearTo).y - center(bearFrom).y - by.y)).toBeLessThan(tile.y / 2 + 2);
+  expect(Math.abs(bearTo.x - bearHeld.x)).toBeLessThanOrEqual(TILE_W / 2 + 1e-6);
+  expect(Math.abs(bearTo.y - bearHeld.y)).toBeLessThanOrEqual(TILE_H / 2 + 1e-6);
   expect(rancorTo.x - bearTo.x).toBeCloseTo(rancorFrom.x - bearFrom.x, 3);
   expect(rancorTo.y - bearTo.y).toBeCloseTo(rancorFrom.y - bearFrom.y, 3);
   const moved = await spots(page);

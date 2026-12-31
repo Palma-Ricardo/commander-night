@@ -5,12 +5,14 @@ import type { Texture } from 'pixi.js';
 import type { GameState, Id, Permanent, PromptStoreState, Spot } from '@night/core';
 import { snap, spotOf } from '@night/core/state/grid';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { project, unproject } from '../src/camera/pose';
+import { LYING } from '../src/camera/stance';
 import { spotToWorld } from '../src/layout/board-rect';
 import type { Point } from '../src/layout/types';
-import { seatLayouts, TILE_H, TILE_W } from '../src/layout/world';
-import { DROP_CONFIRM_MS, SPOT_MOVE_MS } from '../src/tuning';
+import { CARD_H, CARD_W, seatLayouts, TAP_ANGLE, TILE_H, TILE_W } from '../src/layout/world';
+import { DROP_CONFIRM_MS, MOVE_FALL_MS, MOVE_LIFT, SPOT_MOVE_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
-import { cardFace, mountScene, standInCanvas } from './scene-harness';
+import { cardFace, mountScene, recordFurniture, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
 
@@ -40,7 +42,9 @@ const TARGETS = asking({ kind: 'chooseTargets', promptId: 2, message: '', min: 1
 type Move = [id: Id, u: number, v: number, final: boolean];
 
 function setup(prompt = PRIORITY, face?: Texture) {
-  const t = mountScene(face);
+  const world = world3d();
+  const furniture = recordFurniture(world);
+  const t = mountScene(face, { world });
   let reply: () => Promise<void> | undefined = () => Promise.resolve();
   const onMoveCard = vi.fn((..._: Move) => reply());
   const onObjectClick = vi.fn();
@@ -57,6 +61,13 @@ function setup(prompt = PRIORITY, face?: Texture) {
   };
   const tick = (ms = 16): void => { now += ms; t.inner.director.tick(ms); };
   const pos = (id: Id) => ({ ...t.inner.actors.get(id)!.pos });
+  const height = (id: Id): number => t.inner.actors.get(id)!.stanceNow.height;
+  /** The middles of the outlines on the felt that a moved card will lie in. */
+  const ghosts = (): Point[] => furniture().shapes
+    .filter(({ rect: g }) => Math.abs(g.w - CARD_W) < 1e-6 && Math.abs(g.h - CARD_H) < 1e-6)
+    .map(({ rect: g }) => ({ x: g.x + g.w / 2, y: g.y + g.h / 2 }));
+  /** The table point under the pointer, at the height a card is moved at. */
+  const aloft = (): Point => unproject(world.standing, world.viewport, scene.pointer, MOVE_LIFT)!;
   const center = (id: Id) => {
     const b = t.boundsOf(t.inner.actors.get(id)!);
     return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
@@ -75,9 +86,9 @@ function setup(prompt = PRIORITY, face?: Texture) {
     scene.endDrag({ clientX: scene.pointer.x, clientY: scene.pointer.y });
   };
   /** A table.placed as the feed hands it on: a new spot object for each card. */
-  const placed = (moved: Record<Id, Spot>, own?: 'live' | 'final'): void => {
+  const placed = (moved: Record<Id, Spot>, move?: 'live' | 'final' | 'theirs'): void => {
     spots = { ...spots, ...structuredClone(moved) };
-    t.scene.setSpots(spots, SPOT_MOVE_MS, own);
+    t.scene.setSpots(spots, SPOT_MOVE_MS, move);
   };
   const expectAt = (id: Id, spot: Spot): void => {
     const at = spotToWorld(seatLayouts(board()), spot)!;
@@ -87,7 +98,7 @@ function setup(prompt = PRIORITY, face?: Texture) {
   const sent = (final: boolean): Move[] => onMoveCard.mock.calls.filter(c => c[3] === final);
   const lastSpot = (): Spot => { const [, u, v] = onMoveCard.mock.lastCall!; return { seat: 'p1', u, v }; };
   return {
-    ...t, inScene: scene, tick, pos, center, fire, press, by, release, placed, expectAt, sent, lastSpot,
+    ...t, world, furniture, height, ghosts, aloft, inScene: scene, tick, pos, center, fire, press, by, release, placed, expectAt, sent, lastSpot,
     onMoveCard, onObjectClick, onPointTarget,
     replyWith: (r: typeof reply) => { reply = r; },
   };
@@ -105,7 +116,7 @@ describe('dragging my permanent', () => {
       expect(live).toBeGreaterThan(1);
       expect(live).toBeLessThanOrEqual(1 + Math.floor(12 * 16 / 50));
       t.release('bear');
-      t.tick();
+      t.settle();
       expect(t.sent(true)).toHaveLength(1);
       expect(t.onMoveCard.mock.lastCall![3]).toBe(true);
       t.expectAt('bear', t.lastSpot());
@@ -122,18 +133,25 @@ describe('dragging my permanent', () => {
     expect(t.onObjectClick).not.toHaveBeenCalled();
   });
 
-  it('keeps the point it was grabbed by under the pointer', () => {
-    const t = setup(PRIORITY, cardFace());
-    const { x, y } = t.pos('bear');
-    const { toScreen } = t.scene.scene();
-    // Pressed at its lower right and taken 4 tiles across and 2 down, it goes as far.
-    t.inScene.pointer = toScreen!({ x: x + 45, y: y + 40 })!;
-    t.fire('pointerdown', 'bear');
-    t.inScene.pointer = toScreen!({ x: x + 45 + 4 * TILE_W, y: y + 40 + 2 * TILE_H })!;
-    t.tick();
-    expect(t.pos('bear').x - x).toBeCloseTo(4 * TILE_W, 6);
-    expect(t.pos('bear').y - y).toBeCloseTo(2 * TILE_H, 6);
-  });
+  it.each([['the whole table', undefined], ['my seat', 0], ['a far seat', 2]] as const)(
+    'keeps the point it was grabbed by under the pointer, at the height it is held at, from %s', (_, seat) => {
+      const t = setup(PRIORITY, cardFace());
+      if (seat !== undefined) { t.scene.focusSeat(seat); t.settle(); }
+      const { x, y } = t.pos('bear');
+      const { toScreen } = t.scene.scene();
+      const grabbed = { x: 40, y: 30 };       // from its middle
+      t.inScene.pointer = toScreen!({ x: x + grabbed.x, y: y + grabbed.y })!;
+      t.fire('pointerdown', 'bear');
+      for (const [dx, dy] of [[37, 21], [90, 64], [-55, 13]] as const) {
+        t.inScene.pointer = toScreen!({ x: x + grabbed.x + dx, y: y + grabbed.y + dy })!;
+        t.tick();
+        const now = t.pos('bear');
+        const seen = project(t.world.standing, t.world.viewport,
+          { x: now.x + grabbed.x, y: t.height('bear'), z: now.y + grabbed.y })!;
+        expect(seen.x).toBeCloseTo(t.inScene.pointer.x, 6);
+        expect(seen.y).toBeCloseTo(t.inScene.pointer.y, 6);
+      }
+    });
 
   it('stops at the edge of my board', () => {
     const t = setup();
@@ -148,13 +166,12 @@ describe('dragging my permanent', () => {
     const t = setup();
     const held = t.pos('bear');
     t.press('bear');
-    const toWorld = (): Point => t.inner.world.toWorld(t.inScene.pointer)!;
-    const from = toWorld();
+    const from = t.inner.world.toWorld(t.inScene.pointer)!;
     const expectNearest = (final: boolean): void => {
       const [, u, v, last] = t.onMoveCard.mock.lastCall!;
       expect(last).toBe(final);
       expect(snap(u, v)).toStrictEqual({ u, v });
-      const to = toWorld(), sent = spotToWorld(seatLayouts(board()), { seat: 'p1', u, v })!;
+      const to = t.aloft(), sent = spotToWorld(seatLayouts(board()), { seat: 'p1', u, v })!;
       expect(Math.abs(sent.x - (held.x + to.x - from.x))).toBeLessThanOrEqual(TILE_W / 2);
       expect(Math.abs(sent.y - (held.y + to.y - from.y))).toBeLessThanOrEqual(TILE_H / 2);
     };
@@ -266,7 +283,7 @@ describe('a dropped card', () => {
   it('stays put through late live moves until its own final comes back', () => {
     const t = dropped();
     t.placed({ bear: t.stored }, 'live');
-    t.tick();
+    t.tick(MOVE_FALL_MS);
     t.expectAt('bear', t.drop);
     t.placed({ bear: t.drop }, 'final');
     t.tick();
@@ -418,6 +435,180 @@ describe('a cancelled drag', () => {
     t.release('bear');
     expect(t.onObjectClick.mock.calls).toEqual([['bear']]);
     expect(t.onMoveCard).not.toHaveBeenCalled();
+  });
+});
+
+describe('a card being moved', () => {
+  /** On its way across the table, off every grid point. */
+  const moving = (face?: Texture) => {
+    const t = setup(PRIORITY, face);
+    t.press('bear');
+    t.by(83, 17);
+    return t;
+  };
+  const lies = (id: Id): Point => spotToWorld(seatLayouts(board()), HOME[id]!)!;
+
+  it('lies flat above the felt, its attachments with it, and nothing else', () => {
+    const t = moving();
+    const { stanceNow, placement } = t.inner.actors.get('bear')!;
+    expect(stanceNow).toEqual({ ...LYING, height: MOVE_LIFT });
+    expect(placement.layer ?? 0).toBe(0);
+    expect(t.height('aura')).toBe(MOVE_LIFT);
+    expect([t.height('land'), t.height('theirs')]).toEqual([0, 0]);
+    expect(t.scene.scene().actors.find(a => a.objectId === 'bear')!.height).toBe(MOVE_LIFT);
+  });
+
+  it('moves with every step of the pointer, and its ghost in tiles', () => {
+    const t = moving();
+    const spots = new Set<string>(), places = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      t.by(2, 0);
+      const at = t.pos('bear'), [ghost, ...more] = t.ghosts();
+      expect(more).toEqual([]);
+      expect(Math.abs(ghost!.x - at.x)).toBeLessThanOrEqual(TILE_W / 2 + 1e-6);
+      expect(Math.abs(ghost!.y - at.y)).toBeLessThanOrEqual(TILE_H / 2 + 1e-6);
+      places.add(`${at.x}`);
+      spots.add(`${ghost!.x}`);
+    }
+    expect(places.size).toBe(20);
+    expect(spots.size).toBeLessThan(10);
+    t.tick(50);
+    const sent = spotToWorld(seatLayouts(board()), t.lastSpot())!;
+    expect(t.ghosts()[0]!.x).toBeCloseTo(sent.x, 6);
+    expect(t.ghosts()[0]!.y).toBeCloseTo(sent.y, 6);
+  });
+
+  it('stays whole on my board, over its ghost', () => {
+    const t = moving();
+    t.by(2000, -900);
+    t.expectAt('bear', { seat: 'p1', ...spotOf(75, 0) });
+    expect(t.pos('bear').x).toBeCloseTo(t.ghosts()[0]!.x, 6);
+    expect(t.pos('bear').y).toBeCloseTo(t.ghosts()[0]!.y, 6);
+  });
+
+  it('has a ghost turned as it is', () => {
+    const t = setup();
+    t.scene.present(board([land, { ...bear, tapped: true }, aura]));
+    t.settle();
+    t.press('bear');
+    t.by(80, 0);
+    expect(t.furniture().shapes.filter(g => g.lean !== undefined).map(g => g.lean)).toEqual([TAP_ANGLE]);
+  });
+
+  it('is pressed and drawn where it is in the air, over the cards on the felt', () => {
+    const t = moving(cardFace());
+    const { x, y } = t.pos('bear');
+    const middle = project(t.world.standing, t.world.viewport, { x, y: MOVE_LIFT, z: y })!;
+    expect(t.center('bear').x).toBeCloseTo(middle.x, 0);
+    expect(Math.abs(t.center('bear').y - middle.y)).toBeLessThan(2);
+    expect(t.inner.world.pick(middle)).toMatchObject({ kind: 'card', key: 'bear' });
+  });
+
+  it('falls onto its ghost when it is let go, which then goes', () => {
+    const t = moving();
+    const squash = vi.spyOn(t.inner.actors.get('bear')!, 'land');
+    t.release('bear');
+    const [ghost] = t.ghosts();
+    expect(t.height('bear')).toBe(MOVE_LIFT);
+    t.tick(MOVE_FALL_MS / 2);
+    expect(t.height('bear')).toBeGreaterThan(0);
+    expect(t.height('bear')).toBeLessThan(MOVE_LIFT);
+    expect(t.ghosts()).toEqual([ghost]);
+    expect(t.scene.scene().animating).toBe(true);
+    expect(squash).not.toHaveBeenCalled();
+    t.tick(MOVE_FALL_MS / 2);
+    expect([t.height('bear'), t.height('aura')]).toEqual([0, 0]);
+    t.expectAt('bear', t.lastSpot());
+    expect(t.pos('bear').x).toBeCloseTo(ghost!.x, 6);
+    expect(t.ghosts()).toEqual([]);
+    expect(squash).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls though it is let go exactly over the spot', () => {
+    const t = setup();
+    t.press('bear');
+    t.by(2000, -900);         // held in the corner of the board, right over its ghost
+    const { x, y } = t.pos('bear');
+    t.release('bear');
+    t.tick(MOVE_FALL_MS / 2);
+    expect(t.pos('bear').x).toBeCloseTo(x, 6);
+    expect(t.pos('bear').y).toBeCloseTo(y, 6);
+    expect(t.height('bear')).toBeGreaterThan(0);
+    expect(t.scene.scene().animating).toBe(true);
+    t.tick(MOVE_FALL_MS / 2);
+    expect(t.height('bear')).toBe(0);
+  });
+
+  it.each([
+    ['Escape', (t: ReturnType<typeof setup>) => { t.scene.cancelCardMove(); }],
+    ['a prompt', (t: ReturnType<typeof setup>) => { t.scene.setPrompt(TARGETS); t.tick(0); }],
+    ['the window losing focus', (t: ReturnType<typeof setup>) => { t.inScene.interrupt(); }],
+  ])('falls back to its old spot on %s, onto its ghost there', (_, cancel) => {
+    for (const offline of [false, true]) {
+      const t = setup();
+      if (offline) t.replyWith(() => undefined);
+      t.press('bear');
+      t.by(83, 17);
+      cancel(t);
+      const home = lies('bear');
+      expect(t.ghosts()).toHaveLength(1);
+      expect(t.ghosts()[0]!.x).toBeCloseTo(home.x, 6);
+      expect(t.ghosts()[0]!.y).toBeCloseTo(home.y, 6);
+      t.tick(MOVE_FALL_MS / 2);
+      expect(t.height('bear')).toBeGreaterThan(0);
+      t.tick(MOVE_FALL_MS / 2);
+      expect(t.height('bear')).toBe(0);
+      t.expectAt('bear', HOME['bear']!);
+      expect(t.ghosts()).toEqual([]);
+    }
+  });
+
+  it('is down at once under reduced motion, without a squash', () => {
+    const t = setup();
+    Object.assign(t.scene, { reducedMotion: true });
+    t.press('bear');
+    t.by(83, 17);
+    const squash = vi.spyOn(t.inner.actors.get('bear')!, 'land');
+    expect(t.height('bear')).toBe(MOVE_LIFT);
+    t.release('bear');
+    expect(t.height('bear')).toBe(0);
+    t.expectAt('bear', t.lastSpot());
+    t.tick();
+    expect(t.ghosts()).toEqual([]);
+    expect(squash).not.toHaveBeenCalled();
+  });
+
+  it('can be caught again while it falls', () => {
+    const t = moving();
+    t.release('bear');
+    t.tick(MOVE_FALL_MS / 4);
+    t.press('bear');
+    t.by(40, 0);
+    expect(t.height('bear')).toBe(MOVE_LIFT);
+    t.release('bear');
+    expect(t.sent(true)).toHaveLength(2);
+    t.settle();
+    t.expectAt('bear', t.lastSpot());
+    expect(t.height('bear')).toBe(0);
+  });
+
+  it('stays up through a change of the table', () => {
+    const t = moving();
+    const held = t.pos('bear');
+    t.scene.present(board(), [{ k: 'tap', objectId: 'theirs', forMana: false }]);
+    for (let i = 0; i < 30; i++) {
+      t.tick();
+      expect(t.pos('bear')).toEqual(held);
+      expect(t.height('bear')).toBe(MOVE_LIFT);
+      expect(t.ghosts()).toHaveLength(1);
+    }
+  });
+
+  it('leaves no ghost behind when it leaves the battlefield', () => {
+    const t = moving();
+    t.scene.present(board([land]));
+    t.settle();
+    expect(t.ghosts()).toEqual([]);
   });
 });
 

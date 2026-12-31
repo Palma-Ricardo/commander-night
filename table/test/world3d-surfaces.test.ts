@@ -164,6 +164,31 @@ describe('World3D', () => {
     expect(meshes.map(m => m.material.state.depthTest)).toEqual(Array(10).fill(true));
   });
 
+  it('turns a leaning outline about its middle', () => {
+    const { world, drawn } = mount();
+    const outline = { rect: plate, stroke: { width: 2, color: 2, alpha: 1 } };
+    const lean = 0.5;
+    world.setFurniture(model({ shapes: [outline, { ...outline, lean }] }));
+    world.frame(0);
+    const strips = drawn().slice(1);
+    expect(strips).toHaveLength(8);
+    const about = { x: plate.x + plate.w / 2, y: plate.y + plate.h / 2 };
+    for (let i = 0; i < 4; i++) {
+      const flat = strips[i]!, leant = strips[i + 4]!;
+      const dx = flat.position.x - about.x, dy = flat.position.z - about.y;
+      expect(leant.position.x).toBeCloseTo(about.x + dx * Math.cos(lean) - dy * Math.sin(lean), 6);
+      expect(leant.position.z).toBeCloseTo(about.y + dx * Math.sin(lean) + dy * Math.cos(lean), 6);
+      // Its own axis goes the same way round: clockwise, as x goes toward y.
+      const [from, to] = [-1, 1].map(end => leant.toGlobal({ x: end / 2, y: 0, z: 0 }));
+      const along = { x: to!.x - from!.x, y: to!.z - from!.z }, length = Math.hypot(along.x, along.y);
+      expect(along.x / length).toBeCloseTo(Math.cos(lean), 3);
+      expect(along.y / length).toBeCloseTo(Math.sin(lean), 3);
+    }
+    world.setFurniture(model({ shapes: [outline] }));     // a tile used again lies straight
+    world.frame(0);
+    expect(drawn().slice(1).every(m => m.rotation.z === 0)).toBe(true);
+  });
+
   it('bakes the felt once, whatever is drawn after', () => {
     const { world, bakeFelt, felt, drawn } = mount();
     for (const [i, preset] of views.entries()) {

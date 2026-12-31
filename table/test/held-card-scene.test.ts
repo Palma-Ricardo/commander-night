@@ -13,7 +13,7 @@ import type { CardActor } from '../src/render/CardActor';
 import type { CardPose } from '../src/render/card-pose';
 import { setHandOffset } from '../src/scene/carousel-store';
 import { HL_ACTION, HL_CAST } from '../src/scene/interaction';
-import { CAST_THRESHOLD, DRAG_HOME_MS } from '../src/tuning';
+import { CAST_THRESHOLD, DRAG_HOME_MS, MOVE_FALL_MS, MOVE_LIFT } from '../src/tuning';
 import { inRoom, mkCard, mkCreature, mkPerm, mkPlayer, mkState, MY_MAT_X } from './helpers';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
@@ -851,16 +851,21 @@ describe('a cast, all the way', () => {
   });
 });
 
-it('a card of the battlefield is still moved lying down', () => {
+it('a card of the battlefield is moved lying down, and is not held as a hand card is', () => {
   const t = setup();
   const bear = t.actor('p1-bear');
   t.press('p1-bear');
   const { x, y } = t.glue.pointer!;
-  t.to(x + 60, y - 10);
+  t.to(x + 60, LINE + 40);         // low enough to be behind the hand's row
   expect(t.glue.drag!.moved).toBe(true);
   expect(bear.pos.x).toBeGreaterThan(bear.placement.x - 1);
-  expect(bear.stanceNow).toEqual({ height: 0, yaw: 0, pitch: -Math.PI / 2 });
+  expect(bear.stanceNow).toEqual({ height: MOVE_LIFT, yaw: 0, pitch: -Math.PI / 2 });
   expect(bear.placement.layer ?? 0).toBe(0);
+  expect((t.glue.screenActors as unknown as Container).mask ?? null).toBeNull();
+  t.to(x + 60, y - 10);
+  t.release();
+  t.run(MOVE_FALL_MS + 16);
+  expect(bear.stanceNow.height).toBe(0);
 });
 
 it('the table comes to rest after a drag', () => {

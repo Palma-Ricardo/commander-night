@@ -4,7 +4,7 @@
 // effects, no renderer types, no time in any of the three"). CardActor re-exports
 // Transform/ActorPlacement from here for its own use.
 
-import type { Card, Id, Zone } from '@night/core';
+import type { Card, Id, Spot, Zone } from '@night/core';
 import type { Stance } from '../camera/stance';
 
 export interface Size { w: number; h: number }
@@ -20,6 +20,10 @@ export interface Transform { x: number; y: number; rotation: number; scale: numb
  *  1 the stack's pile, 2 the hand, 3 the pointer. Over 0 it is in the air: drawn over the
  *  placards, and pointed at in space. */
 export type CardLayer = 0 | 1 | 2 | 3;
+
+/** Where a battlefield card is: its spot, not always on the grid, and how it is held there
+ *  if it is not lying on the felt. */
+export interface TableSpot extends Spot { stance?: Stance }
 
 export interface ActorPlacement extends Transform {
   zone: Zone;

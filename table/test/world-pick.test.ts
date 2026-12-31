@@ -13,6 +13,7 @@ import { MIDDLE, seatLayouts, WORLD } from '../src/layout/world';
 import { FRAMING } from './frozen-numbers';
 import type { CardPose } from '../src/render/card-pose';
 import { cardQuad, pickCard, pointInQuad, type Quad } from '../src/render/world/geometry';
+import { ORDER } from '../src/render/world3d/surfaces';
 import type { Projector } from '../src/scene/interaction';
 import { mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, image, mountScene, standInCanvas, world3d } from './scene-harness';
@@ -125,6 +126,21 @@ describe('World3D.pick', () => {
     expect(world.pick(world.toScreen({ x: AIR.x, y: AIR.y + 135 }))?.kind).toBe('felt');
     world.putCard('air', pose({ ...AIR, height: 0, texture }));   // laid down
     expect(world.pick(world.toScreen({ x: AIR.x, y: AIR.y + 135 }))).toEqual({ kind: 'card', key: 'air' });
+  });
+
+  it('finds a card lifted off the table over all that lie on it, until it lies there too', () => {
+    const world = mount();
+    const p = onScreen();
+    const raised = { ...AIR, texture };
+    world.putCard('lifted', pose(raised));
+    world.putCard('table', pose({ ...world.toWorld(p)!, texture }));   // later in the order
+    const drawnAt = (key: string): number =>
+      (world as unknown as { drawnAt(key: string, p: CardPose): number }).drawnAt(key, pose({ ...raised, layer: 0 }));
+    expect(world.cardsAt(p)).toEqual(['lifted', 'table']);
+    expect(drawnAt('lifted')).toBeGreaterThan(ORDER.placards);
+    expect(drawnAt('lifted')).toBeLessThan(ORDER.pile);
+    world.putCard('lifted', pose({ ...world.toWorld(p)!, texture }));
+    expect(world.cardsAt(p)).toEqual(['table', 'lifted']);
   });
 
   it('finds the later of two in the air, but a higher layer before either', () => {

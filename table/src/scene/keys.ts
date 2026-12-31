@@ -12,8 +12,8 @@
 // pop a new actor onto the stack (teleport out of the hand) and resolve would pop
 // another onto the battlefield.
 
-import type { GameEvent, GameState, Id, Spot } from '@night/core';
-import type { PlacedActor } from '../layout/types';
+import type { GameEvent, GameState, Id } from '@night/core';
+import type { PlacedActor, TableSpot } from '../layout/types';
 import { layoutWorld } from '../layout/world';
 import { layoutScreen } from '../layout/screen';
 import type { Size } from '../layout/types';
@@ -57,7 +57,7 @@ export function canonicalKey(rawKey: string, links: StackLinks): string {
  *  own ephemeral key and the source stays put — the scene flies an ephemeral ghost
  *  toward the stack instead. */
 export function layoutKeyed(
-  state: GameState, spots: Readonly<Record<Id, Spot>>, viewport: Size, links: StackLinks,
+  state: GameState, spots: Readonly<Record<Id, TableSpot>>, viewport: Size, links: StackLinks,
   rightInset = 0, spreadStack = false, handOffset = 0, handOrder: readonly Id[] = [],
   stackShown = true,
 ): Map<string, PlacedActor> {
