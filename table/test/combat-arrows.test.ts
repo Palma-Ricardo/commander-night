@@ -122,6 +122,16 @@ describe('the arrows of a combat', () => {
     expect(arrow!.color).toBe(seatColorNumber(state, defender === 'walker' ? 'p3' : defender));
   });
 
+  it('start there too for an attacker that is tapped, which lies in the gap unturned', () => {
+    const state = board(group('p1-bear', 'p4'));
+    state.players[0]!.battlefield.find(p => p.id === 'p1-bear')!.tapped = true;
+    const t = setup(state);
+    const { placement } = t.inner.actors.get('p1-bear')!;
+    expect(placement.rotation).toBe(0);
+    expect(outside(placement, t.strip('p1'))).toBe(0);
+    expect(length({ from: t.front('p1-bear'), to: t.drawn()[0]!.from })).toBeLessThan(0.01);
+  });
+
   it('have a head a third as long as the pointer, on the table', () => {
     const t = setup(board(group('p1-bear', 'p4')));
     t.scene.focusSeat(0);   // near enough that the head is over its least length
@@ -205,6 +215,18 @@ describe('the arrows of a combat', () => {
     expect(length({ from: block.from, to: t.pos('p4-bear') })).toBeLessThan(0.01);
     expect(length({ from: block.to, to: t.pos('p1-bear') })).toBeCloseTo(58, 1);
     expect(t.arrows()).toEqual([attacks('p1-bear', 'p4'), blocks('p4-bear', 'p1-bear')]);
+  });
+
+  it.each([2, 3])('join each of %i fanned blockers straight across to their attacker all the time', n => {
+    const ids = Array.from({ length: n }, (_, i) => `blocker-${i}`);
+    const state = board(group('p1-bear', 'p4', ...ids));
+    state.players[3]!.battlefield.push(...ids.map(id => mkPerm('p4', { ...mkCreature(), id })));
+    const t = setup(state);
+    expect(new Set(ids.map(id => t.pos(id).x)).size).toBe(n);   // so not all at the attacker's x
+    expect(t.arrows()).toEqual([attacks('p1-bear', 'p4'), ...ids.map(id => blocks(id, 'p1-bear'))]);
+    const lines = t.drawn().filter(l => l.color === HL_COMBAT);
+    expect(lines).toHaveLength(n);
+    lines.forEach((line, i) => expect(length({ from: line.from, to: t.pos(ids[i]!) })).toBeLessThan(0.01));
   });
 
   const PLAYERS = ['p1', 'p2', 'p3', 'p4'];
