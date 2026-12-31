@@ -261,7 +261,7 @@ Response no longer stops for the player's own new spell. What it gets wrong:
 
 - A spell cast from a library or another player's graveyard over a non-empty stack first gets the
   controller of the item under it. The cast line corrects that; with another spell of the same name on
-  the stack it does not.
+  the stack, or there in the state just before, it does not.
 - A copy made for another player goes to the copy's maker, and no cast line comes to correct it.
 - Each seat's pump infers it from its own states and log, so two seats can in principle disagree.
 

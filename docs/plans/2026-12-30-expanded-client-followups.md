@@ -301,7 +301,7 @@ Known:
 - The bridge infers who controls a spell (`docs/bridge/design.md` §7), each seat for itself, so two seats can in
   principle disagree. A copy made for another player goes to the copy's maker. A spell cast from a library or
   another player's graveyard over other items first counts as the controller's of the item under it. The cast line
-  corrects that before anyone else can act, but not while another spell of the same name is on the stack. The card on
+  corrects that before anyone else can act, but not while another spell of the same name is on the stack or just left it. The card on
   the table does not turn: it keeps the facing it arrived with.
 - The notice for a cast that XMage takes back (`rescind.ts`) still cannot appear: it looks for the spell's id in my
   hand, and a spell's id is never a hand card's. This round did not touch it.
