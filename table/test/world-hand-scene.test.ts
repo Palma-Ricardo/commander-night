@@ -12,7 +12,7 @@ import type { Point } from '../src/layout/types';
 import type { CardActor } from '../src/render/CardActor';
 import { setHandOffset } from '../src/scene/carousel-store';
 import type { ScreenAnchor } from '../src/scene/interaction';
-import { FAN_FADE_MS, HOVER_DWELL_MS } from '../src/tuning';
+import { FAN_FADE_MS, FREE_CENTER_MS, HOVER_DWELL_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { boxOnScreen, cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
@@ -86,10 +86,9 @@ function setup(n = 3, { prompt = NOTHING } = {}) {
     on(where, 'pointerdown', p); glue.tick(16); on(where, 'pointertap', p); release();
   };
   const pose = (p: ScenePose): void => { t.scene.scene().setPose!(p); run(300); };
-  const above = (): void => { t.inner.director.setFreePose(ABOVE); run(300); };
   /** The ids of the fan's cards as they lie, left to right. */
   const fan = (): Id[] => [...glue.handMirrors.values()].sort((a, b) => a.placement.x - b.placement.x).map(a => a.objectId!);
-  return { ...t, ...calls, glue, run, card, seen, middle, onTable, on, to, release, click, pose, above, fan };
+  return { ...t, ...calls, glue, run, card, seen, middle, onTable, on, to, release, click, pose, fan };
 }
 
 const near = (rect: ScreenAnchor | undefined, want: number[], within = 0.1): void => {
@@ -99,8 +98,6 @@ const near = (rect: ScreenAnchor | undefined, want: number[], within = 0.1): voi
 };
 
 const { fovY: FOV } = poseOf(camera(TABLE_VIEW, VP), VP);
-/** The free camera, just where the whole table's view has it, which the harness cannot say. */
-const ABOVE = poseOf(camera(TABLE_VIEW, VP), VP);
 /** In my chair, looking down at my cards. */
 const CHAIR: ScenePose = { eye: { x: 658, y: 420, z: 2100 }, yaw: 0, pitch: -35 * Math.PI / 180, fovY: FOV };
 const ACROSS: ScenePose = { eye: { x: 658, y: 500, z: -300 }, yaw: Math.PI, pitch: -0.3, fovY: FOV };
@@ -118,7 +115,6 @@ describe('the fan', () => {
       near(t.seen(`h${i}`).screen, box(i), 1e-6);
       expect(t.seen(`h${i}`)).toMatchObject({ x: placement.x, y: placement.y, zone: 'hand', faceUp: true });
     }
-    t.above();
     near(t.seen('h1').screen, box(1), 1e-6);
     near(t.seen('h1').world, [463.6, 712.9, 510.6, 778.6]);
     expect(t.glue.handMirrors.size).toBe(3);        // mine alone
@@ -138,7 +134,6 @@ describe('the fan', () => {
 
   it('has no more cards than the row shows, and scrolls with it', () => {
     const t = setup(15);
-    t.above();
     const inFan = (): Id[] => ids(15).filter(id => t.seen(id).world !== undefined);
     const inRow = (): Id[] => ids(15).filter(id => t.card(id).view.eventMode === 'static');
     expect(inFan()).toEqual(inRow());
@@ -215,7 +210,6 @@ describe('cards that come and go', () => {
 
   it('is drawn once in the world as a card leaves the row for the table, or the game', () => {
     const t = setup(3);
-    t.above();
     const gone = table(['h0', 'h2'], s => { s.players[0]!.graveyard = [mkCard('h1', ['SORCERY'], { id: 'h1' })]; });
     t.scene.present(gone, [move('h1', 'hand', 'graveyard', 'discard')]);
     expect(t.fan()).toEqual(['h0', 'h2']);
@@ -233,7 +227,6 @@ describe('cards that come and go', () => {
 
   it('leaves the fan while it is held, and is back in place at once', () => {
     const t = setup(3, { prompt: priority('h1') });
-    t.above();
     const home = t.seen('h1').world!, { x } = t.card('h1').placement;
     t.on('h1', 'pointerdown', t.middle(t.seen('h1').screen));
     t.to(900, 650);
@@ -369,7 +362,6 @@ describe('a press on the fan', () => {
 
   it('starts as the sprite below the hand’s line, and crosses there', () => {
     const t = setup(3, { prompt: priority('h1') });
-    t.above();
     const p = t.middle(t.seen('h1').world);
     t.on('fan', 'pointerdown', p);
     t.to(p.x, p.y - 20);
@@ -469,7 +461,6 @@ describe('the pointer resting on the fan', () => {
 
   it('is on the row where that lies over the fan', () => {
     const t = setup(12);
-    t.above();
     const { left, top, height } = t.seen('h7').world!;
     const p = { x: left + 5, y: top + height / 2 };
     const inFan = t.inner.world.pick(p) as { key: string };
@@ -486,7 +477,6 @@ describe('the pointer resting on the fan', () => {
 describe('one press, one answer', () => {
   it('where the row and the fan are both under the pointer', () => {
     const t = setup(12, { prompt: priority(...ids(12)) });
-    t.above();
     const { left, top, height } = t.seen('h7').world!;
     const p = { x: left + 5, y: top + height / 2 };
     const id = t.scene.scene().pickAt!(p)!;
@@ -517,7 +507,7 @@ describe('the row while the free camera is held', () => {
     };
     look(t, { x: 100, y: 100 });
     turn(t, 160, 100);
-    t.run(300, expectThere);
+    t.run(FREE_CENTER_MS + 300, expectThere);
     expect(t.scene.scene().animating).toBe(false);
     t.glue.endLook();
     t.run(300, expectThere);

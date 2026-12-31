@@ -3,12 +3,14 @@ import type { GameEvent, GameState } from '@night/core';
 import { Director, BASE_STEP_MS, type DirectorSink } from '../src/scene/Director';
 import { acrossSeat, camera, seatView, TABLE_VIEW, type CameraView } from '../src/camera/camera';
 import {
-  blendPose, CAMERA_SWING_MS, poseOf, project, seatPose, type CameraPose, type CameraShot,
+  blendPose, CAMERA_SWING_MS, middleRay, orbitPivot, poseOf, project, seatPose, type CameraPose, type CameraShot,
 } from '../src/camera/pose';
 import { mkCard, mkPlayer, mkState } from './helpers';
 import { WORLD } from '../src/layout/world';
 import type { Size } from '../src/layout/types';
 import { stackGutterWidth } from '../src/layout/screen';
+import { clampEye, EYE_BOUNDS, ROOM } from '../src/render/world3d/room-bounds';
+import { FREE_CENTER_MS } from '../src/tuning';
 
 const VP: Size = { w: 1920, h: 1080 };
 
@@ -382,6 +384,8 @@ const run = (dir: Director, ms: number): void => { for (let t = 0; t < ms; t += 
 const FREE: CameraPose = {
   eye: { x: 900, y: 700, z: 1700 }, yaw: 0.8, pitch: -0.5, fovY: 0.7, viewOffset: { x: 0.02, y: -0.05 },
 };
+/** The same with its picture not slid, as a free camera is once it has been one for a moment. */
+const CENTERED: CameraPose = { ...FREE, viewOffset: { x: 0, y: 0 } };
 /** The whole table from the far side. */
 const TABLE_FROM_FAR = seatPose(camera(TABLE_VIEW, VP), VP, Math.PI);
 const attack = [{ attackerIds: ['atk'], defenderId: 'p3', blockerIds: [], blocked: false }];
@@ -413,8 +417,8 @@ describe('Director — the free camera', () => {
 
   it('stays put whatever the presets do beneath it', () => {
     const dir = start(FAR_FACE);
-    dir.setFreePose(FREE);
-    const still = (): void => { run(dir, 1000); expect(dir.cameraShot().pose).toEqual(FREE); };
+    dir.setFreePose(CENTERED);
+    const still = (): void => { run(dir, 1000); expect(dir.cameraShot().pose).toEqual(CENTERED); };
     dir.present(game('a', 'p4'), STEP);     // to a far seat's turn
     still();
     dir.present({ ...game('a', 'p4'), combat: attack }, STEP);
@@ -487,11 +491,115 @@ describe('Director — the free camera', () => {
     run(dir, 200);
     const from = dir.lookFrom();
     dir.setFreePose(from);
-    run(dir, 1000);
     expect(dir.cameraShot().pose).toEqual(from);
+    run(dir, 1000);
+    const { yaw, pitch, fovY } = from;
+    expect(dir.cameraShot().pose).toMatchObject({ yaw, pitch, fovY });
     dir.releaseCamera();
     run(dir, CAMERA_SWING_MS);
     expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(0), VP) });
+  });
+});
+
+describe('Director — the free camera looks through the middle of the window', () => {
+  const NONE = { x: 0, y: 0 };
+  const MIDDLE = { x: VP.w / 2, y: VP.h / 2 };
+  const start = (seat: number, opts?: ConstructorParameters<typeof Director>[1]): Director => {
+    const { dir } = spy({ ...FAR_FACE, ...opts });
+    dir.present(game('a', 'p1'), []);
+    dir.setViewport(VP);
+    dir.focusSeat(seat);
+    run(dir, 1000);
+    return dir;
+  };
+  /** Take the free camera from the view on the screen. */
+  const take = (dir: Director): CameraPose => {
+    const pose = dir.lookFrom();
+    dir.setFreePose(pose);
+    return pose;
+  };
+
+  it.each([0, 1, 2, 3])('once it has been free for a moment, from seat %i', seat => {
+    const dir = start(seat);
+    const from = take(dir), pivot = orbitPivot(from, VP);
+    expect(from.viewOffset.y).not.toBe(0);
+    let last = from;
+    for (let t = 10; t < FREE_CENTER_MS; t += 10) {
+      dir.tick(10);
+      const pose = dir.lookFrom();
+      for (const k of ['x', 'y'] as const) expect(Math.abs(pose.viewOffset[k])).toBeLessThanOrEqual(Math.abs(last.viewOffset[k]));
+      expect(Math.abs(pose.viewOffset.y)).toBeLessThan(Math.abs(last.viewOffset.y));
+      const at = project(pose, VP, pivot)!;   // what was in the middle stays there on the way
+      expect(Math.hypot(at.x - MIDDLE.x, at.y - MIDDLE.y)).toBeLessThan(1e-6);
+      last = pose;
+    }
+    expect(last.viewOffset).not.toEqual(NONE);
+    dir.tick(10);
+    const there = dir.lookFrom();
+    expect(there).toEqual({ ...from, eye: expect.anything(), viewOffset: NONE });
+    run(dir, 1000);
+    expect(dir.lookFrom()).toEqual(there);
+    dir.setFreePose({ ...there, yaw: there.yaw + 0.1 });
+    expect(dir.lookFrom().viewOffset).toEqual(NONE);
+  });
+
+  it('goes on while the camera is flown', () => {
+    const dir = start(0);
+    take(dir);
+    for (let t = 0; t < FREE_CENTER_MS; t += 10) {
+      const pose = dir.lookFrom();
+      dir.setFreePose({ ...pose, eye: { ...pose.eye, z: pose.eye.z - 5 } });
+      dir.tick(10);
+    }
+    expect(dir.lookFrom().viewOffset).toEqual(NONE);
+  });
+
+  it('keeps the eye in the room', () => {
+    const dir = start(0);
+    dir.setFreePose({ ...FREE, eye: { x: 1200, y: 100, z: EYE_BOUNDS.maxZ - 5 }, yaw: 0, pitch: 0, viewOffset: { x: 0.3, y: 0.4 } });
+    run(dir, FREE_CENTER_MS);
+    const { eye, viewOffset } = dir.lookFrom();
+    expect(clampEye(eye, EYE_BOUNDS)).toEqual(eye);
+    expect(viewOffset).toEqual(NONE);
+  });
+
+  it('at once under reduced motion', () => {
+    const dir = start(0, { reducedMotion: true });
+    take(dir);
+    dir.tick(10);
+    expect(dir.lookFrom().viewOffset).toEqual(NONE);
+  });
+
+  it('until it glides back to a view, which has its own', () => {
+    const dir = start(0);
+    take(dir);
+    run(dir, FREE_CENTER_MS);
+    dir.focusSeat(3);
+    run(dir, 100);
+    expect(dir.lookFrom().viewOffset.y).toBeLessThan(0);
+    run(dir, 1000);
+    expect(dir.cameraShot()).toStrictEqual({ preset: camera(seatView(3), VP) });
+    take(dir);                                // and the next time it takes as long again
+    dir.tick(10);
+    expect(dir.lookFrom().viewOffset).not.toEqual(NONE);
+    run(dir, FREE_CENTER_MS);
+    expect(dir.lookFrom().viewOffset).toEqual(NONE);
+  });
+
+  it('so that a door ahead stands upright when it looks level', () => {
+    const dir = start(0);
+    const { fovY } = take(dir);
+    run(dir, FREE_CENTER_MS);
+    dir.setFreePose({ ...dir.lookFrom(), eye: { x: 1258, y: 900, z: 1500 }, yaw: 0, pitch: 0 });
+    dir.tick(10);
+    const pose = dir.lookFrom();
+    expect(pose.fovY).toBe(fovY);
+    expect(middleRay(pose, VP).y).toBeCloseTo(0, 12);   // the middle of the window too, not the lens alone
+    for (const x of [600, 2100]) {
+      const [foot, top] = [ROOM.floorY, 1827].map(y => project(pose, VP, { x, y, z: ROOM.minZ })!);
+      expect(foot!.x).toBeCloseTo(top!.x, 9);
+      expect(foot!.y).toBeGreaterThan(top!.y);
+    }
   });
 });
 

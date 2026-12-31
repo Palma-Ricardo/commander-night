@@ -27,10 +27,12 @@ import {
   acrossSeat, camera, isLeftSeat, lerpPreset, seatView, TABLE_VIEW, type CameraPreset, type CameraView,
 } from '../camera/camera';
 import {
-  blendPose, CAMERA_SWING_MS, poseOf, seatPose, swingBetween, type CameraPose, type CameraShot,
+  blendPose, CAMERA_SWING_MS, poseOf, seatPose, slidTo, swingBetween, type CameraPose, type CameraShot,
 } from '../camera/pose';
 import { CameraController } from '../camera/controller';
 import { stackGutterWidth } from '../layout/screen';
+import { clampEye, EYE_BOUNDS } from '../render/world3d/room-bounds';
+import { FREE_CENTER_MS } from '../tuning';
 import { accumulateStackLinks, pruneStackLinks, type StackLinks } from './keys';
 import type { Point } from '../layout/types';
 
@@ -111,6 +113,8 @@ export class Director {
   // ── poses: what the 3D table shows in place of the preset ──
   /** The free camera. The presets go on being retargeted beneath it, unseen. */
   private free?: CameraPose;
+  /** Its picture easing back from where the view it was taken from had slid it. */
+  private centering?: { from: Point; elapsed: number };
   /** The view from the far side of the table, easing on the preset tween's clock: a seat there
    *  framed as the near seat across from it, or the whole table. */
   private turned?: { from: CameraPreset; to: CameraPreset; facing: number };
@@ -144,6 +148,7 @@ export class Director {
       if (this.camElapsed >= this.camDuration) { this.camDuration = 0; this.camFrom = this.camTo; }
     }
     if (this.glide !== undefined && (this.glide.elapsed += dtMs) >= this.glide.duration) this.glide = undefined;
+    this.centerFree(dtMs);
     if (this.stepActive) {
       this.stepElapsed += dtMs;
       if (this.stepElapsed >= this.stepDuration) {
@@ -323,8 +328,24 @@ export class Director {
   /** Show the table from this pose until the camera is released or sent to a view. With
    *  none, cut back to the view beneath it, pinned or followed as it was. */
   setFreePose(pose: CameraPose | undefined): void {
+    if (this.free === undefined || pose === undefined) this.centering = undefined;   // another flight
     this.free = pose;
     this.glide = undefined;
+  }
+
+  /** A view slides its picture to make room for the panels. In a camera that is turned freely
+   *  that draws a door's foot wider than its top, so the slide goes. The eye moves to make up
+   *  for it (`slidTo`), as far as the room lets it. */
+  private centerFree(dtMs: number): void {
+    const { free } = this;
+    if (free === undefined || (free.viewOffset.x === 0 && free.viewOffset.y === 0)) return;
+    this.centering ??= { from: free.viewOffset, elapsed: 0 };
+    const { from } = this.centering;
+    const elapsed = this.centering.elapsed += dtMs;
+    const over = this.reducedMotion || elapsed >= FREE_CENTER_MS;
+    const left = 1 - ease(elapsed / FREE_CENTER_MS);
+    const pose = slidTo(free, this.viewport, over ? { x: 0, y: 0 } : { x: from.x * left, y: from.y * left });
+    this.free = { ...pose, eye: clampEye(pose.eye, EYE_BOUNDS) };
   }
 
   isFree(): boolean { return this.free !== undefined; }

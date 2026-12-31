@@ -200,6 +200,17 @@ export function orbitPivot(pose: CameraPose, viewport: Size): Vec3 {
   return { x: eye.x + by * ray.x, y: onPlane ? 0 : eye.y + by * ray.y, z: eye.z + by * ray.z };
 }
 
+/** `pose` with its picture slid by `viewOffset` instead. The eye moves sideways for it, and
+ *  the view does not turn: what faces the camera at the distance of the point in the middle of
+ *  the window stays where it is on the screen, that point with it, and as large. */
+export function slidTo(pose: CameraPose, viewport: Size, viewOffset: Point): CameraPose {
+  const middle = orbitPivot(pose, viewport);
+  const { depth } = see(pose, middle);
+  const perPx = depth / focalOf(pose, viewport);
+  const across = -viewOffset.x * viewport.w * perPx, above = viewOffset.y * viewport.h * perPx;
+  return { ...pose, viewOffset, eye: eyeSeeing(pose, middle, { across, above, depth }) };
+}
+
 /** How long a camera glide takes (ms) when it turns by more than a quarter turn. The others
  *  keep their own timings. */
 export const CAMERA_SWING_MS = 700;

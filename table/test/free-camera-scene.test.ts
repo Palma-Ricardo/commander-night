@@ -5,7 +5,7 @@ import type { GameState, StackItem } from '@night/core';
 import type { PromptStoreState } from '@night/core/stores/prompt';
 import { describe, expect, it, vi } from 'vitest';
 import { camera, seatView, TABLE_VIEW, type CameraView } from '../src/camera/camera';
-import { CAMERA_SWING_MS, poseOf, project, unproject, type CameraPose } from '../src/camera/pose';
+import { CAMERA_SWING_MS, poseOf, project, sameCamera, see, slidTo, unproject, type CameraPose } from '../src/camera/pose';
 import type { Point } from '../src/layout/types';
 import { seatLayouts } from '../src/layout/world';
 import type { CardActor } from '../src/render/CardActor';
@@ -13,6 +13,7 @@ import { SETTLE_MS } from '../src/render/world3d/World3D';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { LOOK_WHEEL_STEP } from '../src/scene/look';
 import type { TableScene } from '../src/scene/TableScene';
+import { FREE_CENTER_MS } from '../src/tuning';
 import { cardFace, mountScene, standInCanvas, world3d } from './scene-harness';
 
 standInCanvas();
@@ -85,6 +86,8 @@ function fly() {
   return { ...t, ...calls, glue, run, actor, middle, press, move, release, pose };
 }
 const TABLE = poseOf(camera(TABLE_VIEW, VP), VP);
+/** The free camera taken from there, once it looks through the middle of the window. */
+const CENTERED = slidTo(TABLE, VP, { x: 0, y: 0 });
 const by = (p: Point, dx: number): Point => ({ x: p.x + dx, y: p.y });
 
 describe('the right button', () => {
@@ -193,11 +196,12 @@ describe('the right button', () => {
     ['px', 0, -100, 1], ['lines', 1, -3, 0.99], ['pages', 2, -1, 3], ['px, back', 0, 50, -0.5],
   ])('moves the eye by the wheel’s %s', (_, deltaMode, deltaY, notches) => {
     const t = fly();
+    t.inner.director.setFreePose(CENTERED);
     t.press({ x: 5, y: 500 });
     t.glue.handleWheel({ deltaY, deltaX: 0, deltaMode, altKey: false, preventDefault() {} });
     t.glue.tick(16);
-    const { eye } = t.pose()!, from = TABLE.eye;
-    const felt = unproject(TABLE, VP, { x: VP.w / 2, y: VP.h / 2 })!, to = { x: felt.x, y: 0, z: felt.y };
+    const { eye } = t.pose()!, from = CENTERED.eye;
+    const felt = unproject(CENTERED, VP, { x: VP.w / 2, y: VP.h / 2 })!, to = { x: felt.x, y: 0, z: felt.y };
     const part = notches * LOOK_WHEEL_STEP / Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
     for (const k of ['x', 'y', 'z'] as const) expect(eye[k]).toBeCloseTo(from[k] + part * (to[k] - from[k]), 6);
   });
@@ -318,6 +322,7 @@ describe('the right button', () => {
     expect(over.inner.director.isFree()).toBe(false);
     over.press({ x: 5, y: 500 });
     over.move({ x: 25, y: 500 });
+    over.run(FREE_CENTER_MS);
     const turned = over.pose()!;
     over.run(500);
     expect(over.pose()).toEqual(turned);          // the next look does not finish that rest
@@ -342,12 +347,17 @@ describe('W A S D without the right button', () => {
     t.glue.tick(16);
     const { eye, ...rest } = t.pose()!;
     expect(director.isFree()).toBe(true);
-    expect(rest).toEqual({ yaw: from.yaw, pitch: from.pitch, fovY: from.fovY, viewOffset: from.viewOffset });
-    expect([eye.x, eye.y]).toEqual([from.eye.x, from.eye.y]);
-    expect(eye.z).toBeLessThan(from.eye.z);
-    expect(eye.z).toBeGreaterThan(from.eye.z - 10);   // from there, with no jump
-    t.run(160);
-    expect(t.pose()!.eye.z).toBeLessThan(from.eye.z - 200);
+    expect(rest).toMatchObject({ yaw: from.yaw, pitch: from.pitch, fovY: from.fovY });
+    for (const k of ['x', 'y'] as const) {            // from there, with no jump
+      expect(Math.abs(rest.viewOffset[k])).toBeLessThanOrEqual(Math.abs(from.viewOffset[k]));
+    }
+    expect(rest.viewOffset.y).not.toBe(0);
+    const middle = { x: VP.w / 2, y: VP.h / 2 }, felt = unproject(from, VP, middle)!;
+    const there = project(t.pose()!, VP, { x: felt.x, y: 0, z: felt.y })!;
+    expect(Math.hypot(there.x - middle.x, there.y - middle.y)).toBeLessThan(10);
+    t.run(FREE_CENTER_MS);
+    expect(t.pose()!.viewOffset).toEqual({ x: 0, y: 0 });
+    expect(t.pose()!.eye.z).toBeLessThan(slidTo(from, VP, { x: 0, y: 0 }).eye.z - 200);
     expect(t.scene.leaveFreeCamera()).toBe(true);
     t.scene.lookKey('KeyW', true);                    // still down
     t.run(1000);
@@ -393,9 +403,14 @@ describe('the wheel without the right button', () => {
       t.glue.tick(16);
       return e.preventDefault.mock.calls.length > 0;
     };
+    /** How far it went toward the point in the middle of the window. The slide of the picture that
+     *  a new free camera undoes (`slidTo`) keeps that point's depth, and so does not count. */
     const moved = (): number => {
-      const { eye } = t.inner.director.lookFrom();
-      return Math.hypot(eye.x - from.eye.x, eye.y - from.eye.y, eye.z - from.eye.z);
+      const to = t.inner.director.lookFrom();
+      if (sameCamera(to, from)) return 0;
+      const at = unproject(from, VP, { x: VP.w / 2, y: VP.h / 2 })!, felt = { x: at.x, y: 0, z: at.y };
+      const far = Math.hypot(felt.x - from.eye.x, from.eye.y, felt.z - from.eye.z);
+      return far * (1 - see(to, felt).depth / see(from, felt).depth);
     };
     const preview = (): void => {
       t.emit(t.actor('p1-bear'), 'pointerover', { buttons: 0, pointerType: 'mouse', global: t.glue.pointer });

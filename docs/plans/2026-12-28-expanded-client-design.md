@@ -450,6 +450,10 @@ the text above and below, or was settled while building:
     it cancels no cast, disarms no Pass Until Response, and leaves a card being moved and an open
     fan alone. The next Esc does what it does on the 2D table. An open inspect sheet still closes
     first. Releasing the camera ends a pinned seat view too.
+  - A view slides its picture to make room for the panels (`viewOffset`). The free camera eases that
+    away in 260 ms (`FREE_CENTER_MS`), or at once under reduced motion, as it drew a door's foot wider
+    than its top. The eye moves sideways to make up for it, so what the middle of the window shows
+    stays there. A glide back to a view brings that view's slide back.
   - A new game starts without the free camera, wherever the last one left it.
   - The pull-back to the whole table (a prompt that names something off screen, combat) does not
     override the free camera, and neither does a turn change.

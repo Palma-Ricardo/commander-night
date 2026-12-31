@@ -6,7 +6,8 @@ import { View3D } from '@pixi/3d';
 import { describe, expect, it } from 'vitest';
 import { acrossSeat, camera, lerpPreset, seatView, TABLE_VIEW } from '../src/camera/camera';
 import {
-  basis, blendPose, FAR, NEAR, poseOf, project, projectFace, sameCamera, seatPose, swingBetween, tableToWorld3d, unproject,
+  basis, blendPose, FAR, NEAR, orbitPivot, poseOf, project, projectFace, sameCamera, seatPose, slidTo, swingBetween,
+  tableToWorld3d, unproject,
   type CameraPose, type Vec3,
 } from '../src/camera/pose';
 import type { Point, Size } from '../src/layout/types';
@@ -30,6 +31,36 @@ const TURNED: CameraPose = {
 };
 /** Straight ahead and level, so the horizon is the screen's middle row. */
 const LEVEL: CameraPose = { ...TURNED, yaw: 0, pitch: 0, viewOffset: { x: 0, y: 0 } };
+
+describe('slidTo', () => {
+  const NONE = { x: 0, y: 0 };
+
+  it.each([
+    ['a seat', poseOf(camera(seatView(0), VP), VP)], ['a seat beside the open log', poseOf(camera(seatView(3), VP, 400), VP)],
+    ['a far seat', seatPose(camera(seatView(1), VP), VP, Math.PI)], ['a turned camera', TURNED],
+  ])('leaves what faces the camera at the middle of the window where it was on the screen: %s', (_, from) => {
+    const middle = orbitPivot(from, VP);
+    const { right, up } = basis(from);
+    const to = slidTo(from, VP, NONE);
+    expect(to).toEqual({ ...from, viewOffset: NONE, eye: expect.anything() });
+    for (const [across, above] of [[0, 0], [300, 0], [-200, 150]] as const) {
+      const p = {
+        x: middle.x + across * right.x + above * up.x, y: middle.y + across * right.y + above * up.y,
+        z: middle.z + across * right.z + above * up.z,
+      };
+      const [a, b] = [project(from, VP, p)!, project(to, VP, p)!];
+      expect(gap(a, b)).toBeLessThan(1e-6);
+      expect(b.scale).toBeCloseTo(a.scale, 9);
+    }
+  });
+
+  it('puts the point a turn goes about straight ahead', () => {
+    const to = slidTo(TURNED, VP, NONE);
+    const pivot = orbitPivot(to, VP), { forward } = basis(to);
+    const way = { x: pivot.x - to.eye.x, y: pivot.y - to.eye.y, z: pivot.z - to.eye.z };
+    expect(dot(way, forward)).toBeCloseTo(Math.hypot(way.x, way.y, way.z), 6);
+  });
+});
 
 it('table x is x, table y is z and height is y', () => {
   expect(tableToWorld3d({ x: 10, y: 20 })).toEqual({ x: 10, y: 0, z: 20 });

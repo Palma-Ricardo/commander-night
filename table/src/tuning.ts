@@ -27,6 +27,10 @@ export const DRAG_HOME_MS = 180;
  *  where it is when the middle of the window shows the table's plane farther off, or not at all. */
 export const ORBIT_REACH = 4000;
 
+/** How long the picture of a view, which is slid clear of the hand and the panels, takes to
+ *  slide back to the middle of the window once the free camera takes over (ms). */
+export const FREE_CENTER_MS = 260;
+
 /** How long the free camera takes from a standstill to its full speed over the ground (ms). */
 export const PAN_RISE_MS = 90;
 

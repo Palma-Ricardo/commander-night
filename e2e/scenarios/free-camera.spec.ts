@@ -37,6 +37,17 @@ const frames = (page: Page, n: number): Promise<void> => page.evaluate(async cou
   for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
 }, n);
 
+/** Resolves once the camera stands still. The table itself is not at rest while the right
+ *  button is down (`boardAtRest`): its text waits for that. */
+async function cameraAtRest(page: Page): Promise<Camera> {
+  await expect.poll(async () => {
+    const before = await cameraOf(page);
+    await frames(page, 5);
+    return JSON.stringify(await cameraOf(page)) === JSON.stringify(before);
+  }, { timeout: STEP_MS }).toBe(true);
+  return cameraOf(page);
+}
+
 /** The followed view of the hero's seat, which every test starts from. */
 async function home(page: Page): Promise<Camera> {
   const camera = await cameraOf(page);
@@ -182,7 +193,8 @@ test('Esc with the button still down ends the free camera, whatever the pointer 
 
 test('a notch of the wheel while looking moves the eye a step toward the middle of the window', async ({ page }) => {
   await home(page);
-  const from = await lookAcross(page, 100);
+  await lookAcross(page, 100);
+  const from = (await cameraAtRest(page)).pose!;   // its picture slides to the middle first
   const middle = await middleOfView(page);
   await page.mouse.wheel(0, -100);
   await expect.poll(async () => (await cameraOf(page)).pose!.eye.y, { timeout: STEP_MS }).not.toBe(from.eye.y);
@@ -204,7 +216,7 @@ test('W and the wheel move the camera without the right button, and Esc glides h
   const middle = await middleOfView(page);
   await page.mouse.wheel(0, -200);
   await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBe(true);
-  const { pose: near } = await cameraOf(page);
+  const { pose: near } = await cameraAtRest(page);
   expect(await fromMiddle(page, middle), 'the wheel goes toward the middle of the window').toBeLessThan(0.1);
 
   await page.keyboard.down('w');
