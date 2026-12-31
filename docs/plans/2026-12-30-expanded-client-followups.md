@@ -197,12 +197,34 @@ is intended.
 - [ ] **T12. A dragged permanent rises above the table, with a ghost on the felt where it will
       land.** Let go, it falls straight down onto the ghost.
 - [ ] **T13. Positions follow a tight grid, not free placement.** Grid tiles are about 1/5 by 1/4
-      of a card, and sized so that two adjacent cards have a distinct gap. *My reading: a card
-      occupies a cell of 5 × 4 tiles that is slightly larger than the card; a card snaps in tile
-      steps. Open: whether two cards may then overlap, or a drop onto an occupied tile is moved
-      to the nearest free place.*
+      of a card, and sized so that two adjacent cards have a distinct gap. A card occupies a cell
+      of 5 × 4 tiles that is slightly larger than the card, and snaps in tile steps. Two cards may
+      overlap: a drop lands on the grid point under the pointer.
 - [ ] **T14. Other players see the same floating card, but not the ghost.**
 
 Earlier notes that Round 2 answers: crowded placards (T3–T5), attackers hidden under placards
 (T7–T8), identical abilities in the spread row (T9), wide boards (T1), the feel of the drop (T12),
 how other seats see a drag (T14).
+
+### Decided for Round 2
+
+Ricardo's answers on 2026-12-30, and the calls the plan makes from them (the plan is
+`2026-12-30-expanded-client-followups-round2-plan.md`):
+
+- **Lands are the size of other permanents.** One card size and one grid for the whole mat.
+- **Overlap is allowed** on the grid (T13).
+- **An attacker's arrow stays for as long as it attacks** (T7), also after a reload.
+- *Call:* a cell is 140 × 128 table units for a 124 × 114 card, so a tile is 28 × 32 and a mat's
+  board is 80 × 32 tiles. The center gap is 4 cells deep (512).
+- *Call:* the wire keeps `u` and `v`; the bridge snaps every move to the grid, and the client
+  snaps the same way before it sends.
+- *Call:* the room grows by as much as the table does and keeps its furniture's size. The table
+  is about twice as wide, so at a seat's view a card is about half as large on the screen as
+  before.
+- *Call:* a dragged card follows the pointer smoothly above the felt while its ghost snaps; the
+  fall ends on the ghost, at most half a tile to the side.
+- *Call:* a blocker stands in its own controller's half of the gap, with a line to the attacker
+  it blocks, since the two no longer touch.
+- *Call:* the stack is a row along the gap, oldest on the left; it closes up once it is wider
+  than four cards.
+
