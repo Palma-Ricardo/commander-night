@@ -248,7 +248,7 @@ export class TableScene implements DirectorSink {
   // in the frame loop, re-resolving actors by id so a replaced actor is a no-op.
   private timers: { left: number; fn: () => void }[] = [];
   private reducedMotion = false;
-  /** The held right button, flying the 3D table's camera. */
+  /** The held right button and W A S D, flying the 3D table's camera. */
   private readonly look = new LookGesture();
   /** What the last `paint` drew from, so `frame` can skip a still table. */
   private painted: PaintedInputs | undefined;
@@ -3060,7 +3060,7 @@ export class TableScene implements DirectorSink {
     this.director.keepVisible(pts);
   }
 
-  // ── the free camera: the right mouse button held on the 3D table ───────────────
+  // ── the free camera: W A S D, and the right mouse button held on the 3D table ──
 
   /** A frame of the whole table. The look comes first, so the frame shows it. */
   private tick(dtMs: number): void {
@@ -3072,6 +3072,8 @@ export class TableScene implements DirectorSink {
     if (this.look.active) {
       this.hidePreview();
       this.lowerHand();
+    } else if (this.look.flying) {
+      // From a view, the first key takes the free camera.
     } else if (!this.look.settling) {
       return;
     } else if (!this.director.isFree()) {
@@ -3081,7 +3083,9 @@ export class TableScene implements DirectorSink {
     const pose = this.look.step(dtMs, this.director.lookFrom(), {
       bounds: EYE_BOUNDS, viewport: this.size, reducedMotion: this.reducedMotion,
     });
-    if (pose !== undefined) this.director.setFreePose(pose);
+    if (pose === undefined) return;
+    this.director.setFreePose(pose);
+    this.dwellMs = Math.min(this.dwellMs, 0);   // a card it brings under the pointer opens no preview yet
   }
 
   /** A button went down on the canvas; whether a look may come of it. */
@@ -3113,6 +3117,9 @@ export class TableScene implements DirectorSink {
   /** A key went down or up, by its place on the keyboard; whether the look takes it. */
   lookKey(code: string, down: boolean): boolean { return this.look.key(code, down); }
 
+  /** The look's keys act no more until pressed again: their releases may not be heard. */
+  releaseLookKeys(): void { this.look.releaseKeys(); }
+
   /** The turn a seat is viewed with: from its own side on the 3D table. */
   private facingOfSeat(display: number): number {
     if (this.latestState === undefined) return 0;
@@ -3127,9 +3134,9 @@ export class TableScene implements DirectorSink {
   showTable(): void { this.look.spend(); this.director.showTable(); }
   releaseCamera(): void { this.look.spend(); this.director.releaseCamera(); }
 
-  /** Release the camera if it is free, or a look is held. False when neither is so. */
+  /** Release the camera if it is free, or a look or a key of its is held. False when none is so. */
   leaveFreeCamera(): boolean {
-    if (!this.look.held && !this.director.isFree()) return false;
+    if (!this.look.held && !this.look.flying && !this.director.isFree()) return false;
     this.releaseCamera();
     return true;
   }

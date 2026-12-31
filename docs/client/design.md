@@ -175,7 +175,7 @@ clears skips on its own, and `skip:'stack'` on an empty stack is a server no-op;
 only truth) — auto-mana toggle, rollback request (hidden while `rollbackTurnsAllowed` is
 false), concede (type-to-confirm modal — it is irreversible). Keyboard: `Space` pass (only while a `priority` prompt without `combat` is
 pending), `Enter` primary affirmative, `Esc` cancel/decline, `F4` end of turn, `F6` my next
-turn, `A` all-attack when offered. Shortcuts suspend while any text input has focus.
+turn, `A` all-attack when offered (gone since: W, A, S and D move the table client's camera). Shortcuts suspend while any text input has focus.
 
 ## 8. Board UI
 

@@ -87,17 +87,13 @@ describe('looking around', () => {
     expect(step(look, high)!.pitch).toBe(LOOK_PITCH_MAX);
   });
 
-  it('ends when the right button is found up, and forgets what was held', () => {
+  it('ends when the right button is found up, and forgets the travel', () => {
     const look = held();
     look.move({ x: AT.x + 50, y: AT.y }, RIGHT | 1);
-    look.key('KeyW', true);
     look.move({ x: AT.x + 60, y: AT.y }, 1);
-    expect([look.held, look.active, step(look), look.key('KeyD', true), look.wheel(-100)])
-      .toEqual([false, false, undefined, false, false]);
+    expect([look.held, look.active, step(look), look.wheel(-100)]).toEqual([false, false, undefined, false]);
     look.press(AT);
     expect([look.moved, step(look)]).toEqual([false, undefined]);
-    look.wheel(-100);
-    near(step(look)!.eye, along(POSE, LOOK_WHEEL_STEP));   // W is not still down
   });
 
   it('is remembered as a look after it ends, until the next press', () => {
@@ -110,15 +106,15 @@ describe('looking around', () => {
     expect(look.moved).toBe(false);
   });
 
-  it('does nothing more once spent, but keeps its keys and wheel until the button is up', () => {
+  it('does nothing more once spent, but keeps the wheel until the button is up', () => {
     const look = held();
-    look.key('KeyW', true);
+    look.move({ x: AT.x + 20, y: AT.y }, RIGHT);
     look.spend();
     look.move({ x: AT.x + 50, y: AT.y }, RIGHT);
-    expect([look.key('KeyW', true), look.key('KeyA', true), look.wheel(-100)]).toEqual([true, true, true]);
+    expect(look.wheel(-100)).toBe(true);
     expect([look.held, look.active, look.moved, step(look)]).toEqual([false, false, true, undefined]);
     look.end();
-    expect([look.key('KeyA', true), look.wheel(-100)]).toEqual([false, false]);
+    expect(look.wheel(-100)).toBe(false);
     look.press(AT);
     look.wheel(-100);
     expect([look.held, look.active]).toEqual([true, true]);
@@ -459,10 +455,8 @@ describe('moving', () => {
       expect(step(look, LEVEL)!.eye.z).toBeCloseTo(POSE.eye.z - want, 9);
     });
 
-  it('takes only its own keys, and nothing while the button is up', () => {
-    const look = new LookGesture();
-    expect([look.key('KeyA', true), look.wheel(-100), look.moved]).toEqual([false, false, false]);
-    look.press(AT);
+  it('takes no other keys', () => {
+    const look = held();
     expect(['KeyQ', 'KeyE', 'Space', 'Escape'].map(c => look.key(c, true))).toEqual([false, false, false, false]);
     expect(look.moved).toBe(false);
   });
@@ -576,7 +570,6 @@ describe('getting going and coming to rest', () => {
   });
 
   it.each([
-    ['the button is let go of with the key still down', (look: LookGesture) => look.end()],
     ['the camera is sent elsewhere', (look: LookGesture) => look.spend()],
     ['it is sent elsewhere after the button is up', (look: LookGesture) => {
       look.key('KeyD', false);
@@ -588,6 +581,67 @@ describe('getting going and coming to rest', () => {
     const look = going();
     stop(look);
     expect([look.settling, step(look)]).toEqual([false, undefined]);
+  });
+});
+
+describe('the keys without the button', () => {
+  const START: CameraPose = { ...POSE, yaw: 0 };
+  const going = (look: LookGesture): LookGesture => {
+    look.key('KeyD', true);
+    step(look, START, PAN_RISE_MS);
+    return look;
+  };
+  const speed = (look: LookGesture): number => ((step(look, START, 5)?.eye.x ?? START.eye.x) - START.eye.x) / 0.005;
+
+  it('move the eye just as well', () => {
+    const [bare, pressed] = [new LookGesture(), held()].map(going);
+    expect(step(bare!, START)).toEqual(step(pressed!, START));
+    expect([bare!.flying, bare!.active, bare!.held, bare!.moved]).toEqual([true, false, false, false]);
+    bare!.key('KeyD', false);
+    expect([bare!.flying, bare!.settling]).toEqual([false, true]);
+  });
+
+  it('go on when the button is let go of, or pressed, with one down', () => {
+    const look = going(held());
+    look.end();
+    expect(speed(look)).toBeCloseTo(LOOK_PAN_PER_S, 6);
+    look.press(AT);
+    expect(speed(look)).toBeCloseTo(LOOK_PAN_PER_S, 6);
+    look.clear();
+    expect(speed(look)).toBeCloseTo(LOOK_PAN_PER_S, 6);
+  });
+
+  it('make a press while one is down no right-click', () => {
+    const look = going(new LookGesture());
+    look.press(AT);
+    expect(look.moved).toBe(true);
+  });
+
+  it('have to be pressed again once the camera was sent elsewhere, held button or not', () => {
+    for (const look of [going(held()), going(new LookGesture())]) {
+      look.spend();
+      expect(look.key('KeyD', true)).toBe(true);   // it repeats
+      expect([look.flying, look.settling, step(look, START)]).toEqual([false, false, undefined]);
+      look.key('KeyA', true);                      // another one is a new wish
+      expect(step(look, START)!.eye.x).toBeLessThan(START.eye.x);
+      look.key('KeyA', false);
+      look.key('KeyD', false);
+      step(look, START, PAN_SETTLE_MS);
+      look.key('KeyD', true);
+      expect(step(look, START)!.eye.x).toBeGreaterThan(START.eye.x);
+    }
+  });
+
+  it('come to rest when their releases will not be heard, and can be pressed again', () => {
+    const look = going(new LookGesture());
+    look.releaseKeys();
+    expect([look.flying, look.settling]).toEqual([false, true]);
+    look.key('KeyD', true);
+    expect(look.flying).toBe(true);
+    look.spend();
+    look.releaseKeys();
+    look.key('KeyD', true);
+    expect(look.flying).toBe(true);
   });
 });
 

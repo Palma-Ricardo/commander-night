@@ -3,7 +3,7 @@
 // prompt, their labels, answers, and enabled state. resolveShortcut consumes
 // this same module, so the keyboard and the buttons can never disagree:
 // Space IS pass, Enter IS the primary, Escape IS a cancel-typed secondary,
-// A IS the combat special. Pure and React-free, like everything in state/.
+// the combat special is a button only. Pure and React-free, like everything in state/.
 //
 // Controls whose answer needs view-local input (chooseAmount's value,
 // distribute's row amounts) are deliberately absent here — the view owns

@@ -138,7 +138,7 @@ describe('key handlers', () => {
       focusSeat: vi.fn(), showTable: vi.fn(), scrollHandBy: vi.fn(),
       beginQuickTapSelect: vi.fn(), endQuickTapSelect: vi.fn(() => picked),
       pingTargetAtPointer: vi.fn((): PingTarget | undefined => ({ card: 'c1' })),
-      lookKey: vi.fn((_code: string, _down: boolean) => false),
+      lookKey: vi.fn((_code: string, _down: boolean) => false), releaseLookKeys: vi.fn(),
       leaveFreeCamera: vi.fn(() => false), releaseCamera: vi.fn(), cancelCardMove: vi.fn(() => false),
     };
     setActiveScene(scene as unknown as TableScene);
@@ -188,7 +188,7 @@ describe('key handlers', () => {
     });
 
   it('give the look its keys ahead of every shortcut, but not a text field’s', () => {
-    // An ask where A answers: declare every attacker.
+    // An ask that A once answered: declare every attacker.
     appStores.prompt.setState({
       pending: {
         t: 'game.prompt', seq: 1, gameId: demoKeyframe.state.gameId, promptId: 7, message: 'm',
@@ -212,7 +212,50 @@ describe('key handlers', () => {
 
     scene.lookKey.mockReturnValue(false);
     keys.keydown(a());
-    expect(actions.answerPrompt).toHaveBeenCalledTimes(1);
+    expect(calls(), 'A no longer attacks with everything').toEqual([]);
+  });
+
+  it.each([
+    ['a focused text field', INPUT, {}, false],
+    ['Ctrl', BODY, { ctrlKey: true }, false],
+    ['Alt', BODY, { altKey: true }, false],
+    ['Meta', BODY, { metaKey: true }, false],
+    ['Shift', BODY, { shiftKey: true }, true],
+    ['a repeat', BODY, { repeat: true }, true],
+  ] as const)('with %s: whether W reaches the camera', (_, target, more, taken) => {
+    const scene = stubScene();
+    scene.lookKey.mockReturnValue(true);
+    const w = ev('w', target, { code: 'KeyW', ...more });
+    createKeyHandlers().keydown(w);
+    expect(scene.lookKey).toHaveBeenCalledTimes(taken ? 1 : 0);
+    expect(w.preventDefault).toHaveBeenCalledTimes(taken ? 1 : 0);
+  });
+
+  it('move the camera while Full Control is held, and not where there is no game', () => {
+    const scene = stubScene();
+    const keys = createKeyHandlers();
+    appStores.controls.setState({ fullControlHeld: true });
+    keys.keydown(ev('W', BODY, { ...ctrlShift, code: 'KeyW' }));
+    expect(scene.lookKey).toHaveBeenCalledTimes(1);
+    appStores.controls.setState({ fullControlHeld: false });
+    appStores.game.setState({ state: undefined });
+    keys.keydown(ev('w', BODY, { code: 'KeyW' }));
+    expect(scene.lookKey).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['Ctrl goes down', (keys: ReturnType<typeof createKeyHandlers>) => keys.keydown(ev('Control', BODY, { ctrlKey: true }))],
+    ['Alt goes down', (keys: ReturnType<typeof createKeyHandlers>) => keys.keydown(ev('Alt', BODY, { altKey: true }))],
+    ['a text field takes the focus', (keys: ReturnType<typeof createKeyHandlers>) => keys.focusin({ target: INPUT })],
+    ['the window loses the focus', (keys: ReturnType<typeof createKeyHandlers>) => keys.blur()],
+  ])('let go of the camera’s keys when %s', (_, act) => {
+    const scene = stubScene();
+    const keys = createKeyHandlers();
+    keys.keydown(ev('w', BODY, { code: 'KeyW' }));
+    keys.focusin({ target: BODY });
+    expect(scene.releaseLookKeys).not.toHaveBeenCalled();
+    act(keys);
+    expect(scene.releaseLookKeys).toHaveBeenCalled();
   });
 
   it('undo a card move on Escape before anything else, once', () => {

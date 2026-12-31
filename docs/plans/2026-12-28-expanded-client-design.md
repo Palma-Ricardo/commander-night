@@ -433,15 +433,17 @@ the text above and below, or was settled while building:
   the middle of the window shows while the right mouse button is held on the table: the point where that
   line meets the table's plane, or 4000 units along it if the plane is farther or not there. Whatever
   moves the eye gives it a new point. Turning never changes the distance to it: where the eye would leave
-  the room, the turn stops. W, A, S and D move the eye level with the floor; it gets
+  the room, the turn stops. W, A, S and D move the eye level with the floor, at any
+  time in a game and without the button: the first key takes the free camera from the view on the screen. It gets
   going in 90 ms and comes to rest a little past its stop and back (260 ms), or stops dead under
   reduced motion. The wheel is a dolly toward the middle of the window and away from it, by its delta (120
   units per classic notch), and not a zoom. Letting go leaves the camera where it is; Esc glides to the seat that is followed
   by then. The eye stays inside the room and above the felt.
-  - While the button is held, WASD and the wheel belong to the camera: `A` does not attack with
-    everything, and the wheel does not scroll the hand.
-  - Esc, a seat key or the compass ends the look even with the button still down; it has to be
-    pressed again to look around.
+  - WASD belong to the camera alone: `A` attacked with everything before, which now has only its button.
+    They do nothing in a text field or with Ctrl, Alt or Meta down. While the right button is held the
+    wheel belongs to the camera too, and does not scroll the hand.
+  - Esc, a seat key or the compass ends the look even with the button or a key still down; it has to be
+    pressed again to look around or to move.
   - While the camera is free, or the button is held, Esc releases the camera and does nothing else:
     it cancels no cast, disarms no Pass Until Response, and leaves a card being moved and an open
     fan alone. The next Esc does what it does on the 2D table. An open inspect sheet still closes

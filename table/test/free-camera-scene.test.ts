@@ -243,7 +243,7 @@ describe('the right button', () => {
     go(t.scene);
     for (let i = 0; i < 60; i++) {
       t.move(by(p, i % 20 * 5));
-      expect(t.scene.lookKey('KeyW', true)).toBe(true);   // the key repeats, and answers nothing
+      expect(t.scene.lookKey('KeyW', true)).toBe(true);   // the key repeats, and does nothing
     }
     const { director } = t.inner;
     expect([director.isFree(), director.isFollowing(), director.cameraView()]).toEqual([false, following, view]);
@@ -272,16 +272,20 @@ describe('the right button', () => {
     }
   });
 
-  it('stays where it is when it ends, and leaves the keys alone', () => {
+  it('ends without stopping a key that is still down', () => {
     const t = fly();
     t.press({ x: 5, y: 500 });
     t.scene.lookKey('KeyW', true);
     t.run(160);
     t.glue.endLook();
-    const there = t.pose();
+    const there = t.pose()!;
+    t.run(160);
+    expect(t.pose()!.eye.z).toBeLessThan(there.eye.z - 200);
+    t.scene.lookKey('KeyW', false);
     t.run(500);
-    expect(t.pose()).toEqual(there);
-    expect(t.scene.lookKey('KeyW', true)).toBe(false);
+    const rest = t.pose();
+    t.run(500);
+    expect(t.pose()).toEqual(rest);
   });
 
   it('has the eye come to rest after the button is up, unless the camera is sent home', () => {
@@ -322,6 +326,52 @@ describe('the right button', () => {
     const t = fly();
     expect(t.glue.lookDown({ button: 2, pointerType: 'pen' }, { x: 5, y: 5 })).toBe(false);
     expect(t.glue.lookDown({ button: 0, pointerType: 'mouse' }, { x: 5, y: 5 })).toBe(false);
+  });
+});
+
+describe('W A S D without the right button', () => {
+  it('take the free camera from the followed view on the screen, and Esc gives it back', () => {
+    const t = fly();
+    t.scene.releaseCamera();
+    t.run(1000);
+    const { director } = t.inner;
+    expect([director.isFree(), director.isFollowing()]).toEqual([false, true]);
+    const from = director.lookFrom();
+    expect(t.scene.lookKey('KeyW', true)).toBe(true);
+    t.glue.tick(16);
+    const { eye, ...rest } = t.pose()!;
+    expect(director.isFree()).toBe(true);
+    expect(rest).toEqual({ yaw: from.yaw, pitch: from.pitch, fovY: from.fovY, viewOffset: from.viewOffset });
+    expect([eye.x, eye.y]).toEqual([from.eye.x, from.eye.y]);
+    expect(eye.z).toBeLessThan(from.eye.z);
+    expect(eye.z).toBeGreaterThan(from.eye.z - 10);   // from there, with no jump
+    t.run(160);
+    expect(t.pose()!.eye.z).toBeLessThan(from.eye.z - 200);
+    expect(t.scene.leaveFreeCamera()).toBe(true);
+    t.scene.lookKey('KeyW', true);                    // still down
+    t.run(1000);
+    expect([director.isFree(), director.isFollowing()]).toEqual([false, true]);
+    expect(director.lookFrom()).toEqual(from);
+  });
+
+  it('open no preview of a card that they bring under a still pointer', () => {
+    const t = fly();
+    t.scene.lookKey('KeyW', true);
+    t.glue.tick(16);
+    const p = t.middle('p1-bear');
+    t.glue.pointer = p;
+    t.emit(t.actor('p1-bear'), 'pointerover', { buttons: 0, pointerType: 'mouse', global: p });
+    (t.glue as unknown as { trackCard(key?: string): void; dwellMs: number }).dwellMs = 50;
+    t.glue.tick(16);
+    expect(t.onObjectHover).not.toHaveBeenCalled();
+  });
+
+  it('are Esc’s to end before the first frame too', () => {
+    const t = fly();
+    t.scene.lookKey('KeyW', true);
+    expect(t.scene.leaveFreeCamera()).toBe(true);
+    t.run(100);
+    expect(t.inner.director.isFree()).toBe(false);
   });
 });
 

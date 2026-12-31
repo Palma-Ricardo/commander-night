@@ -1,14 +1,14 @@
 // Keyboard shortcut resolution (design §7): Space pass (priority without
 // combat only), Enter primary affirmative or else Pass Until Response,
 // Shift+Enter and F4 end of turn, F6 my next turn, Z undo (a cast in progress is
-// canceled as Esc would), L phase strip, Esc cancel/decline, A all-attack when
-// offered. While Pass Until Response is armed, Enter and Esc stand it down. Pure
-// and React-free — each client's chrome wires it to document keydown.
+// canceled as Esc would), L phase strip, Esc cancel/decline. W, A, S and D are left
+// to the client's camera. While Pass Until Response is armed, Enter and Esc stand it
+// down. Pure and React-free — each client's chrome wires it to document keydown.
 //
 // Since prompts-on-the-table §8, the prompt-answering keys resolve through
 // promptControls — the same module the corner cluster renders from — so a
 // key and its button are structurally one meaning: Space is the pass
-// control, Enter is the primary when there is one, A is the special. Esc fires the secondary
+// control, Enter is the primary when there is one. Esc fires the secondary
 // only when its answer is a true {cancel} — never confirm-No: declining a
 // mulligan or a "sacrifice?" ask from a stray keypress is exactly the kind
 // of surprise the §7 fencing exists to prevent.
@@ -73,10 +73,6 @@ export function resolveShortcut(
       return { do: 'action', action: { kind: 'skip', mode: 'endOfTurn' } };
     case 'F6':
       return { do: 'action', action: { kind: 'skip', mode: 'myNextTurn' } };
-
-    case 'a':
-    case 'A':
-      return fire(controls.special);
 
     default:
       return undefined;

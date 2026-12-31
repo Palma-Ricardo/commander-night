@@ -8,12 +8,12 @@
 //    exactly as long as its ask).
 //  • Game shortcuts — the shared pure resolver (state/shortcuts.ts): Space pass,
 //    Enter primary or Pass Until Response, Shift+Enter/F4/F6 skips, Z takes a cast back,
-//    L phase strip, A all-attack, Esc decline a declinable prompt.
+//    L phase strip, Esc decline a declinable prompt.
 //  • Tab — ping the card or table point under the pointer (protocol §10.1), also
 //    after the game is over, when the resolver above answers nothing.
 //  • T — show or hide the chat panel, likewise still live after the game.
-//  • Look — W A S D by position, while the right mouse button is held on the 3D table,
-//    fly its camera instead of anything below or above.
+//  • Look — W A S D by position fly the 3D table's camera, ahead of anything below or
+//    above, also after the game. Nothing else is bound to them.
 //  • Camera — table-client-only: 1–4 pin a seat, ` (or 0) frames the whole table,
 //    Esc releases the free camera or the manual pin back to following the active player.
 //
@@ -75,9 +75,10 @@ export function createKeyHandlers() {
     if (q({ type: 'up', repeat: false }) === 'quickTapEnd') getActiveScene()?.endQuickTapSelect();
     ctrl = createCtrlTracker();
     q = createQTracker(() => performance.now());
+    getActiveScene()?.releaseLookKeys();
   };
 
-  /** Tab and T are live wherever a game is, over or not. A browser shortcut is
+  /** Tab, T and the camera's keys are live wherever a game is, over or not. A browser shortcut is
    *  not ours: Ctrl counts only as part of a held Full Control. */
   const isTableKey = (e: KeyboardEvent): boolean =>
     !e.altKey && !e.metaKey && (!e.ctrlKey || appStores.controls.getState().fullControlHeld)
@@ -170,7 +171,8 @@ export function createKeyHandlers() {
     keydown(e: KeyboardEvent): void {
       if (isTextInput(e.target)) { release(); return; }
       onCtrl(ctrl({ type: 'down', key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey }));
-      if (getActiveScene()?.lookKey(e.code, true) === true) { e.preventDefault(); return; }
+      if (!isTableKey(e)) getActiveScene()?.releaseLookKeys();   // Ctrl, Alt or Meta is down
+      else if (getActiveScene()?.lookKey(e.code, true) === true) { e.preventDefault(); return; }
       const { fullControlHeld } = appStores.controls.getState();
       if (e.key.toLowerCase() === 'q' && (!e.ctrlKey || fullControlHeld) && !e.metaKey && !e.altKey) {
         if (e.ctrlKey) e.preventDefault();   // a browser shortcut with Ctrl down
@@ -195,6 +197,10 @@ export function createKeyHandlers() {
         onQ(q({ type: 'up', repeat: false }));
       }
     },
+    /** The camera does not fly on while one types, with a key down since before. */
+    focusin(e: { target: EventTarget | null }): void {
+      if (isTextInput(e.target)) getActiveScene()?.releaseLookKeys();
+    },
     /** A click or wheel: Ctrl+click and Ctrl+wheel zoom are not Ctrl taps. */
     pointer(e: { ctrlKey: boolean }): void {
       onCtrl(ctrl({ type: 'pointer', ctrl: e.ctrlKey }));
@@ -208,6 +214,7 @@ export function attachShortcuts(): () => void {
   const keys = createKeyHandlers();
   document.addEventListener('keydown', keys.keydown);
   document.addEventListener('keyup', keys.keyup);
+  document.addEventListener('focusin', keys.focusin);
   window.addEventListener('blur', keys.blur);
   // Capture, so nothing on the table can swallow these first.
   const pointerOpts = { capture: true, passive: true };
@@ -216,6 +223,7 @@ export function attachShortcuts(): () => void {
   return () => {
     document.removeEventListener('keydown', keys.keydown);
     document.removeEventListener('keyup', keys.keyup);
+    document.removeEventListener('focusin', keys.focusin);
     window.removeEventListener('blur', keys.blur);
     document.removeEventListener('pointerdown', keys.pointer, pointerOpts);
     document.removeEventListener('wheel', keys.pointer, pointerOpts);

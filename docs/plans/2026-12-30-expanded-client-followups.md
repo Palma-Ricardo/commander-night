@@ -86,8 +86,10 @@ Calls made, each cheap to change:
   along the same line. At a wall, the ceiling or the felt the turn and the wheel stop. The eye stays above the
   table, so one can hardly tilt above the horizon.
 - **Settle (A1).** The overshoot is 4% of the way from letting go of the key to the stop, about 4 units.
-  That may be too little to see (`PAN_OVERSHOOT`). Letting go of the right button with a key still down stops
-  the camera dead.
+  That may be too little to see (`PAN_OVERSHOOT`).
+- **WASD without the right button.** *(Asked for after Round 1.)* They move the camera at any time in a game; the
+  first key takes the free camera from the view on the screen, and Esc returns. `A` no longer attacks with
+  everything: that has its button. Letting go of the right button does not stop a key that is still down.
 - **Clockwise (A3).** Only turns of more than a quarter turn. They always take 700 ms, so a glide from the
   free camera that has to turn up to three quarters of a circle looks faster.
 - **Holding the side (A4).** On a far player's turn I choose my blocks from their side. A pull-back from a far

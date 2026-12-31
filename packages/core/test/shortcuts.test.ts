@@ -71,15 +71,11 @@ describe('resolveShortcut', () => {
       { do: 'action', action: { kind: 'skip', mode: 'myNextTurn' } });
   });
 
-  it('A fires the combat special only when offered', () => {
-    expect(resolveShortcut('a', withPrompt(combat), false)).toEqual(
-      { do: 'answer', promptId: 7, answer: { type: 'option', key: 'special' } });
-    const noSpecial: Prompt = {
-      ...base, kind: 'priority', playable: {}, canPass: true,
-      combat: { role: 'blockers', candidates: [], declared: [] },
-    };
-    expect(resolveShortcut('A', withPrompt(noSpecial), false)).toBeUndefined();
-    expect(resolveShortcut('a', withPrompt(priority), false)).toBeUndefined();
+  it('W A S D are the camera’s: A does not fire the combat special, which has its button', () => {
+    for (const key of ['w', 'a', 's', 'd', 'W', 'A', 'S', 'D']) {
+      expect(resolveShortcut(key, withPrompt(combat), false)).toBeUndefined();
+      expect(resolveShortcut(key, withPrompt(priority), false)).toBeUndefined();
+    }
   });
 
   it('suspends answers while inflight and everything after game over', () => {

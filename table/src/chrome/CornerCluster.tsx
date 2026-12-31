@@ -46,7 +46,7 @@ export function CornerCluster() {
       {controls.special !== undefined && (
         <button data-answer="special" disabled={!controls.special.enabled}
           onClick={() => fire(controls.special!)}>
-          {controls.special.label} <kbd>A</kbd>
+          {controls.special.label}
         </button>
       )}
       {controls.secondary !== undefined && (

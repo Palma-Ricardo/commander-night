@@ -14,6 +14,7 @@ const TOGGLES = [
 ] as const;
 
 const KEYBINDS: readonly (readonly [key: string, action: string])[] = [
+  ['W A S D', 'Move the camera (Esc returns)'],
   ['L', 'Show/hide the phase strip'],
   ['T', 'Show/hide chat'],
   ['Tab', 'Ping what is under the cursor'],
