@@ -36,7 +36,7 @@ import { quadBounds } from '../render/world/geometry';
 import type { WorldHit, WorldRenderer } from '../render/world/WorldRenderer';
 import { startApp, StartError, startWorld3D, type StartFailure } from '../render/world3d/load';
 import {
-  ATTACK_POINTER, CARD_H, CARD_W, layoutWorld, MIDDLE, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts,
+  ATTACK_POINTER, CARD_H, layoutWorld, MIDDLE, OPP_HAND_SCALE, PILE_FOOTPRINT, PLACARD, seatLayouts,
   type PileZone, type SeatLayout,
 } from '../layout/world';
 import { spotToWorld, wholeOnBoard, worldToSpot } from '../layout/board-rect';
@@ -111,6 +111,7 @@ const CAROUSEL_LIVE_ALPHA = 0.5;
 const HIDDEN_FLYERS_MAX = 3;
 const HIDDEN_FLYER_MIN_MS = 260;
 const TETHER_TARGET = 0xff5647;  // a stack item points at its target (aggressive red)
+const TETHER_HEAD = 13;          // px, the length of an arrowhead
 const TETHER_SOURCE = 0xbfd0ff;  // fallback source-arrow tint when identity is unknown
 
 // Zones a newly-created actor can fly *in from* — the owner's pile/fan anchor, in
@@ -1466,7 +1467,8 @@ export class TableScene implements DirectorSink {
   }
 
   /** An attacker's arrow, in the color of the player it attacks: all the way when `whole`,
-   *  else a pointer from the edge of the card. */
+   *  else a short pointer. It starts at the middle of the card's front edge, the one toward the
+   *  far side of the gap, so that a pointer stays off the attackers beside this one. */
   private drawAttack(
     attacker: CardActor, id: Id, defenderId: Id, state: GameState, seats: readonly SeatLayout[], whole: boolean,
   ): void {
@@ -1475,26 +1477,30 @@ export class TableScene implements DirectorSink {
       ? { x: placard.x + placard.w / 2, y: placard.y + placard.h / 2 }
       : this.actorByObject(defenderId, 'battlefield')?.pos;
     if (target === undefined) return;
-    const from = attacker.pos;
-    const line = whole
-      ? { from, to: shortOf(target, from, placard !== undefined, placard !== undefined ? [placard] : []) }
-      : pointerTo(target, from, seats.map(s => s.placard));
-    if (line?.to === undefined) return;
+    const { x, y } = attacker.pos;
+    const from = { x, y: y > MIDDLE.y ? y - CARD_H / 2 : y + CARD_H / 2 };
+    const to = whole
+      ? shortOf(target, from, placard !== undefined, placard !== undefined ? [placard] : [])
+      : pointerEnd(target, from, seats.map(s => s.placard));
+    if (to === undefined) return;
     const player = placard !== undefined ? defenderId
       : state.players.flatMap(p => p.battlefield).find(p => p.id === defenderId)?.controllerId ?? '';
     const t = this.growing.get(id);
     const grown = t === undefined ? 1 : 1 - (1 - t / ATTACK_ARROW_GROW_MS) ** 3;
     this.combatLine(
-      { kind: 'attack', from: id, to: defenderId }, line.from, between(line.from, line.to, grown),
-      seatColorNumber(state, player), whole);
+      { kind: 'attack', from: id, to: defenderId }, from, between(from, to, grown),
+      seatColorNumber(state, player), whole, whole ? undefined : ATTACK_POINTER / 3);
   }
 
   /** One line of the combat, in table coordinates; not drawn if an end is behind the eye. The
-   *  ones that always stand there are straight, so that they pass over nothing beside them. */
-  private combatLine(arrow: NightScene['arrows'][number], from: Point, to: Point, color: number, bowed: boolean): void {
+   *  ones that always stand there are straight, so that they pass over nothing beside them. `head` is
+   *  the length of the arrowhead in table units, if it is not to be that of any tether. */
+  private combatLine(
+    arrow: NightScene['arrows'][number], from: Point, to: Point, color: number, bowed: boolean, head?: number,
+  ): void {
     const a = this.onScreen(from), b = this.onScreen(to);
     if (a === undefined || b === undefined) return;
-    this.tether(this.combatArrows, a, b, color, true, bowed);
+    this.tether(this.combatArrows, a, b, color, true, bowed, head && head * this.world.scaleAt(to));
     this.arrows.push(arrow);
   }
 
@@ -1552,8 +1558,12 @@ export class TableScene implements DirectorSink {
   }
 
   /** One tether: a gently bowed line, or a straight one, with an arrowhead at the pointed-at
-   *  end. Drawn in screen space (both endpoints are already projected). */
-  private tether(g: Graphics, from: Point, to: Point, color: number, arrowAtTo: boolean, bowed = true): void {
+   *  end. Drawn in screen space (both endpoints are already projected). The line is as heavy
+   *  as suits the length of the head. */
+  private tether(
+    g: Graphics, from: Point, to: Point, color: number, arrowAtTo: boolean, bowed = true, h = TETHER_HEAD,
+  ): void {
+    const width = 3 * h / TETHER_HEAD;
     const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
     const dx = to.x - from.x, dy = to.y - from.y;
     const len = Math.hypot(dx, dy) || 1;
@@ -1561,18 +1571,17 @@ export class TableScene implements DirectorSink {
     const bow = bowed ? Math.min(60, len * 0.16) : 0;
     const cx = mx - (dy / len) * bow, cy = my + (dx / len) * bow;
     g.moveTo(from.x, from.y).quadraticCurveTo(cx, cy, to.x, to.y)
-      .stroke({ width: 3, color, alpha: 0.9, cap: 'round' });
+      .stroke({ width, color, alpha: 0.9, cap: 'round' });
     // arrowhead: aim along the tangent at the pointed-at end (from the control pt)
     const head = arrowAtTo ? to : from;
     const ctrl = { x: cx, y: cy };
     const ang = Math.atan2(head.y - ctrl.y, head.x - ctrl.x);
-    const h = 13;
     for (const d of [2.5, -2.5]) {
       g.moveTo(head.x, head.y)
         .lineTo(head.x + Math.cos(ang + d) * h, head.y + Math.sin(ang + d) * h)
-        .stroke({ width: 3, color, alpha: 0.9, cap: 'round' });
+        .stroke({ width, color, alpha: 0.9, cap: 'round' });
     }
-    g.circle(arrowAtTo ? from.x : to.x, arrowAtTo ? from.y : to.y, 4).fill({ color, alpha: 0.9 });
+    g.circle(arrowAtTo ? from.x : to.x, arrowAtTo ? from.y : to.y, 4 * h / TETHER_HEAD).fill({ color, alpha: 0.9 });
   }
 
   // ── actor helpers ────────────────────────────────────────────────────────────
@@ -3592,14 +3601,11 @@ function meets(from: Point, to: Point, r: Rect): number {
   return enter < leave ? enter : 1;
 }
 
-/** An attacker's short pointer: from the edge of its card, whose middle is `from`, toward
- *  `target`, and no farther than the first placard. Undefined when it has no room. */
-function pointerTo(target: Point, from: Point, placards: readonly Rect[]): { from: Point; to: Point } | undefined {
-  const dx = target.x - from.x, dy = target.y - from.y;
-  const len = Math.hypot(dx, dy);
-  const edge = Math.min(CARD_W / 2 / Math.abs(dx), CARD_H / 2 / Math.abs(dy));
-  const end = Math.min(edge + ATTACK_POINTER / len, ...placards.map(r => meets(from, target, r)));
-  return end > edge ? { from: between(from, target, edge), to: between(from, target, end) } : undefined;
+/** Where an attacker's short pointer ends that starts at `from`: toward `target`, and no
+ *  farther than the first placard. */
+function pointerEnd(target: Point, from: Point, placards: readonly Rect[]): Point {
+  const reach = ATTACK_POINTER / Math.hypot(target.x - from.x, target.y - from.y);
+  return between(from, target, Math.min(reach, ...placards.map(r => meets(from, target, r))));
 }
 
 /** Where an attack that starts at `from` ends: just short of a card, so that the faces meet

@@ -7,7 +7,7 @@ import type { Graphics } from 'pixi.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { Point, Rect } from '../src/layout/types';
 import { STACK_SPAN_MAX } from '../src/layout/stack-pile';
-import { ATTACK_POINTER, CARD_H, CARD_W, combatStrip, seatLayouts } from '../src/layout/world';
+import { ATTACK_POINTER, CARD_H, CARD_W, combatStrip, MIDDLE, seatLayouts } from '../src/layout/world';
 import { HL_COMBAT } from '../src/scene/interaction';
 import { ATTACK_ARROW_GROW_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
@@ -74,6 +74,11 @@ function setup(first: GameState = board(), slid?: number) {
     },
     arrows: () => t.scene.scene().arrows,
     pos: (id: Id): Point => t.inner.actors.get(id)!.pos,
+    /** The middle of the edge of a card that is toward the table's horizontal center line. */
+    front: (id: Id): Point => {
+      const { x, y } = t.inner.actors.get(id)!.pos;
+      return { x, y: y > MIDDLE.y ? y - CARD_H / 2 : y + CARD_H / 2 };
+    },
     placard: (id: Id): Rect => t.scene.scene().placards.find(p => p.playerId === id)!.rect,
   };
 }
@@ -103,20 +108,29 @@ describe('the arrows of a combat', () => {
     expect(t.arrows()).toEqual([attacks('p1-bear', 'p3')]);
   });
 
-  it.each(['p2', 'p3', 'p4', 'walker'])('point from the edge of the attacker toward %s, in the color of its player', defender => {
+  it.each(['p2', 'p3', 'p4', 'walker'])('point from the middle of the attacker\u2019s front edge toward %s, in the color of its player', defender => {
     const state = board(group('p1-bear', defender));
     const t = setup(state);
     const [arrow, ...more] = t.drawn();
     expect(more).toEqual([]);
-    const at = t.pos('p1-bear');
+    const at = t.front('p1-bear');
     const target = defender === 'walker' ? t.pos('walker') : middle(t.placard(defender));
-    // It begins on the outline of the card…
-    expect(Math.max(Math.abs(arrow!.from.x - at.x) / (CARD_W / 2), Math.abs(arrow!.from.y - at.y) / (CARD_H / 2))).toBeCloseTo(1, 4);
-    // …and runs one pointer's length along the way to the target.
+    expect(length({ from: at, to: arrow!.from })).toBeLessThan(0.01);
     expect(length(arrow!)).toBeCloseTo(ATTACK_POINTER, 2);
     const way = Math.atan2(target.y - at.y, target.x - at.x);
     expect(Math.atan2(arrow!.to.y - arrow!.from.y, arrow!.to.x - arrow!.from.x)).toBeCloseTo(way, 4);
     expect(arrow!.color).toBe(seatColorNumber(state, defender === 'walker' ? 'p3' : defender));
+  });
+
+  it('have a head a third as long as the pointer, on the table', () => {
+    const t = setup(board(group('p1-bear', 'p4')));
+    const barbs = vi.spyOn((t.inner as unknown as { combatArrows: Graphics }).combatArrows, 'lineTo');
+    const { to } = t.drawn()[0]!;
+    const tip = t.inner.world.toScreen(to);
+    expect(barbs).toHaveBeenCalledTimes(2);
+    for (const [x, y] of barbs.mock.calls) {
+      expect(Math.hypot(x - tip.x, y - tip.y)).toBeCloseTo(ATTACK_POINTER / 3 * t.inner.world.scaleAt(to), 4);
+    }
   });
 
   it.each(['p2', 'p3', 'p4', 'walker'])('run all the way to %s while the pointer is on the attacker', defender => {
@@ -127,7 +141,7 @@ describe('the arrows of a combat', () => {
     const [arrow, other, ...more] = t.drawn();
     expect(more).toEqual([]);
     expect(other).toEqual(standing[1]);
-    expect(length({ from: arrow!.from, to: t.pos('p1-bear') })).toBeLessThan(0.01);
+    expect(length({ from: arrow!.from, to: t.front('p1-bear') })).toBeLessThan(0.01);
     if (defender === 'walker') expect(length({ from: arrow!.to, to: t.pos('walker') })).toBeCloseTo(58, 1);
     else expect(outside(arrow!.to, t.placard(defender))).toBeLessThanOrEqual(14.01);
     expect(arrow!.color).toBe(standing[0]!.color);
@@ -171,7 +185,7 @@ describe('the arrows of a combat', () => {
 
   const PLAYERS = ['p1', 'p2', 'p3', 'p4'];
   const PAIRS = PLAYERS.flatMap(a => PLAYERS.filter(d => d !== a).map(d => [a, d] as const));
-  it.each(PAIRS)('never pass over a placard, when %s attacks %s', (attacker, defender) => {
+  it.each(PAIRS)('never pass over a placard, nor a pointer over another card, when %s attacks %s', (attacker, defender) => {
     for (const n of [1, 12]) {
       const state = board();
       const army = (seat: Id): Id[] => {
@@ -186,7 +200,15 @@ describe('the arrows of a combat', () => {
         const home = seatLayouts(state).find(s => s.player.id === defender)!.placard;
         expect(Math.abs(t.placard(defender).x - home.x)).toBe(slid);
         const lines = t.drawn();
-        expect(lines.filter(l => l.color === seatColorNumber(state, defender))).toHaveLength(n);
+        const pointers = lines.filter(l => l.color === seatColorNumber(state, defender));
+        expect(pointers).toHaveLength(n);
+        pointers.forEach(({ path }, i) => {
+          for (const [id, { pos: { x, y } }] of t.inner.actors) {
+            if (id === attackers[i] || t.inner.actors.get(id)!.placement.zone !== 'battlefield') continue;
+            const card = { x: x - CARD_W / 2, y: y - CARD_H / 2, w: CARD_W, h: CARD_H };
+            expect(path.some(p => inside(p, card))).toBe(false);
+          }
+        });
         for (const { path } of lines) {
           for (const id of PLAYERS) expect(path.some(p => inside(p, t.placard(id)))).toBe(false);
         }
