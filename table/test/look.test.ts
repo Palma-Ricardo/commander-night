@@ -91,7 +91,7 @@ describe('looking around', () => {
     const look = held();
     look.move({ x: AT.x + 50, y: AT.y }, RIGHT | 1);
     look.move({ x: AT.x + 60, y: AT.y }, 1);
-    expect([look.held, look.active, step(look), look.wheel(-100)]).toEqual([false, false, undefined, false]);
+    expect([look.held, look.active, step(look)]).toEqual([false, false, undefined]);
     look.press(AT);
     expect([look.moved, step(look)]).toEqual([false, undefined]);
   });
@@ -106,15 +106,13 @@ describe('looking around', () => {
     expect(look.moved).toBe(false);
   });
 
-  it('does nothing more once spent, but keeps the wheel until the button is up', () => {
+  it('does nothing more once spent, until the next press', () => {
     const look = held();
     look.move({ x: AT.x + 20, y: AT.y }, RIGHT);
     look.spend();
     look.move({ x: AT.x + 50, y: AT.y }, RIGHT);
-    expect(look.wheel(-100)).toBe(true);
     expect([look.held, look.active, look.moved, step(look)]).toEqual([false, false, true, undefined]);
     look.end();
-    expect(look.wheel(-100)).toBe(false);
     look.press(AT);
     look.wheel(-100);
     expect([look.held, look.active]).toEqual([true, true]);
@@ -438,7 +436,7 @@ describe('moving', () => {
 
   it('goes one step along that line for each notch of the wheel', () => {
     const look = held();
-    expect(look.wheel(-100)).toBe(true);
+    look.wheel(-100);
     expect(look.moved).toBe(true);
     const there = step(look)!;
     near(there.eye, along(POSE, LOOK_WHEEL_STEP));
@@ -642,6 +640,28 @@ describe('the keys without the button', () => {
     look.releaseKeys();
     look.key('KeyD', true);
     expect(look.flying).toBe(true);
+  });
+});
+
+describe('the wheel without the button', () => {
+  it('moves the eye just as well', () => {
+    const [bare, pressed] = [new LookGesture(), held()];
+    for (const look of [bare, pressed]) look.wheel(-100);
+    expect([bare.flying, bare.active, bare.moved]).toEqual([true, false, false]);
+    const to = step(bare)!;
+    near(to.eye, along(POSE, LOOK_WHEEL_STEP));
+    expect(step(pressed)).toEqual(to);
+    expect([bare.flying, step(bare)]).toEqual([false, undefined]);
+  });
+
+  it('moves it no more once the camera was sent elsewhere, until it is turned again', () => {
+    for (const look of [held(), new LookGesture()]) {
+      look.wheel(-100);
+      look.spend();
+      expect([look.flying, step(look)]).toEqual([false, undefined]);
+      look.wheel(-100);
+      near(step(look)!.eye, along(POSE, LOOK_WHEEL_STEP));
+    }
   });
 });
 

@@ -211,6 +211,7 @@ describe('the right button', () => {
     expect(scroll).not.toHaveBeenCalled();
     expect(wheel.preventDefault).toHaveBeenCalledTimes(1);
     t.release();
+    t.glue.pointer = t.middle('h2');
     t.glue.handleWheel(wheel);
     expect(scroll).toHaveBeenCalledTimes(1);
   });
@@ -372,6 +373,107 @@ describe('W A S D without the right button', () => {
     expect(t.scene.leaveFreeCamera()).toBe(true);
     t.run(100);
     expect(t.inner.director.isFree()).toBe(false);
+  });
+});
+
+describe('the wheel without the right button', () => {
+  const FELT = { x: VP.w / 2, y: 400 };
+  const setup = (at: Point | string = FELT) => {
+    const t = fly();
+    t.scene.releaseCamera();
+    t.run(1000);
+    const zoom = vi.fn(() => true), scroll = vi.spyOn(t.glue, 'scrollHandBy');
+    t.scene.onZoomPreview = zoom;
+    t.glue.pointer = typeof at === 'string' ? t.middle(at) : at;
+    const from = t.inner.director.lookFrom();
+    /** Turn it a notch, and one frame; whether the browser was kept from it. */
+    const wheel = (more: object = {}): boolean => {
+      const e = { deltaY: -100, deltaX: 0, deltaMode: 0, altKey: false, ctrlKey: false, metaKey: false, preventDefault: vi.fn(), ...more };
+      t.glue.handleWheel(e);
+      t.glue.tick(16);
+      return e.preventDefault.mock.calls.length > 0;
+    };
+    const moved = (): number => {
+      const { eye } = t.inner.director.lookFrom();
+      return Math.hypot(eye.x - from.eye.x, eye.y - from.eye.y, eye.z - from.eye.z);
+    };
+    const preview = (): void => {
+      t.emit(t.actor('p1-bear'), 'pointerover', { buttons: 0, pointerType: 'mouse', global: t.glue.pointer });
+      t.run(200);
+      expect(t.glue.previewActorKey).toBeDefined();
+    };
+    return { ...t, zoom, scroll, from, wheel, moved, preview };
+  };
+
+  it('takes the free camera from the followed view, a step toward the middle of the window', () => {
+    const t = setup();
+    const middle = { x: VP.w / 2, y: VP.h / 2 }, felt = unproject(t.from, VP, middle)!;
+    expect(t.inner.director.isFollowing()).toBe(true);
+    expect(t.wheel()).toBe(true);
+    expect(t.inner.director.isFree()).toBe(true);
+    expect(t.moved()).toBeCloseTo(LOOK_WHEEL_STEP, 6);
+    const there = project(t.pose()!, VP, { x: felt.x, y: 0, z: felt.y })!;
+    expect(Math.hypot(there.x - middle.x, there.y - middle.y)).toBeLessThan(1e-6);
+    expect(t.scroll).not.toHaveBeenCalled();
+    expect(t.scene.leaveFreeCamera()).toBe(true);
+    t.run(1000);
+    expect(t.inner.director.lookFrom()).toEqual(t.from);
+  });
+
+  it('does so with a card’s preview open too, whose text does not scroll', () => {
+    const t = setup('p1-bear');
+    t.preview();
+    expect(t.wheel()).toBe(true);
+    expect(t.moved()).toBeCloseTo(LOOK_WHEEL_STEP, 6);
+    expect(t.zoom).not.toHaveBeenCalled();
+  });
+
+  it('zooms the preview with Alt, and leaves the camera', () => {
+    const t = setup('p1-bear');
+    t.preview();
+    expect(t.wheel({ altKey: true })).toBe(true);
+    expect(t.zoom.mock.calls).toEqual([[-100]]);
+    expect([t.moved(), t.inner.director.isFree()]).toEqual([0, false]);
+  });
+
+  it('scrolls a long hand while the pointer is on the row, and leaves the camera', () => {
+    const t = setup('h2');
+    expect(t.wheel({ deltaY: 100 })).toBe(true);
+    expect(t.scroll).toHaveBeenCalledTimes(1);
+    expect(t.moved()).toBe(0);
+  });
+
+  it('moves the camera over a hand that is all in view', () => {
+    const t = setup('h2');
+    const short = board();
+    short.me.hand.length = 3;
+    t.scene.present(short);
+    t.run(1000);
+    t.glue.pointer = t.middle('h2');
+    expect(t.wheel()).toBe(true);
+    expect(t.moved()).toBeCloseTo(LOOK_WHEEL_STEP, 6);
+  });
+
+  it('scrolls the open carousel, and leaves the camera', () => {
+    const t = setup();
+    const strip = vi.spyOn(t.scene, 'scrollCarouselBy').mockReturnValue(true);
+    Object.assign(t.scene, { carouselKey: 'p1:graveyard' });
+    expect(t.wheel()).toBe(true);
+    expect(strip.mock.calls).toEqual([[-100]]);
+    expect(t.moved()).toBe(0);
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])('leaves the browser its own: %o', more => {
+    const t = setup();
+    expect(t.wheel(more)).toBe(false);
+    expect(t.moved()).toBe(0);
+  });
+
+  it('does nothing before there is a game', () => {
+    const t = setup();
+    Object.assign(t.scene, { latestState: undefined });
+    expect(t.wheel()).toBe(false);
+    expect(t.moved()).toBe(0);
   });
 });
 

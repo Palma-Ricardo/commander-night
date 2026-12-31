@@ -198,6 +198,28 @@ test('a notch of the wheel while looking moves the eye a step toward the middle 
   await page.mouse.up({ button: 'right' });
 });
 
+test('W and the wheel move the camera without the right button, and Esc glides home', async ({ page }) => {
+  const before = await home(page);
+  await page.mouse.move(START.x, START.y);
+  const middle = await middleOfView(page);
+  await page.mouse.wheel(0, -200);
+  await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBe(true);
+  const { pose: near } = await cameraOf(page);
+  expect(await fromMiddle(page, middle), 'the wheel goes toward the middle of the window').toBeLessThan(0.1);
+
+  await page.keyboard.down('w');
+  await expect.poll(async () => (await cameraOf(page)).pose!.eye.z, { timeout: STEP_MS }).toBeLessThan(near!.eye.z - 100);
+  await page.keyboard.up('w');
+  await boardAtRest(page);
+  const { pose: there } = await cameraOf(page);
+  expect({ ...there!.eye, z: 0 }, 'over the ground, straight ahead').toEqual({ ...near!.eye, z: 0 });
+
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await cameraOf(page)).free, { timeout: STEP_MS }).toBeUndefined();
+  await boardAtRest(page);
+  expect(await cameraOf(page), 'the followed view again').toEqual(before);
+});
+
 test('a far seat is viewed from its own side, and its cards are picked where they are drawn', async ({ page }) => {
   await home(page);
   // Seats go around the table against the order of the list, so the last before the hero is

@@ -1,6 +1,6 @@
-// Flying the 3D table's camera: W A S D move the eye over the ground at any time, and while the
-// right mouse button is held, the pointer turns the view about the point in the middle of the
-// window and the wheel moves the eye toward that point and away. This is the gesture alone, free of Pixi and of the DOM: the
+// Flying the 3D table's camera: W A S D move the eye over the ground, the wheel moves it toward
+// the point in the middle of the window and away, and while the right mouse button is held the
+// pointer turns the view about that point. This is the gesture alone, free of Pixi and of the DOM: the
 // scene tells it what the player does, and asks it once a frame where that takes the camera.
 
 import {
@@ -169,17 +169,14 @@ export class LookGesture {
     this.spentKeys.clear();
   }
 
-  /** The wheel turned, by a `WheelEvent`'s delta and mode; whether the look takes it. */
-  wheel(delta: number, mode = 0): boolean {
-    if (!this.isHeld) return false;
-    if (this.isSpent) return true;
+  /** The wheel turned, by a `WheelEvent`'s delta and mode. */
+  wheel(delta: number, mode = 0): void {
     this.notches -= delta * (WHEEL_PX[mode] ?? 1) / NOTCH_PX;
-    this.hasMoved = true;
-    return true;
+    if (this.isHeld) this.hasMoved = true;
   }
 
   /** The button is up. `moved` still says what its press came to, for a right-click that is
-   *  reported only now. The keys go on as they were. */
+   *  reported only now. The keys and the wheel go on as they were. */
   end(): void {
     this.drop();
     this.isHeld = false;
@@ -187,11 +184,11 @@ export class LookGesture {
   }
 
   /** The camera was sent elsewhere. The keys that are down move it no more, and neither does
-   *  the pointer until the button is up; the look still takes them and the wheel, and is no
-   *  right-click. */
+   *  the pointer until the button is up, which is then no right-click. */
   spend(): void {
     this.velocity = STILL;
     this.rest = undefined;
+    this.notches = 0;
     for (const code of this.down) this.spentKeys.add(code);
     this.down.clear();
     if (!this.isHeld) return;
@@ -206,10 +203,9 @@ export class LookGesture {
     this.hasMoved = false;
   }
 
-  /** Forget what `step` has not taken of the button's, and what the view turned about. */
+  /** Forget the travel that `step` has not taken, and what the view turned about. */
   private drop(): void {
     this.travel = { x: 0, y: 0 };
-    this.notches = 0;
     this.orbit = undefined;
   }
 
@@ -222,8 +218,8 @@ export class LookGesture {
   /** The held button is looking around now. */
   get active(): boolean { return this.held && this.hasMoved; }
 
-  /** A key is down that moves the eye. */
-  get flying(): boolean { return this.down.size > 0; }
+  /** A key is down that moves the eye, or the wheel has just turned. */
+  get flying(): boolean { return this.down.size > 0 || this.notches !== 0; }
 
   /** The keys are up and the eye is not at rest yet. */
   get settling(): boolean { return this.rest !== undefined || (this.down.size === 0 && !isStill(this.velocity)); }

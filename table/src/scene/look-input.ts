@@ -1,5 +1,5 @@
 // The browser's side of the look gesture (look.ts): the events that start, move and end
-// it, and what they keep from the browser. The keys, which need no button, come through chrome/shortcuts.ts and
+// it, and what they keep from the browser. The keys come through chrome/shortcuts.ts and
 // the wheel through the scene's own handler, which both have to choose who gets them.
 
 import type { Point } from '../layout/types';

@@ -248,7 +248,7 @@ export class TableScene implements DirectorSink {
   // in the frame loop, re-resolving actors by id so a replaced actor is a no-op.
   private timers: { left: number; fn: () => void }[] = [];
   private reducedMotion = false;
-  /** The held right button and W A S D, flying the 3D table's camera. */
+  /** The held right button, W A S D and the wheel, flying the 3D table's camera. */
   private readonly look = new LookGesture();
   /** What the last `paint` drew from, so `frame` can skip a still table. */
   private painted: PaintedInputs | undefined;
@@ -491,8 +491,8 @@ export class TableScene implements DirectorSink {
     // The canvas never shows the browser's context menu: right-click inspects a
     // card (rightclick on the actor).
     const onContextMenu = (e: Event): void => e.preventDefault();
-    // Wheel scrolls the open carousel, else the hand fan (§4.4, #8); Alt+wheel
-    // zooms. Carousel closed and a hand that fits ⇒ the wheel does nothing.
+    // Wheel scrolls the open carousel, or the hand fan under the pointer (§4.4, #8);
+    // Alt+wheel zooms a card. Otherwise it moves the camera.
     const onWheel = (e: WheelEvent): void => this.handleWheel(e);
     // Alt is the magnifier (#13, amended): it opens the preview panel without the
     // HOVER_DWELL_MS wait and owns the zoom wheel. Tracked on window rather than read
@@ -2005,22 +2005,25 @@ export class TableScene implements DirectorSink {
     return carouselContent(this.currentPrompt, state, ui.browse, ui.filter, ui.viewKey);
   }
 
-  /** Wheel over the canvas scrolls the open carousel, else the hand fan (§4.4,
-   *  #8); **Alt**+wheel zooms whatever the pointer is on (#13).
+  /** Wheel over the canvas scrolls the open carousel, or the hand fan the pointer is on
+   *  (§4.4, #8); **Alt**+wheel zooms the card the pointer is on (#13). Anywhere else, and
+   *  while the right button is held, it moves the camera: also with a preview open, whose
+   *  text does not scroll.
    *
    *  The bare wheel used to zoom and only paged the carousel as a fallback, which
    *  worked while the carousel turned in discrete pages. A continuous strip (#8)
    *  wants the wheel outright — scrolling a strip *is* the wheel gesture, and its
    *  cards pop previews constantly, so a zoom-first rule left the strip barely
    *  scrollable. Now the hand scrolls the same way, so the wheel drives whichever
-   *  row is on screen. Magnification moved to a held modifier rather than keep
+   *  row it is over. Magnification moved to a held modifier rather than keep
    *  fighting the scroll for one gesture. Alt applies everywhere, so the rule needs
    *  no thought about what happens to be under the pointer:
-   *  **wheel scrolls, Alt+wheel zooms.** */
+   *  **wheel scrolls a row or moves the camera, Alt+wheel zooms a card.** */
   private handleWheel(e: WheelEvent): void {
     this.dwellMs = Math.min(this.dwellMs, 0);   // a spent rest stays spent
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-    if (this.look.wheel(delta, e.deltaMode)) { e.preventDefault(); return; }
+    const dolly = (): void => { this.look.wheel(delta, e.deltaMode); e.preventDefault(); };
+    if (this.look.held) { dolly(); return; }
     if (e.altKey) {
       // A raised hand card zooms in place — the hand reads by lift, never by
       // panel (§9), so the lift *is* its preview. Otherwise any open preview
@@ -2035,13 +2038,22 @@ export class TableScene implements DirectorSink {
       }
       return;
     }
-    // Bare wheel: scroll the open carousel, else scroll the hand fan (#8). Both are
-    // the same push-the-row gesture; only one is ever open at a time.
+    // Bare wheel: scroll the open carousel, else the hand fan (#8). Both are the same
+    // push-the-row gesture. A hand that fits has nothing to scroll.
     if (this.carouselKey !== undefined) {
       if (this.scrollCarouselBy(delta)) e.preventDefault();
       return;
     }
-    if (this.scrollHandBy(delta)) e.preventDefault();
+    if (this.isOverRow() && this.scrollHandBy(delta)) { e.preventDefault(); return; }
+    if (this.latestState !== undefined && !e.ctrlKey && !e.metaKey) dolly();   // with those it is the browser's zoom
+  }
+
+  /** The pointer is on a card of the hand's row. One scrolled out of the fan's window is not
+   *  there to point at. */
+  private isOverRow(): boolean {
+    const p = this.pointer;
+    return p !== undefined && [...this.actors.values()].some(a =>
+      a.space === 'screen' && isHandCard(a) && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), p));
   }
 
   // ── presses on a card ────────────────────────────────────────────────────────
@@ -2999,10 +3011,7 @@ export class TableScene implements DirectorSink {
     if (over?.objectId !== undefined && PUBLIC_ZONES.has(over.placement.zone)) {
       return { card: over.card?.id ?? over.objectId };   // an ability's card is its source
     }
-    for (const a of this.actors.values()) {
-      // A hand card scrolled out of the fan's window is not there to point at.
-      if (a.space === 'screen' && isHandCard(a) && a.view.eventMode !== 'none' && anchorContains(a.hitBounds(), pointer)) return undefined;
-    }
+    if (this.isOverRow()) return undefined;
     const hit = this.world.pick(pointer);
     if (hit?.kind === 'card' && this.actors.get(hit.key)?.placement.zone === 'hand') return undefined;
     const at = this.tableAt(pointer);
@@ -3060,7 +3069,7 @@ export class TableScene implements DirectorSink {
     this.director.keepVisible(pts);
   }
 
-  // ── the free camera: W A S D, and the right mouse button held on the 3D table ──
+  // ── the free camera: W A S D, the wheel, and the right button held on the table ──
 
   /** A frame of the whole table. The look comes first, so the frame shows it. */
   private tick(dtMs: number): void {
@@ -3073,7 +3082,7 @@ export class TableScene implements DirectorSink {
       this.hidePreview();
       this.lowerHand();
     } else if (this.look.flying) {
-      // From a view, the first key takes the free camera.
+      // From a view, the first key or turn of the wheel takes the free camera.
     } else if (!this.look.settling) {
       return;
     } else if (!this.director.isFree()) {
