@@ -115,6 +115,28 @@ class StackControllersTest {
     }
 
     @Test
+    void theCastLineCorrectsASpellFirstTakenForAnothers() {
+        // Cat answers Bob's spell off the top of a library: no zone of Cat's lost a card
+        GameState prev = state(CAT, List.of(controlled(spell("s1", "Shock"), BOB)), seat(ME), seat(BOB), seat(CAT));
+        GameState next = state(CAT, List.of(spell("s1", "Shock"), spell("s2", "Bolt")), seat(ME), seat(BOB), seat(CAT));
+        GameState first = StackControllers.fill(prev, next, List.of());
+        assertEquals(List.of(BOB, BOB), controllers(first), "taken for the item under it");
+        List<LogEntry> line = List.of(log("Cat casts Bolt [def] from library", ref("h1", "Bolt")));
+        GameState corrected = StackControllers.fill(first, next, line);
+        assertEquals(List.of(BOB, CAT), controllers(corrected));
+        assertEquals(List.of(BOB, CAT), controllers(StackControllers.fill(corrected, next, List.of())), "and it stays");
+    }
+
+    @Test
+    void aCastLineCorrectsNoneOfTwoSpellsOfTheSameName() {
+        List<StackItem> bolts = List.of(controlled(spell("s1", "Bolt"), BOB), controlled(spell("s2", "Bolt"), BOB));
+        GameState prev = state(CAT, bolts, seat(ME), seat(BOB), seat(CAT));
+        GameState next = state(CAT, List.of(spell("s1", "Bolt"), spell("s2", "Bolt")), seat(ME), seat(BOB), seat(CAT));
+        assertEquals(List.of(BOB, BOB), controllers(StackControllers.fill(prev, next, List.of(
+                log("Cat casts Bolt [def] from library", ref("h1", "Bolt"))))));
+    }
+
+    @Test
     void anItemKeepsItsFirstController() {
         GameState first = state(BOB, List.of(controlled(spell("s1", "Bolt"), BOB),
                         controlled(ability("a1", "perm", "Seer"), CAT)),

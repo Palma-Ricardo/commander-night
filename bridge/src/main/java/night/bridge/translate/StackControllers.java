@@ -16,7 +16,8 @@ import java.util.Set;
  * none: a spell arrives as a plain card, and {@link ViewTranslator} can place an
  * ability only while its source is on a battlefield. So the answer is worked out
  * once, when an item first shows, and copied from state to state after that:
- * priority moves on and sources die while the item waits.
+ * priority moves on and sources die while the item waits. Only a cast line that comes
+ * later changes it.
  *
  * <p>For a new spell, XMage's priority holder is the caster. The cast line can't do
  * that job alone, because XMage logs it when the costs are paid, after the spell has
@@ -41,23 +42,28 @@ public final class StackControllers {
         List<StackItem> stack = new ArrayList<>();   // bottom → top, so an item sees those under it
         for (StackItem item : next.stack()) {
             StackItem before = prev == null ? null : onStack(prev, item.id());
-            String controller = before != null && before.controllerId() != null ? before.controllerId()
+            String known = before == null ? null : before.controllerId();
+            String controller = item.kind() == StackItem.Kind.SPELL ? ofSpell(prev, next, item, before == null, known, logs)
+                    : known != null ? known
                     : item.controllerId() != null ? item.controllerId()
-                    : item.kind() == StackItem.Kind.ABILITY ? ofAbility(prev, next, stack, item, logs)
-                    : ofSpell(prev, next, item, before == null, logs);
+                    : ofAbility(prev, next, stack, item, logs);
             stack.add(new StackItem(item.id(), controller, item.kind(), item.card(), item.text(), item.targets()));
         }
         return new GameState(next.gameId(), next.status(), next.rollbackTurnsAllowed(), next.turn(),
                 next.players(), stack, next.combat(), next.revealed(), next.lookedAt(), next.me());
     }
 
-    private static String ofSpell(GameState prev, GameState next, StackItem item, boolean isNew,
+    /** The cast line outranks what is known: it corrects a spell that was first taken for another player's. */
+    private static String ofSpell(GameState prev, GameState next, StackItem item, boolean isNew, String known,
                                   List<LogEntry> logs) {
-        // A line that may still be about a spell of the same name already there says nothing about this one.
-        String caster = isNew && prev != null && prev.stack().stream().anyMatch(i -> sameName(i, item))
-                ? null : speaker(next, item, CASTS, logs);
-        if (caster != null || prev == null || !isNew) {
+        // With another spell of the same name there, now or before, a line may be about that one.
+        boolean unique = !hasTwin(next, item) && (prev == null || !hasTwin(prev, item));
+        String caster = unique ? speaker(next, item, CASTS, logs) : null;
+        if (caster != null) {
             return caster;
+        }
+        if (known != null || prev == null || !isNew) {
+            return known;
         }
         String holder = next.turn().priorityPlayerId();
         return prev.stack().isEmpty() || gaveUpACard(prev, next, holder)
@@ -93,6 +99,11 @@ public final class StackControllers {
         }
         return next.me() != null && next.me().hand().stream().anyMatch(c -> source.equals(c.id()))
                 ? next.me().playerId() : null;
+    }
+
+    private static boolean hasTwin(GameState state, StackItem item) {
+        return state.stack().stream().anyMatch(i ->
+                i.kind() == StackItem.Kind.SPELL && !i.id().equals(item.id()) && sameName(i, item));
     }
 
     private static boolean sameName(StackItem a, StackItem b) {
