@@ -112,6 +112,8 @@ const HIDDEN_FLYERS_MAX = 3;
 const HIDDEN_FLYER_MIN_MS = 260;
 const TETHER_TARGET = 0xff5647;  // a stack item points at its target (aggressive red)
 const TETHER_HEAD = 13;          // px, the length of an arrowhead
+const TETHER_WIDTH_MIN = 2;      // px: a thinner line is easy to miss
+const POINTER_HEAD_MIN = 6;      // px, of an attacker's pointer, whose head shrinks with the table
 const TETHER_SOURCE = 0xbfd0ff;  // fallback source-arrow tint when identity is unknown
 
 // Zones a newly-created actor can fly *in from* — the owner's pile/fan anchor, in
@@ -1494,13 +1496,15 @@ export class TableScene implements DirectorSink {
 
   /** One line of the combat, in table coordinates; not drawn if an end is behind the eye. The
    *  ones that always stand there are straight, so that they pass over nothing beside them. `head` is
-   *  the length of the arrowhead in table units, if it is not to be that of any tether. */
+   *  the length of the arrowhead in table units, if it is not to be that of any tether; from
+   *  far away it stays long enough to be seen. */
   private combatLine(
     arrow: NightScene['arrows'][number], from: Point, to: Point, color: number, bowed: boolean, head?: number,
   ): void {
     const a = this.onScreen(from), b = this.onScreen(to);
     if (a === undefined || b === undefined) return;
-    this.tether(this.combatArrows, a, b, color, true, bowed, head && head * this.world.scaleAt(to));
+    this.tether(this.combatArrows, a, b, color, true, bowed,
+      head && Math.max(POINTER_HEAD_MIN, head * this.world.scaleAt(to)));
     this.arrows.push(arrow);
   }
 
@@ -1559,11 +1563,11 @@ export class TableScene implements DirectorSink {
 
   /** One tether: a gently bowed line, or a straight one, with an arrowhead at the pointed-at
    *  end. Drawn in screen space (both endpoints are already projected). The line is as heavy
-   *  as suits the length of the head. */
+   *  as suits the length of the head, and never too thin to see. */
   private tether(
     g: Graphics, from: Point, to: Point, color: number, arrowAtTo: boolean, bowed = true, h = TETHER_HEAD,
   ): void {
-    const width = 3 * h / TETHER_HEAD;
+    const width = Math.max(TETHER_WIDTH_MIN, 3 * h / TETHER_HEAD);
     const mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
     const dx = to.x - from.x, dy = to.y - from.y;
     const len = Math.hypot(dx, dy) || 1;

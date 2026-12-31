@@ -124,6 +124,8 @@ describe('the arrows of a combat', () => {
 
   it('have a head a third as long as the pointer, on the table', () => {
     const t = setup(board(group('p1-bear', 'p4')));
+    t.scene.focusSeat(0);   // near enough that the head is over its least length
+    t.settle();
     const barbs = vi.spyOn((t.inner as unknown as { combatArrows: Graphics }).combatArrows, 'lineTo');
     const { to } = t.drawn()[0]!;
     const tip = t.inner.world.toScreen(to);
@@ -131,6 +133,28 @@ describe('the arrows of a combat', () => {
     for (const [x, y] of barbs.mock.calls) {
       expect(Math.hypot(x - tip.x, y - tip.y)).toBeCloseTo(ATTACK_POINTER / 3 * t.inner.world.scaleAt(to), 4);
     }
+  });
+
+  it('are at least 2 px thick with a head of 6 px, however far the camera is', () => {
+    const t = setup(board(group('p1-bear', 'p4')));
+    const { combatArrows } = t.inner as unknown as { combatArrows: Graphics };
+    const barbs = vi.spyOn(combatArrows, 'lineTo'), strokes = vi.spyOn(combatArrows, 'stroke');
+    const eye = (y: number) => ({ eye: { x: MIDDLE.x, y, z: MIDDLE.y }, yaw: 0, pitch: -Math.PI / 2, fovY: 0.9 });
+    /** The width of the line and the length of its head, seen from this high. */
+    const from = (y: number): [number, number] => {
+      t.scene.scene().setPose!(eye(y));
+      t.inner.director.tick(16);
+      barbs.mockClear();
+      const { to } = t.drawn()[0]!;
+      const tip = t.inner.world.toScreen(to), [x, y1] = barbs.mock.calls[0]!;
+      return [(strokes.mock.calls[0]![0] as { width: number }).width, Math.hypot(x - tip.x, y1 - tip.y)];
+    };
+    const [farWidth, farHead] = from(8000);
+    expect(farWidth).toBe(2);
+    expect(farHead).toBeCloseTo(6, 6);
+    const [width, head] = from(1000);
+    expect(head).toBeGreaterThan(13);
+    expect(width).toBeCloseTo(3 * head / 13, 6);
   });
 
   it.each(['p2', 'p3', 'p4', 'walker'])('run all the way to %s while the pointer is on the attacker', defender => {
