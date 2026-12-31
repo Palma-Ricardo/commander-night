@@ -10,7 +10,7 @@ import { LYING } from '../src/camera/stance';
 import { spotToWorld } from '../src/layout/board-rect';
 import type { Point } from '../src/layout/types';
 import { CARD_H, CARD_W, seatLayouts, TAP_ANGLE, TILE_H, TILE_W } from '../src/layout/world';
-import { DROP_CONFIRM_MS, MOVE_FALL_MS, MOVE_LIFT, SPOT_MOVE_MS } from '../src/tuning';
+import { DRAG_SLOP_PX, DROP_CONFIRM_MS, MOVE_FALL_MS, MOVE_LIFT, SPOT_MOVE_MS } from '../src/tuning';
 import { mkCard, mkCreature, mkPerm, mkPlayer, mkState } from './helpers';
 import { cardFace, mountScene, recordFurniture, standInCanvas, world3d } from './scene-harness';
 
@@ -134,24 +134,46 @@ describe('dragging my permanent', () => {
   });
 
   it.each([['the whole table', undefined], ['my seat', 0], ['a far seat', 2]] as const)(
-    'keeps the point it was grabbed by under the pointer, at the height it is held at, from %s', (_, seat) => {
+    'goes as far as the pointer does at the height it is held at, from %s', (_, seat) => {
       const t = setup(PRIORITY, cardFace());
       if (seat !== undefined) { t.scene.focusSeat(seat); t.settle(); }
       const { x, y } = t.pos('bear');
       const { toScreen } = t.scene.scene();
       const grabbed = { x: 40, y: 30 };       // from its middle
       t.inScene.pointer = toScreen!({ x: x + grabbed.x, y: y + grabbed.y })!;
+      const from = t.aloft();
       t.fire('pointerdown', 'bear');
       for (const [dx, dy] of [[37, 21], [90, 64], [-55, 13]] as const) {
         t.inScene.pointer = toScreen!({ x: x + grabbed.x + dx, y: y + grabbed.y + dy })!;
         t.tick();
-        const now = t.pos('bear');
-        const seen = project(t.world.standing, t.world.viewport,
-          { x: now.x + grabbed.x, y: t.height('bear'), z: now.y + grabbed.y })!;
-        expect(seen.x).toBeCloseTo(t.inScene.pointer.x, 6);
-        expect(seen.y).toBeCloseTo(t.inScene.pointer.y, 6);
+        const to = t.aloft();
+        expect(t.pos('bear').x - x).toBeCloseTo(to.x - from.x, 6);
+        expect(t.pos('bear').y - y).toBeCloseTo(to.y - from.y, 6);
       }
     });
+
+  it.each([
+    ['the whole table', undefined, 0.03, 0.81], ['the whole table', undefined, 0.5, 0.5],
+    ['my seat', 0, 0.03, 0.81], ['my seat', 0, 0.5, 0.5],
+  ] as const)('rises straight up and lands where it lay when the pointer comes back, from %s (%#)', (_, seat, u, v) => {
+    const t = setup(PRIORITY, cardFace());
+    const home = { seat: 'p1', ...snap(u, v) };
+    t.placed({ bear: home });
+    if (seat !== undefined) t.scene.focusSeat(seat);
+    t.settle();
+    const { x, y } = t.pos('bear');
+    t.press('bear');
+    t.by(DRAG_SLOP_PX, 0);
+    t.by(-DRAG_SLOP_PX, 0);
+    expect(t.height('bear')).toBe(MOVE_LIFT);
+    expect(t.pos('bear').x).toBeCloseTo(x, 6);
+    expect(t.pos('bear').y).toBeCloseTo(y, 6);
+    expect(t.ghosts()).toHaveLength(1);
+    expect(t.ghosts()[0]!.x).toBeCloseTo(x, 6);
+    expect(t.ghosts()[0]!.y).toBeCloseTo(y, 6);
+    t.release('bear');
+    expect(t.sent(true)).toEqual([['bear', home.u, home.v, true]]);
+  });
 
   it('stops at the edge of my board', () => {
     const t = setup();
@@ -166,7 +188,7 @@ describe('dragging my permanent', () => {
     const t = setup();
     const held = t.pos('bear');
     t.press('bear');
-    const from = t.inner.world.toWorld(t.inScene.pointer)!;
+    const from = t.aloft();
     const expectNearest = (final: boolean): void => {
       const [, u, v, last] = t.onMoveCard.mock.lastCall!;
       expect(last).toBe(final);
@@ -583,8 +605,12 @@ describe('a card being moved', () => {
     t.release('bear');
     t.tick(MOVE_FALL_MS / 4);
     t.press('bear');
-    t.by(40, 0);
+    const at = t.pos('bear'), from = t.aloft();
+    t.inScene.pointer = { x: t.inScene.pointer.x + 40, y: t.inScene.pointer.y };
+    t.tick(0);
     expect(t.height('bear')).toBe(MOVE_LIFT);
+    expect(t.pos('bear').x - at.x).toBeCloseTo(t.aloft().x - from.x, 6);   // from where it was, with no jump
+    expect(t.pos('bear').y - at.y).toBeCloseTo(t.aloft().y - from.y, 6);
     t.release('bear');
     expect(t.sent(true)).toHaveLength(2);
     t.settle();

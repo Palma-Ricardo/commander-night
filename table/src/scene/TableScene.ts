@@ -137,7 +137,7 @@ function imgTier(zone: Zone): Tier {
 /** A battlefield card in hand (the 'move' drag). */
 interface CardLift {
   home: Spot;          // where it lay before the drag
-  grab: Point;         // from the pointer to its center, table units at the card's height
+  grab: Point;         // from the pointer to its center, table units at MOVE_LIFT
   relayed: boolean;    // the other seats have seen it move
   relay: ReturnType<typeof createMoveThrottle>;
 }
@@ -2556,7 +2556,9 @@ export class TableScene implements DirectorSink {
   }
 
   private liftCard(id: Id, actor: CardActor, press: Point): CardLift {
-    const from = this.tableAt(press, actor.stanceNow.height) ?? actor.pos;
+    // Measured where it will be held, not where it lies: so it rises straight up, and is back
+    // over the same place when the pointer is back where it was pressed.
+    const from = this.tableAt(press, MOVE_LIFT) ?? actor.pos;
     const lift: CardLift = {
       home: this.held.get(id) ?? this.spots[id] ?? onGrid(this.onMyBoard(actor.pos)),
       grab: { x: actor.pos.x - from.x, y: actor.pos.y - from.y },
@@ -2571,8 +2573,8 @@ export class TableScene implements DirectorSink {
     return lift;
   }
 
-  /** Where a lifted card is with the pointer at `p`: the point it was grabbed by stays under
-   *  the pointer at its height, as far as my board goes. */
+  /** Where a lifted card is with the pointer at `p`: it goes as far as the pointer does at its
+   *  height, up to the edge of my board. */
   private heldAt(p: Point, { grab, home }: CardLift): Spot {
     const at = this.tableAt(p, MOVE_LIFT);
     return at === undefined ? home : this.onMyBoard({ x: at.x + grab.x, y: at.y + grab.y });

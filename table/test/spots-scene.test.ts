@@ -107,7 +107,7 @@ describe('a card another player is moving', () => {
       expect(actor('wolf').pos.y).toBeCloseTo(to.y, 4);
     };
     const ghosts = () => furniture().shapes.filter(({ rect }) => Math.abs(rect.w - CARD_W) < 1e-6);
-    return { ...t, actor, height, tick, placed, expectAt, ghosts };
+    return { ...t, actor, height, tick, placed, expectAt, ghosts, spots: () => spots };
   }
 
   it('rises and slides to each spot, its attachments with it, with no ghost', () => {
@@ -170,7 +170,7 @@ describe('a card another player is moving', () => {
 
     t.placed(0.5, 'theirs');
     t.tick(SPOT_MOVE_MS);
-    t.scene.setSpots({ ...at(0.5), wolf: spotsOf(t)['wolf']!, a: { seat: 'p1', u: 0.7, v: 0.3 } }, SPOT_MOVE_MS);
+    t.scene.setSpots({ ...at(0.5), wolf: t.spots()['wolf']!, a: { seat: 'p1', u: 0.7, v: 0.3 } }, SPOT_MOVE_MS);
     t.tick(SPOT_MOVE_MS);
     expect(t.height('wolf')).toBe(MOVE_LIFT);
   });
@@ -196,5 +196,3 @@ describe('a card another player is moving', () => {
     t.expectAt(0.5);
   });
 });
-
-const spotsOf = (t: { scene: object }): Record<Id, Spot> => (t.scene as { spots: Record<Id, Spot> }).spots;
